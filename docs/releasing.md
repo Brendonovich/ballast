@@ -88,6 +88,51 @@ then the same test) → `sign-windows-setup`. Then `publish` (both platforms in 
    requirement, which includes the bundle id and team. Changing either later strands existing
    installs on their current version.
 
+## CLI releases
+
+The `ballast` CLI is a self-contained service distribution: the bundled CLI (`main.mjs`), the
+planner worker, the web UI, runtime dependencies and `tsgo` for project typechecking. There is no
+npm publish. `.github/workflows/cli.yml` packages it for **Linux x64** and **macOS arm64** and
+publishes it to the same release service, as artifact `cli` (separate from `desktop`, so the two
+release on their own schedules).
+
+| Trigger | Channel | Version | Published |
+| --- | --- | --- | --- |
+| Pull request | none | `0.0.0-pr-<run>` | no. Builds both targets. |
+| Push to `dev` | `dev` | `0.0.0-dev-<run>` | `ballast/cli/dev` |
+| Dispatch on `dev` with `version: X.Y.Z` | `stable` | `X.Y.Z` | `ballast/cli/stable` |
+| Dispatch on `dev` without a version | `dev` | `0.0.0-dev-<run>` | `ballast/cli/dev` |
+
+`pnpm --filter @ballast/agent build:cli` (or
+`node apps/agent/scripts/build-cli.mjs --out <dir>`) builds one archive locally:
+`ballast-cli-<version>-<target>.tar.gz` (currently about 35 MiB). `BALLAST_VERSION` stamps the
+version; without it the build hashes the service stage.
+
+Download links that always point at a channel's current build:
+
+```sh
+curl -fL "$RELEASE/ballast/cli/dev/linux-x64"          -o ballast-cli.tar.gz
+curl -fL "$RELEASE/ballast/cli/stable/macos-arm64"     -o ballast-cli.tar.gz
+```
+
+They redirect to the current archive; `$RELEASE/ballast/cli/<channel>.json` is its manifest. To
+install on a machine with Node >= 22.18 (`install.sh` needs `node`, `tar` and `cp`):
+
+```sh
+mkdir -p ballast-cli && tar -xzf ballast-cli.tar.gz -C ballast-cli --strip-components=1
+ballast-cli/install.sh
+# installs ~/.local/share/ballast-cli/<version>, links ~/.local/bin/ballast
+# BALLAST_PREFIX=/opt/ballast ./install.sh changes the prefix
+```
+
+Then `ballast service start`, `ballast projects create <name>` and `ballast projects start <id>`;
+the web UI is at the `http://127.0.0.1:<port>` in `ballast status`. Releases are downloaded
+whole: there is no CLI self-updater yet, so install a new build to update.
+
+The release service registry (`apps/release/registry/ballast.json`) allows
+`.github/workflows/cli.yml` and the `cli` artifact; changing either needs a
+`pnpm --filter @ballast/release deploy`.
+
 ## Rehearsing locally
 
 `BALLAST_VERSION=0.0.0-dev-1 BALLAST_CHANNEL=dev node apps/desktop/script/pack.mjs --out <dir>`

@@ -1,12 +1,18 @@
 {
   "app": "ballast",
-  "description": "Ballast desktop (brendonovich/ballast apps/desktop): macOS arm64 and Windows x64.",
+  "description": "Ballast desktop (brendonovich/ballast apps/desktop) and the ballast CLI (apps/agent): macOS arm64, Windows x64 and Linux x64.",
   "stages": [
     "production",
     "dev"
   ],
   "artifacts": {
     "desktop": {
+      "channels": [
+        "stable",
+        "dev"
+      ]
+    },
+    "cli": {
       "channels": [
         "stable",
         "dev"
@@ -25,6 +31,23 @@
       "environment": "release",
       "artifacts": [
         "desktop"
+      ],
+      "channels": [
+        "stable",
+        "dev"
+      ]
+    },
+    {
+      "repository": "Brendonovich/ballast",
+      "repository_id": "1474362718",
+      "repository_owner_id": "14191578",
+      "workflow": ".github/workflows/cli.yml",
+      "refs": [
+        "refs/heads/dev"
+      ],
+      "environment": "release",
+      "artifacts": [
+        "cli"
       ],
       "channels": [
         "stable",

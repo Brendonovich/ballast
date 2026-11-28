@@ -32,8 +32,8 @@ The anomalyco/release docs (`docs/protocol.md`, `docs/publishing.md`) describe e
 `registry/<app>.json` lists publishers: repository (by name and numeric ids), workflow file, refs
 and GitHub environment. Only a job in that workflow file, on an allowed ref, in that environment,
 from a push, dispatch, release or schedule event may publish. `registry/ballast.json` allows
-`brendonovich/ballast`'s `.github/workflows/release.yml` on `refs/heads/dev` in environment
-`release`. Changing the registry takes a redeploy.
+`brendonovich/ballast`'s `.github/workflows/release.yml` (`desktop`) and `.github/workflows/cli.yml`
+(`cli`) on `refs/heads/dev` in environment `release`. Changing the registry takes a redeploy.
 
 ## Commands
 

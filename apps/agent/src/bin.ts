@@ -91,7 +91,8 @@ const usage = `Usage:
       [--share-server <url>]
   ballast mcp [--state-dir <dir>] [--data-dir <dir>] [--url <url> --token <token>]
   ballast status
-  ballast projects list|get <id>|add <path> [--name <name>]|remove <id>
+  ballast projects list|get <id>|create <name> [--dir <path>] [--artifact]|add <path> [--name <name>]|remove <id>
+      |start <id>|stop <id>|restart <id>|plan <id>
   ballast projects agents <id> [opencode|claude-code|codex...]
   ballast projects share <id> [--message <text>] [--server <url>]|deploy <id> [--message <text>]
   ballast projects subscribe <share-link|share-code> [--server <url>] [--dir <dir>] [--name <name>]
@@ -731,6 +732,21 @@ const projectsCommand = (args: ReadonlyArray<string>): Effect.Effect<void, Error
       const id = values[0];
       if (id === undefined) throw new Error("projects get requires an id");
       yield* printJson(yield* service((client) => client.GetProject({ projectId: id })));
+      return;
+    }
+    if (sub === "create") {
+      const name = positional(rest, ["--dir"])[0];
+      if (name === undefined) throw new Error("projects create requires a name");
+      const directory = flagValue(rest, "--dir");
+      const detail = yield* service((client) =>
+        client.CreateProject({
+          name,
+          ...(directory === undefined ? {} : { directory }),
+          ...(rest.includes("--artifact") ? { artifact: true } : {}),
+        }),
+      );
+      console.log(`created ${detail.summary.id} at ${detail.summary.root}`);
+      yield* printJson(detail);
       return;
     }
     if (sub === "add") {

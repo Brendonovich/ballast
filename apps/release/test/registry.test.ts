@@ -20,10 +20,11 @@ test("ref wildcards", () => {
   expect(refMatches("refs/heads/production", "refs/heads/production-old")).toBe(false)
 })
 
-test("only brendonovich/ballast's release workflow publishes Ballast", () => {
+test("only brendonovich/ballast's release and cli workflows publish Ballast", () => {
   const ballast = loadRegistry(apps, "production").get("ballast")!
-  expect(Object.keys(ballast.artifacts)).toEqual(["desktop"])
+  expect(Object.keys(ballast.artifacts)).toEqual(["desktop", "cli"])
   expect(ballast.publishers.map(publisher => [publisher.repository, publisher.workflow, publisher.environment])).toEqual([
     ["Brendonovich/ballast", ".github/workflows/release.yml", "release"],
+    ["Brendonovich/ballast", ".github/workflows/cli.yml", "release"],
   ])
 })

@@ -16,7 +16,8 @@
     "typecheck": "tsgo -b",
     "test": "vitest run",
     "serve": "node --experimental-strip-types --no-warnings=ExperimentalWarning src/bin.ts serve",
-    "build:service": "node scripts/build-service.mjs"
+    "build:service": "node scripts/build-service.mjs",
+    "build:cli": "node scripts/build-cli.mjs"
   },
   "dependencies": {
     "@ballast/agent-protocol": "workspace:*",

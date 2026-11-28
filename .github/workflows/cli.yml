@@ -1,0 +1,209 @@
+name: cli
+
+# Builds the self-contained Ballast CLI (the `ballast` command plus the agent service bundle, web UI,
+# native addons and tsgo) for Linux x64 and macOS arm64, and publishes it to Ballast's release
+# service (apps/release) as ballast/cli/<channel>. docs/releasing.md covers installing and cutting
+# a CLI release.
+#
+# - pull_request: builds both targets, publishes nothing.
+# - push to dev: publishes 0.0.0-dev-<run number> on the dev channel.
+# - workflow_dispatch on dev with a version: publishes X.Y.Z on the stable channel; without one,
+#   publishes a dev build.
+#
+# As with release.yml, build jobs run repository code with no environment, secrets or id-token.
+# The publish job runs in the `release` environment, checks out only .github/release/, and
+# verifies each artifact against the SHA-256 digest the job that made it reported.
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version to publish (X.Y.Z); leave empty for a dev build
+        required: false
+
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('pr #{0}', github.event.pull_request.number)
+  || inputs.version != '' && format('stable {0}', inputs.version)
+  || 'dev' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-${{ github.event_name == 'workflow_dispatch' && format('stable-{0}', inputs.version || 'dev') || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Builds stamp nothing with this, but the publish summary links here.
+  RELEASE: ${{ vars.BALLAST_RELEASE_ORIGIN || 'https://ballast-release.brendonovich.workers.dev/release' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      channel: ${{ steps.plan.outputs.channel }}
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request)
+              channel=""
+              version="0.0.0-pr-$RUN_NUMBER"
+              publish=false
+              ;;
+            push)
+              [ "$REF_NAME" = dev ] || { echo "CLI releases publish from dev, not $REF_NAME." >&2; exit 1; }
+              channel=dev
+              version="0.0.0-dev-$RUN_NUMBER"
+              publish=true
+              ;;
+            workflow_dispatch)
+              if [ -n "${INPUT_VERSION:-}" ]; then
+                [[ "$INPUT_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+                  { echo "A stable CLI release needs a version X.Y.Z, not '$INPUT_VERSION'." >&2; exit 1; }
+                channel=stable
+                version="$INPUT_VERSION"
+              else
+                channel=dev
+                version="0.0.0-dev-$RUN_NUMBER"
+              fi
+              publish=true
+              ;;
+            *)
+              echo "Unexpected event $EVENT." >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "sha=$SHA"
+            echo "channel=$channel"
+            echo "version=$version"
+            echo "publish=$publish"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # ---- Build: repository code; no environment, secrets or id-token ------------------------------
+
+  build-linux:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: &build-env
+      BALLAST_VERSION: ${{ needs.plan.outputs.version }}
+      BALLAST_CHANNEL: ${{ needs.plan.outputs.channel }}
+      BALLAST_RELEASE_ORIGIN: ${{ vars.BALLAST_RELEASE_ORIGIN || 'https://ballast-release.brendonovich.workers.dev/release' }}
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - &setup-pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &setup-node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - &install
+        name: Install
+        run: pnpm install --frozen-lockfile
+      # Typecheck once here; the build itself runs on both platforms.
+      - name: Typecheck
+        run: pnpm typecheck
+      - &build
+        name: Build the CLI bundle
+        run: node apps/agent/scripts/build-cli.mjs --out "$RUNNER_TEMP/build"
+      - &upload
+        id: upload
+        uses: ./.github/release/upload
+        with:
+          name: cli-linux-x64
+          path: ${{ runner.temp }}/build
+          retention-days: "7"
+
+  build-macos:
+    needs: plan
+    runs-on: macos-26
+    timeout-minutes: 30
+    env: *build-env
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+      - *build
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: cli-macos-arm64
+          path: ${{ runner.temp }}/build
+          retention-days: "7"
+
+  # ---- Publish: release environment; OIDC only ----------------------------------------------------
+
+  publish:
+    needs: [plan, build-linux, build-macos]
+    if: ${{ needs.plan.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+    steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: /.github/release/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.github/release/download
+        with:
+          pattern: cli-*
+          digests: >-
+            cli-linux-x64=${{ needs.build-linux.outputs.digest }}
+            cli-macos-arm64=${{ needs.build-macos.outputs.digest }}
+      - name: Publish
+        run: |
+          jq -n --arg channel "$CHANNEL" --arg version "$VERSION" \
+            '{channel: $channel, version: $version, distributions: [{kind: "direct"}]}' \
+            > "$RUNNER_TEMP/release.json"
+          bash .github/release/release-client.sh publish \
+            --app ballast \
+            --artifact cli \
+            --release "$RUNNER_TEMP/release.json" \
+            --target "linux-x64=$RUNNER_TEMP/in/cli-linux-x64/ballast-cli-$VERSION-linux-x64.tar.gz" \
+            --target "macos-arm64=$RUNNER_TEMP/in/cli-macos-arm64/ballast-cli-$VERSION-macos-arm64.tar.gz" \
+            --out "$RUNNER_TEMP/manifest.json" \
+            --verify-downloads
+          {
+            echo "### Ballast CLI $VERSION on $CHANNEL"
+            for target in linux-x64 macos-arm64; do echo "- $RELEASE/ballast/cli/$CHANNEL/$target"; done
+            echo '```json'; cat "$RUNNER_TEMP/manifest.json"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

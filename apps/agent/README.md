@@ -80,6 +80,20 @@ node_modules/      effect, ws, rolldown + native binding, uiohook-napi and
                    by runtime script bundling and the plan worker
 ```
 
+### CLI package for releases
+
+```bash
+pnpm --filter @ballast/agent build:cli
+# or: node scripts/build-cli.mjs [--out <dir>]
+```
+
+Builds `apps/web` and `apps/agent/dist-service`, then writes
+`apps/agent/dist/cli-release/ballast-cli-<version>-<target>.tar.gz` with `bin/ballast`
+(a symlink-aware launcher), `install.sh` (installs under `~/.local`, honours `BALLAST_PREFIX`) and
+the whole service stage. `BALLAST_VERSION` stamps the version. `.github/workflows/cli.yml`
+publishes the Linux x64 and macOS arm64 archives as `ballast/cli/<channel>` on the release
+service; see `docs/releasing.md`.
+
 The native `rolldown` package is deliberately external to the bundle and copied with its
 `@rolldown/*` binding, because script bundles are produced at runtime. Run the stage with
 `ELECTRON_RUN_AS_NODE=1 <electron> <stage>/main.mjs serve` (the desktop launcher spawns this detached).
