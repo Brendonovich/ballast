@@ -52,6 +52,12 @@ export interface ServeOptions {
   readonly cloudUrl: string | undefined;
   /** Built-in default share server (decision 0014); falls back to the cloud URL. */
   readonly shareServer: string | undefined;
+  /**
+   * Exact https/http origins (scheme and host, default ports omitted) a
+   * reverse proxy in front of the loopback service may use, such as a
+   * `tailscale serve` URL. Their hosts are accepted in Host and Origin.
+   */
+  readonly trustedOrigins: ReadonlyArray<string>;
 }
 
 export class ServeConfigError extends Data.TaggedError("ServeConfigError")<{
@@ -177,6 +183,7 @@ export const parseServeOptions = (
       "BALLAST_CLOUD_URL",
       "BALLAST_SHARE_SERVER",
       "BALLAST_SERVICE_PORT",
+      "BALLAST_TRUSTED_ORIGINS",
       "XDG_STATE_HOME",
       "XDG_DATA_HOME",
       "LOCALAPPDATA",
@@ -194,6 +201,11 @@ export const parseServeOptions = (
     let logDir = env["BALLAST_LOG_DIR"];
     let cloudUrl = env["BALLAST_CLOUD_URL"];
     let shareServer = env["BALLAST_SHARE_SERVER"];
+    const trustedOrigins = (env["BALLAST_TRUSTED_ORIGINS"] ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter((value) => value !== "")
+      .map((value) => parseTrustedOrigin(value, "BALLAST_TRUSTED_ORIGINS"));
 
     for (let index = 0; index < args.length; index++) {
       const arg = args[index];
@@ -261,6 +273,14 @@ export const parseServeOptions = (
         shareServer = arg.slice("--share-server=".length);
         continue;
       }
+      if (arg === "--trusted-origin") {
+        trustedOrigins.push(parseTrustedOrigin(value("--trusted-origin"), "--trusted-origin"));
+        continue;
+      }
+      if (arg !== undefined && arg.startsWith("--trusted-origin=")) {
+        trustedOrigins.push(parseTrustedOrigin(arg.slice("--trusted-origin=".length), "--trusted-origin"));
+        continue;
+      }
       if (arg === "--cloud") {
         cloudUrl = value("--cloud");
         continue;
@@ -287,6 +307,7 @@ export const parseServeOptions = (
       logDir: logDir === undefined || logDir === "" ? undefined : path.resolve(logDir),
       cloudUrl: cloudUrl === undefined || cloudUrl === "" ? undefined : cloudUrl,
       shareServer: shareServer === undefined || shareServer === "" ? undefined : shareServer,
+      trustedOrigins,
     };
   }).pipe(
     Effect.catchCause((cause) => {
@@ -513,20 +534,57 @@ const loopbackAnyPort = (host: string): boolean => {
   return loopbackHosts.includes(host.slice(0, separator)) && /^\d{1,5}$/.test(port);
 };
 
-export const hostAllowed = (host: string | undefined, port: number, dev: boolean): boolean => {
+/** A bare origin (scheme and host, no path), normalized so default ports disappear. */
+export const parseTrustedOrigin = (raw: string, source: string): string => {
+  const trimmed = raw.trim();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new ServeConfigError({
+      message: `${source} needs an origin such as https://box.example.ts.net, not "${trimmed}"`,
+    });
+  }
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username !== "" ||
+    url.password !== "" ||
+    (url.pathname !== "/" && url.pathname !== "") ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    throw new ServeConfigError({
+      message: `${source} needs an origin (no path, credentials or query), not "${trimmed}"`,
+    });
+  }
+  return url.origin;
+};
+
+const trustedHosts = (origins: ReadonlyArray<string>): ReadonlyArray<string> =>
+  origins.map((origin) => new URL(origin).host);
+
+export const hostAllowed = (
+  host: string | undefined,
+  port: number,
+  dev: boolean,
+  trustedOrigins: ReadonlyArray<string> = [],
+): boolean => {
   if (host === undefined || host === "") return false;
   if (dev && loopbackAnyPort(host)) return true;
-  return loopbackHosts.map((name) => `${name}:${port}`).includes(host);
+  if (loopbackHosts.map((name) => `${name}:${port}`).includes(host)) return true;
+  return trustedHosts(trustedOrigins).includes(host);
 };
 
 export const originAllowed = (
   origin: string | undefined,
   port: number,
   dev: boolean,
+  trustedOrigins: ReadonlyArray<string> = [],
 ): boolean => {
   if (origin === undefined || origin === "") return true;
   // The desktop shell serves the UI from its own scheme (apps/desktop/src/main/app-protocol.ts).
   if (origin === "ballast://app") return true;
+  if (trustedOrigins.includes(origin)) return true;
   if (!origin.startsWith("http://")) return false;
   const host = origin.slice("http://".length);
   if (dev && loopbackAnyPort(host)) return true;

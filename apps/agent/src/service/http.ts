@@ -137,6 +137,8 @@ export interface HttpRoutesOptions {
   readonly token: string;
   readonly dev: boolean;
   readonly devToken: string | undefined;
+  /** Reverse-proxy origins whose hosts are accepted in Host and Origin (BALLAST_TRUSTED_ORIGINS). */
+  readonly trustedOrigins: ReadonlyArray<string>;
   readonly port: Ref.Ref<number>;
   readonly webDir: string | undefined;
   readonly startedAt: number;
@@ -179,11 +181,25 @@ export const registerHttpRoutes = (
         const request = yield* HttpServerRequest.HttpServerRequest;
         const port = yield* Ref.get(options.port);
         const host = request.headers["host"];
-        if (!hostAllowed(Array.isArray(host) ? host[0] : host, port, options.dev)) {
+        if (
+          !hostAllowed(
+            Array.isArray(host) ? host[0] : host,
+            port,
+            options.dev,
+            options.trustedOrigins,
+          )
+        ) {
           return forbidden();
         }
         const origin = request.headers["origin"];
-        if (!originAllowed(Array.isArray(origin) ? origin[0] : origin, port, options.dev)) {
+        if (
+          !originAllowed(
+            Array.isArray(origin) ? origin[0] : origin,
+            port,
+            options.dev,
+            options.trustedOrigins,
+          )
+        ) {
           return forbidden();
         }
         const { pathname, url } = pathOf(request);

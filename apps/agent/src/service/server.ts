@@ -307,6 +307,7 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
         token,
         dev: options.dev,
         devToken: devToken === undefined || devToken === "" ? undefined : devToken,
+        trustedOrigins: options.trustedOrigins,
         port: portRef,
         webDir: options.webDir,
         startedAt,

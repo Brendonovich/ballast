@@ -25,6 +25,21 @@ ballast service restart   # stop + spawn
 ballast service stop      # ShutdownService, then SIGTERM/SIGKILL
 ```
 
+### Reverse proxies
+
+The service listens on loopback and checks the `Host` and `Origin` headers, so a proxy such as
+`tailscale serve --bg --https=8446 http://127.0.0.1:<port>` is refused unless its origin is
+trusted. Pass it with `--trusted-origin <origin>` to `serve` (repeatable) or
+`BALLAST_TRUSTED_ORIGINS` as a comma-separated list, then restart the service:
+
+```bash
+BALLAST_TRUSTED_ORIGINS=https://box.tailnet.ts.net:8446 ballast service restart
+```
+
+Only those exact origins' hosts are accepted in `Host` and `Origin`; the service token is
+still required, and the listener stays on loopback. `BALLAST_TRUSTED_ORIGINS` must be set in
+the environment that starts the service (it is inherited by the detached process).
+
 There is no OS supervisor (no LaunchAgent, Scheduled Task or start at login). `service start`
 re-runs the CLI's own runtime and entry with `serve` as a detached process (stdin ignored,
 output appended to `<logDir>/service.log` / `service.err.log`); it outlives the CLI and has no

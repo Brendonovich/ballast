@@ -88,7 +88,7 @@ const usage = `Usage:
   (BALLAST_TEST_ONBOARDING=1 runs any command against a fresh install in a temp dir)
   ballast serve [--port 0] [--dev] [--supervised]
       [--state-dir <dir>] [--data-dir <dir>] [--web-dir <dir>] [--cloud <url>]
-      [--share-server <url>]
+      [--share-server <url>] [--trusted-origin <origin>]...
   ballast mcp [--state-dir <dir>] [--data-dir <dir>] [--url <url> --token <token>]
   ballast status
   ballast projects list|get <id>|create <name> [--dir <path>] [--artifact]|add <path> [--name <name>]|remove <id>
@@ -136,6 +136,11 @@ Sharing: projects are shared through a share server (the Ballast cloud by
 default; BALLAST_SHARE_SERVER, --share-server or 'ballast shares default <url>'
 picks another). Publishing needs 'ballast shares login' once per server (Sign
 in with Anomaly on the hosted cloud); subscribing only needs the share link.
+
+Behind a reverse proxy (for example 'tailscale serve --bg http://127.0.0.1:<port>'),
+pass the proxy's origin with --trusted-origin or BALLAST_TRUSTED_ORIGINS (comma-separated,
+for example https://box.example.ts.net). The service still listens on loopback and still
+requires its token; a trusted origin only lets its Host and Origin through.
 
 Cloud mode: pair this machine with 'ballast pair <code> --cloud <url>', then
 bind a slot with --connection twitch/<slot>=<login> if the account has more
