@@ -302,6 +302,8 @@ export interface ServiceRegistration {
   readonly startedAt: number;
   readonly dataDir: string;
   readonly stateDir: string;
+  /** Origins beyond the bound interface that this process admits. */
+  readonly trustedOrigins?: ReadonlyArray<string>;
 }
 
 export interface ServiceLock {
@@ -663,6 +665,44 @@ export const serviceOrigin = (host: string, port: number): string =>
 /** The URL written to service.json for local clients. */
 export const serviceUrl = (host: string, port: number): string =>
   serviceOrigin(serviceHost(host), port);
+
+export const isLoopbackUrl = (value: string): boolean => {
+  try {
+    return loopbackHosts.includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Browser links for a running service: every origin it admits, with the token
+ * in the query (the UI swaps it for a session cookie). Addresses another
+ * machine can open come first, since loopback is only useful in place.
+ */
+export const serviceLinks = (
+  service: Pick<ServiceRegistration, "url" | "token" | "trustedOrigins">,
+): ReadonlyArray<string> => {
+  const links: Array<string> = [];
+  const seen = new Set<string>();
+  for (const origin of [service.url, ...(service.trustedOrigins ?? [])]) {
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+    const link = new URL("/", url);
+    link.searchParams.set("token", service.token);
+    if (seen.has(link.href)) continue;
+    seen.add(link.href);
+    links.push(link.href);
+  }
+  return [
+    ...links.filter((link) => !isLoopbackUrl(link)),
+    ...links.filter(isLoopbackUrl),
+  ];
+};
 
 export const hostAllowed = (
   host: string | undefined,

@@ -28,6 +28,7 @@ import {
 } from "./service/background.ts";
 import type { RunningService } from "./service/background.ts";
 import {
+  isLoopbackUrl,
   readEnvironment,
   readServiceConfig,
   resolveServeOptions,
@@ -37,6 +38,7 @@ import {
   saveServiceConfig,
   serviceConfigPath,
   serviceJsonPath,
+  serviceLinks,
 } from "./service/config.ts";
 import type { Environment, ServiceConfigUpdate, ServiceRegistration } from "./service/config.ts";
 import { runServe } from "./service/server.ts";
@@ -1146,6 +1148,57 @@ const serviceConfigShow = Command.make(
     }).pipe(Effect.mapError((error) => new Error(formatError(error)))),
 );
 
+/** Print links that open the running service in a browser. */
+const servicePairShow = Command.make("pair", ServiceDirFlags, (input) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const base = yield* readEnvironment(serviceEnvironmentKeys);
+    const stateArg = valueOf(input.stateDir);
+    const dataArg = valueOf(input.dataDir);
+    const env: Environment = {
+      ...base,
+      ...(stateArg === undefined ? {} : { BALLAST_STATE_DIR: path.resolve(stateArg) }),
+      ...(dataArg === undefined ? {} : { BALLAST_DATA_DIR: path.resolve(dataArg) }),
+    };
+    const targets = yield* findRunningServices(env);
+    const target = targets[0];
+    if (target === undefined) {
+      return yield* Effect.fail(
+        new Error("The Ballast service is not running; run `ballast service start`"),
+      );
+    }
+    if (targets.length > 1) {
+      for (const other of targets) {
+        console.error(
+          `service.json ${other.file} (pid ${other.registration.pid}, ${other.registration.url})`,
+        );
+      }
+      return yield* Effect.fail(
+        new Error(
+          "More than one running service matches; pass --state-dir <dir> or --data-dir <dir> to choose one",
+        ),
+      );
+    }
+    // Services from before origins were registered still read the saved config,
+    // so fall back to it rather than printing loopback only.
+    const saved = yield* readServiceConfig(path.dirname(target.file)).pipe(
+      Effect.catch(() => Effect.succeed(undefined)),
+    );
+    const links = serviceLinks({
+      url: target.registration.url,
+      token: target.registration.token,
+      trustedOrigins: target.registration.trustedOrigins ?? saved?.trustedOrigins ?? [],
+    });
+    for (const link of links) console.log(link);
+    if (!links.every(isLoopbackUrl)) return;
+    const loopback = new URL(links[0] ?? target.registration.url);
+    const port = loopback.port === "" ? "80" : loopback.port;
+    console.error("");
+    console.error("Only this machine can reach the service. Over SSH, forward the port and open the link there:");
+    console.error(`  ssh -L ${port}:127.0.0.1:${port} <host>`);
+  }).pipe(Effect.mapError((error) => new Error(formatError(error)))),
+);
+
 const service = Command.make("service", {}).pipe(
   Command.withDescription("Manage the background service"),
   Command.withSubcommands([
@@ -1154,6 +1207,7 @@ const service = Command.make("service", {}).pipe(
     Command.make("restart", ServiceStartFlags, (input) => serviceAction("restart", input)),
     Command.make("status", ServiceDirFlags, (input) => serviceAction("status", input)),
     serviceConfigShow,
+    servicePairShow,
   ]),
 );
 

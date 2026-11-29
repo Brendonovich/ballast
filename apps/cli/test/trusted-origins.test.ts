@@ -4,6 +4,7 @@ import {
   hostAllowed,
   originAllowed,
   parseTrustedOrigin,
+  serviceLinks,
   serviceOrigin,
   serviceUrl,
 } from "../src/service/config.ts";
@@ -37,6 +38,31 @@ describe("trusted reverse-proxy origins", () => {
     ]) {
       expect(() => parseTrustedOrigin(value, "BALLAST_TRUSTED_ORIGINS")).toThrow(ServeConfigError);
     }
+  });
+});
+
+describe("service links", () => {
+  test("reachable origins come before loopback and each link carries the token", () => {
+    const links = serviceLinks({
+      url: "http://127.0.0.1:47832",
+      token: "secret",
+      trustedOrigins: ["http://brendan-box:47832", "http://brendan-box.tail0bfa9.ts.net:47832"],
+    });
+    expect(links).toEqual([
+      "http://brendan-box:47832/?token=secret",
+      "http://brendan-box.tail0bfa9.ts.net:47832/?token=secret",
+      "http://127.0.0.1:47832/?token=secret",
+    ]);
+  });
+
+  test("an origin the service already advertises is printed once", () => {
+    expect(
+      serviceLinks({
+        url: "http://box:47832",
+        token: "t",
+        trustedOrigins: ["http://box:47832/"],
+      }),
+    ).toEqual(["http://box:47832/?token=t"]);
   });
 });
 

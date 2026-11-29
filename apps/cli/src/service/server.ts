@@ -344,6 +344,9 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
         startedAt,
         dataDir: options.dataDir,
         stateDir: options.stateDir,
+        ...(options.trustedOrigins.length === 0
+          ? {}
+          : { trustedOrigins: options.trustedOrigins }),
       };
       yield* writeServiceRegistration(options.stateDir, registration);
 

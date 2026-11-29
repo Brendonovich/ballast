@@ -41,7 +41,13 @@ ballast service start     # spawn a detached `ballast serve` (no-op if one is ru
 ballast service status
 ballast service restart   # stop + spawn
 ballast service stop      # ShutdownService, then SIGTERM/SIGKILL
+ballast service pair      # browser links, token included, for every admitted origin
 ```
+
+`ballast service pair` prints one link per origin the running service will answer: the trusted
+origins first, then the bound address or loopback. The token is in the query string, so the link
+sets the session cookie on first open. When only loopback is available it also prints the SSH
+port forward to use from another machine.
 
 ### Reverse proxies
 
@@ -90,6 +96,10 @@ ballast service restart
 (`0.0.0.0` or `::`) listens everywhere and advertises loopback to local clients, so it
 almost always needs these explicit origins too. The token is still required. Binding beyond
 loopback is an explicit opt-in: the default remains `127.0.0.1`.
+
+`ballast service pair` lists the links that work with the current settings, for example
+`http://brendan-box:47832/?token=<token>` after the config above is applied and the service
+restarted.
 
 There is no OS supervisor (no LaunchAgent, Scheduled Task or start at login). `service start`
 re-runs the CLI's own runtime and entry with `serve` as a detached process (stdin ignored,
