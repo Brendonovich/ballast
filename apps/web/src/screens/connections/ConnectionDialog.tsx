@@ -181,21 +181,34 @@ export const ConnectionDialog = (props: {
   };
 
   const linkAnotherAccount = async (): Promise<void> => {
+    // Linking an account belongs to the cloud, not to one connection: the Add
+    // connection dialog has no connection yet and still needs this button.
     const current = active();
-    if (current === undefined) return;
+    const scopes =
+      current === undefined
+        ? []
+        : [...new Set([...(current.scopes.granted ?? []), ...(current.scopes.required ?? [])])];
     setError(undefined);
-    const scopes = [
-      ...new Set([...(current.scopes.granted ?? []), ...(current.scopes.required ?? [])]),
-    ];
-    const result = await store.startConnectionAuth(current.id, "cloud", scopes);
+    // Reserve the tab while the click still counts as a user gesture: browsers
+    // drop transient activation across the auth round-trip and then block the
+    // popup, which leaves the click looking like a no-op. The desktop shell
+    // denies this blank popup and `openExternal` below opens the system browser.
+    const reserved = window.open("", "_blank");
+    const result = await store.beginCloudTwitchAuth(scopes);
     if (result === undefined) {
+      reserved?.close();
       setError(store.lastActionError() ?? "Could not start linking another account.");
       return;
     }
-    // Keep the URL in the dialog too: a popup blocked in a plain browser tab
-    // still leaves an "Open page" link and the check-again button.
+    // Keep the URL in the dialog too, so a blocked popup still leaves an
+    // "Open page" link and the check-again button.
     setAuth(result);
-    if (result._tag === "browser") openExternal(result.url);
+    if (result._tag !== "browser") {
+      reserved?.close();
+      return;
+    }
+    if (reserved !== null) reserved.location.href = result.url;
+    else openExternal(result.url);
   };
 
   const cloudSelectionReady = (): boolean => {
@@ -367,7 +380,13 @@ export const ConnectionDialog = (props: {
 
   const finishCloudAuth = async (): Promise<void> => {
     const current = active();
-    if (current === undefined) return;
+    if (current === undefined) {
+      // Add connection: nothing to reconnect, just pick up the new account.
+      setError(undefined);
+      await store.loadCloudAccounts();
+      setAuth(undefined);
+      return;
+    }
     setError(undefined);
     const next = await connect(current);
     if (next === undefined) {
@@ -823,7 +842,9 @@ export const ConnectionDialog = (props: {
                     <Show when={activeIntegration() === "twitch" && mode() === "cloud"}>
                       <div class="flex items-center justify-between gap-3">
                         <span class="text-[11px] text-faint">
-                          Re-authorizing this account reuses this machine's pairing.
+                          {active() === undefined
+                            ? "Reload the account list once you are done in the browser."
+                            : "Re-authorizing this account reuses this machine's pairing."}
                         </span>
                         <Button
                           size="small"

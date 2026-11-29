@@ -488,6 +488,26 @@ export const AgentRpcsLive = (options: AgentRpcOptions) => {
           };
         }),
 
+      BeginCloudTwitchAuth: (request: { readonly scopes?: ReadonlyArray<string> }) =>
+        Effect.gen(function* () {
+          const api = yield* cloud.api;
+          if (api === undefined) {
+            return yield* Effect.fail(
+              agentError("conflict", "This machine is not linked to the Ballast cloud."),
+            );
+          }
+          const authorized = yield* api.authorizeTwitch(request.scopes ?? []).pipe(
+            Effect.mapError((error) =>
+              agentError(error.tag === "unauthorized" ? "unauthorized" : "upstream", error.message),
+            ),
+          );
+          return {
+            _tag: "browser" as const,
+            url: authorized.url,
+            expiresAt: authorized.expiresAt,
+          };
+        }),
+
       BeginCloudLogin: ({ machineName }: { readonly machineName: string }) =>
         cloud.beginLogin(machineName),
 

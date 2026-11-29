@@ -9,6 +9,7 @@ import {
   WriteProjectAgentConfigsRequest,
 } from "./agents.ts";
 import {
+  BeginCloudTwitchAuthRequest,
   CloudLoginSession,
   CloudStatus,
   ListCloudAccountsResponse,
@@ -503,6 +504,16 @@ export const ListCloudAccounts = Rpc.make("ListCloudAccounts", {
   error: AgentError,
 });
 
+/**
+ * Link another Twitch account to this machine's Ballast cloud. Returns the
+ * browser URL; the caller reloads `ListCloudAccounts` once the user is done.
+ */
+export const BeginCloudTwitchAuth = Rpc.make("BeginCloudTwitchAuth", {
+  payload: BeginCloudTwitchAuthRequest,
+  success: ConnectionAuth,
+  error: AgentError,
+});
+
 /** Start a device sign-in; the UI shows the code and the service polls the cloud. */
 export const BeginCloudLogin = Rpc.make("BeginCloudLogin", {
   payload: Schema.Struct({ machineName: Schema.String }),
@@ -655,6 +666,7 @@ export const AgentRpcs = RpcGroup.make(
   StartConnectionAuth,
   GetCloudStatus,
   ListCloudAccounts,
+  BeginCloudTwitchAuth,
   BeginCloudLogin,
   SignOutCloud,
   ListArtifacts,

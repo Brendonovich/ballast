@@ -220,6 +220,10 @@ export interface AgentStore {
     mode?: ConnectionMode,
     scopes?: ReadonlyArray<string>,
   ) => Promise<ConnectionAuth | undefined>;
+  /** Link another Twitch account to the cloud, without naming a connection. */
+  readonly beginCloudTwitchAuth: (
+    scopes?: ReadonlyArray<string>,
+  ) => Promise<ConnectionAuth | undefined>;
   readonly beginCloudLogin: (
     machineName: string,
   ) => Promise<CloudLoginSession | undefined>;
@@ -1293,6 +1297,18 @@ export const createAgentStore = (
     return outcome.ok ? outcome.value : undefined;
   };
 
+  const beginCloudTwitchAuth = async (
+    scopes?: ReadonlyArray<string>,
+  ): Promise<ConnectionAuth | undefined> => {
+    const outcome = await execute(
+      "cloud:twitch-auth",
+      runtime.client.BeginCloudTwitchAuth({
+        ...(scopes === undefined || scopes.length === 0 ? {} : { scopes }),
+      }),
+    );
+    return outcome.ok ? outcome.value : undefined;
+  };
+
   const beginCloudLogin = async (
     machineName: string,
   ): Promise<CloudLoginSession | undefined> => {
@@ -1419,6 +1435,7 @@ export const createAgentStore = (
     connectConnection,
     disconnectConnection,
     startConnectionAuth,
+    beginCloudTwitchAuth,
     beginCloudLogin,
     signOutCloud,
     reportShellPermission,

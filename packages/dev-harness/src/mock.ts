@@ -2678,6 +2678,15 @@ const handlers = Effect.gen(function* () {
         }),
       })),
 
+    BeginCloudTwitchAuth: (request: { readonly scopes?: ReadonlyArray<string> }) =>
+      Effect.succeed({
+        _tag: "browser" as const,
+        url:
+          "https://cloud.ballast.stream/oauth/twitch?scopes=" +
+          encodeURIComponent((request.scopes ?? []).join(",")),
+        expiresAt: Date.now() + 10 * MINUTE,
+      }),
+
     BeginCloudLogin: ({ machineName }: { readonly machineName: string }) =>
       Effect.gen(function* () {
         const state = yield* Ref.get(store.state);

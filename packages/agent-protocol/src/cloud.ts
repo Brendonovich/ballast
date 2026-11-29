@@ -68,6 +68,16 @@ export const BeginCloudLoginRequest = Schema.Struct({
 export type BeginCloudLoginRequest = typeof BeginCloudLoginRequest.Type;
 
 /**
+ * Start the cloud's browser flow to link another Twitch account. Unlike
+ * `StartConnectionAuth`, this needs no connection: the account is linked to
+ * this machine's Ballast cloud, then any Twitch connection can pick it.
+ */
+export const BeginCloudTwitchAuthRequest = Schema.Struct({
+  scopes: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type BeginCloudTwitchAuthRequest = typeof BeginCloudTwitchAuthRequest.Type;
+
+/**
  * A device sign-in (decision 0017): show the user code, open the verification
  * URL on any browser, and the service polls until the cloud issues tokens.
  */
