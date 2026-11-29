@@ -1,7 +1,8 @@
 import * as Ballast from "@ballast/core";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
-import { INTEGRATION } from "./constants.ts";
+import { INPUT_INTEGRATION, OUTPUT_INTEGRATION, TOPIC_PREFIX } from "./constants.ts";
+import type { InputIntegration, OutputIntegration } from "./constants.ts";
 import {
   ControlChangeInputSchema,
   ControlChangePayloadSchema,
@@ -33,7 +34,8 @@ import type {
   RequestOutput,
 } from "./schema.ts";
 
-export { INTEGRATION } from "./constants.ts";
+export { INPUT_INTEGRATION, OUTPUT_INTEGRATION, TOPIC_PREFIX } from "./constants.ts";
+export type { InputIntegration, OutputIntegration } from "./constants.ts";
 export { MAX_MESSAGE_BYTES, MidiDecoder, MidiEncodingError, encodeMessage, encodeRaw, parseMessage } from "./messages.ts";
 export type { DecodedMidiMessage, MidiMessage, MidiMessageType } from "./messages.ts";
 export {
@@ -67,9 +69,11 @@ export type {
   RequestOutput,
 } from "./schema.ts";
 
-export type Integration = typeof INTEGRATION;
+/** An input port slot: subscribe to topics on it, it cannot send requests. */
+export interface MidiInput extends Ballast.ConnectionRef<InputIntegration> {}
 
-export interface MidiClient extends Ballast.ConnectionRef<Integration> {
+/** An output port slot: send messages through its request methods. */
+export interface MidiOutput extends Ballast.ConnectionRef<OutputIntegration> {
   readonly noteOn: (
     input: NoteOnInput,
   ) => Effect.Effect<RequestOutput, Ballast.ConnectionRequestError, Ballast.Runtime>;
@@ -93,37 +97,46 @@ export interface MidiClient extends Ballast.ConnectionRef<Integration> {
 
 const call = <A, B>(
   host: Ballast.RequestHostService,
-  connection: Ballast.ConnectionRef<Integration>,
+  connection: Ballast.ConnectionRef<OutputIntegration>,
   request: string,
   inputSchema: Schema.Codec<A, unknown, never, never>,
   outputSchema: Schema.Codec<B, unknown, never, never>,
   input: A,
 ): Effect.Effect<B, Ballast.ConnectionRequestError, Ballast.Runtime> =>
   host.granted<A, B>({
-    integration: INTEGRATION,
+    integration: OUTPUT_INTEGRATION,
     slot: connection.slot,
     request,
     scopes: [],
-    key: INTEGRATION + "/" + connection.slot + "/" + request,
+    key: OUTPUT_INTEGRATION + "/" + connection.slot + "/" + request,
     inputSchema,
     outputSchema,
   })(input);
 
 /**
- * Declare a logical MIDI device slot. The connection grants the whole
- * `midi/*` request namespace; output messages are methods on the returned
- * handle. The connection's `input` and `output` settings choose the physical
- * ports; the option sources below list them for the connection settings UI.
+ * Declare a logical MIDI input slot. The connection's `input` setting chooses
+ * the physical port; inbound messages are published as topics.
  */
-export const Connection = (
+export const Input = (slot: string): Effect.Effect<MidiInput> =>
+  Ballast.Connection<InputIntegration>({
+    integration: INPUT_INTEGRATION,
+    slot,
+    location: "local",
+  });
+
+/**
+ * Declare a logical MIDI output slot. The connection's `output` setting is the
+ * default port; sending is granted for the whole `midi/*` request namespace.
+ */
+export const Output = (
   slot: string,
-): Effect.Effect<MidiClient, never, Ballast.RequestHost> =>
+): Effect.Effect<MidiOutput, never, Ballast.RequestHost> =>
   Effect.gen(function* () {
-    const connection = yield* Ballast.Connection<Integration>({
-      integration: INTEGRATION,
+    const connection = yield* Ballast.Connection<OutputIntegration>({
+      integration: OUTPUT_INTEGRATION,
       slot,
       location: "local",
-      requests: ["*"],
+      requests: ["midi/*"],
     });
     const host = yield* Ballast.RequestHost;
     return {
@@ -157,62 +170,62 @@ export const Connection = (
     };
   });
 
-export const NoteOn = Ballast.Topic<NoteOnPayload, Integration>({
-  integration: INTEGRATION,
-  topic: `${INTEGRATION}/NoteOn`,
+export const NoteOn = Ballast.Topic<NoteOnPayload, InputIntegration>({
+  integration: INPUT_INTEGRATION,
+  topic: `${TOPIC_PREFIX}/NoteOn`,
   schema: NoteOnPayloadSchema,
 });
 
 /** Also fires for Note On messages with velocity 0. */
-export const NoteOff = Ballast.Topic<NoteOffPayload, Integration>({
-  integration: INTEGRATION,
-  topic: `${INTEGRATION}/NoteOff`,
+export const NoteOff = Ballast.Topic<NoteOffPayload, InputIntegration>({
+  integration: INPUT_INTEGRATION,
+  topic: `${TOPIC_PREFIX}/NoteOff`,
   schema: NoteOffPayloadSchema,
 });
 
-export const ControlChange = Ballast.Topic<ControlChangePayload, Integration>({
-  integration: INTEGRATION,
-  topic: `${INTEGRATION}/ControlChange`,
+export const ControlChange = Ballast.Topic<ControlChangePayload, InputIntegration>({
+  integration: INPUT_INTEGRATION,
+  topic: `${TOPIC_PREFIX}/ControlChange`,
   schema: ControlChangePayloadSchema,
   history: false,
 });
 
-export const ProgramChange = Ballast.Topic<ProgramChangePayload, Integration>({
-  integration: INTEGRATION,
-  topic: `${INTEGRATION}/ProgramChange`,
+export const ProgramChange = Ballast.Topic<ProgramChangePayload, InputIntegration>({
+  integration: INPUT_INTEGRATION,
+  topic: `${TOPIC_PREFIX}/ProgramChange`,
   schema: ProgramChangePayloadSchema,
 });
 
 /** Signed bend, -8192 to 8191 with 0 at center. */
-export const PitchBend = Ballast.Topic<PitchBendPayload, Integration>({
-  integration: INTEGRATION,
-  topic: `${INTEGRATION}/PitchBend`,
+export const PitchBend = Ballast.Topic<PitchBendPayload, InputIntegration>({
+  integration: INPUT_INTEGRATION,
+  topic: `${TOPIC_PREFIX}/PitchBend`,
   schema: PitchBendPayloadSchema,
   history: false,
 });
 
 /** Every message from the input, including ones without a typed topic. */
-export const RawMessage = Ballast.Topic<RawMessagePayload, Integration>({
-  integration: INTEGRATION,
-  topic: `${INTEGRATION}/RawMessage`,
+export const RawMessage = Ballast.Topic<RawMessagePayload, InputIntegration>({
+  integration: INPUT_INTEGRATION,
+  topic: `${TOPIC_PREFIX}/RawMessage`,
   schema: RawMessagePayloadSchema,
   history: false,
 });
 
 /** Dynamic string options backed by the machine's MIDI input ports. */
 export const inputs = (
-  connection: Ballast.ConnectionRef<Integration>,
+  connection: Ballast.ConnectionRef<InputIntegration>,
 ): Ballast.ParamOptionSource => ({
-  integration: INTEGRATION,
+  integration: INPUT_INTEGRATION,
   slot: connection.slot,
   source: "inputs",
 });
 
 /** Dynamic string options backed by the machine's MIDI output ports. */
 export const outputs = (
-  connection: Ballast.ConnectionRef<Integration>,
+  connection: Ballast.ConnectionRef<OutputIntegration>,
 ): Ballast.ParamOptionSource => ({
-  integration: INTEGRATION,
+  integration: OUTPUT_INTEGRATION,
   slot: connection.slot,
   source: "outputs",
 });

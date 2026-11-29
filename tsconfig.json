@@ -69,9 +69,6 @@
     },
     {
       "path": "packages/integrations/websocket"
-    },
-    {
-      "path": "packages/integrations/http"
     }
   ]
 }

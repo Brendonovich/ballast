@@ -3,12 +3,13 @@ import * as Midi from "@ballast/module-midi";
 import { Effect } from "effect";
 
 export default Effect.gen(function* () {
-  const midi = yield* Midi.Connection("controller");
+  const input = yield* Midi.Input("controller");
+  const midi = yield* Midi.Output("synth");
   const output = yield* Ballast.Param.string("output", {
     title: "MIDI output",
     options: Midi.outputs(midi),
   });
-  yield* Midi.ControlChange.subscribe("control-change", midi, (event) =>
+  yield* Midi.ControlChange.subscribe("control-change", input, (event) =>
     Effect.gen(function* () {
       if (event.control !== 7) return;
       yield* midi.noteOn({
@@ -20,7 +21,7 @@ export default Effect.gen(function* () {
     }),
   );
 
-  yield* Midi.RawMessage.subscribe("raw-message", midi, (event) =>
+  yield* Midi.RawMessage.subscribe("raw-message", input, (event) =>
     Effect.log(`raw ${event.data.join(" ")}`),
   );
 }) satisfies Ballast.Project;

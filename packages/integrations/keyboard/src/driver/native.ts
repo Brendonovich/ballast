@@ -34,8 +34,8 @@ const unavailable = (cause: unknown): KeyboardBackendError =>
       permissionHint(),
   });
 
-// libuiohook is a process-wide singleton. Every backend instance (one per
-// keyboard connection slot) shares the same hook and listener set.
+// libuiohook is a process-wide singleton. Every backend instance shares the
+// same hook and listener set; the service runs one for the whole machine.
 let shared: SharedHook | undefined;
 const lock = Semaphore.makeUnsafe(1);
 

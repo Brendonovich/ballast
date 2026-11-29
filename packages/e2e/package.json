@@ -14,7 +14,6 @@
     "@ballast/cloud-protocol": "workspace:*",
     "@ballast/core": "workspace:*",
     "@ballast/integration-sdk": "workspace:*",
-    "@ballast/module-http": "workspace:*",
     "@ballast/module-keyboard": "workspace:*",
     "@ballast/module-midi": "workspace:*",
     "@ballast/module-obs": "workspace:*",

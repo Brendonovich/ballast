@@ -158,8 +158,7 @@ Twitch's EventSub over WebSocket can also run on the agent with no cloud involve
 
 Outgoing HTTP needs no integration, connection or permission scope. Scripts call
 Effect's `HttpClient` with `FetchHttpClient.layer` directly from a handler (or
-any `Ballast.Runtime` context), exactly like any other Effect service. Only
-incoming webhooks use `@ballast/module-http`.
+any `Ballast.Runtime` context), exactly like any other Effect service.
 
 ### 5.3 Port from MacroGraph, don't depend on it
 

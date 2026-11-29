@@ -4,7 +4,7 @@
 `apps/cli` service is staged by the desktop dev/pack scripts, the Electron shell (or CLI) starts
 it as a detached background process, and the Playwright E2E proves start → harness-tick script → UI →
 quit UI with the service still running → stop with no process left. Phase 1 drivers (OBS,
-VTube Studio, Twitch, MIDI, keyboard, WebSocket, HTTP/webhooks) are implemented and tested against
+VTube Studio, Twitch, MIDI, keyboard, WebSocket) are implemented and tested against
 mocks; real-world validation is the next gate.*
 
 Read `docs/PLAN.md` first. This file covers what works, the decisions, how to run it, what is
@@ -33,10 +33,11 @@ still open, and what to build next.
   version with rollback), stop-before-app-update, and a typed `window.ballast` bridge. No OS
   supervisor or start at login. Quitting the UI does not stop the service.
 - **Integrations.** OBS WebSocket, Twitch (local-app + cloud modes, EventSub, Helix), VTube Studio
-  (plugin auth/events/hotkeys), keyboard (libuiohook), MIDI, WebSocket client/server, and
-  generic local/cloud webhooks (outgoing HTTP uses Effect's `HttpClient` directly). Local
+  (plugin auth/events/hotkeys), keyboard (libuiohook, service-level with no connection), MIDI, WebSocket client/server.
+  Outgoing HTTP uses Effect's `HttpClient` directly. Local
   integrations grant their whole request namespace from
-  the connection handle (for example `midi/*`, `keyboard/*`, `websocket/*`);
+  the connection handle (for example `midi/*` from a MIDI output connection,
+  `websocket/*`);
   per-request declarations remain only where a request carries permission scopes. The dev-only
   harness integration drives the E2E and unit suites.
 - **Durable timers.** Scripts declare a timer with
@@ -167,10 +168,9 @@ still open, and what to build next.
 | `packages/integrations/obs` | OBS script API and generated protocol; agent driver (socket, reconnect, connection config) in `./driver` |
 | `packages/integrations/twitch` | Twitch script API, EventSub messages/signature, Helix, scopes; local/cloud transports, OAuth flow, token store and run-mode runtime in `./driver` |
 | `packages/integrations/vtube-studio` | VTS plugin auth, status/approval state, events, hotkeys, params |
-| `packages/integrations/keyboard` | Global keyboard driver; macOS Accessibility hint/status |
-| `packages/integrations/midi` | MIDI input/output driver |
+| `packages/integrations/keyboard` | Service-level global keyboard driver (no connection); macOS Accessibility hint/status |
+| `packages/integrations/midi` | MIDI input and output as separate connection kinds (`midi-input`, `midi-output`) over one driver |
 | `packages/integrations/websocket` | WebSocket client/server driver and JSON helpers |
-| `packages/integrations/http` | Local webhook server, verification and cloud relay adapter; outbound HTTP uses `effect/http` |
 | `packages/e2e` | Integration-dependent tests: every test that drives a real integration through the CLI/service, so `apps/cli` needs no integration dependencies |
 | `packages/integration-sdk` | Integration driver contract (`descriptors`, `drivers`, `DriverHost`), package discovery and dynamic loading, `defaultOpenUrl` |
 | `packages/cloud-client` | Neutral cloud API client, machine relay, cloud session storage and atomic JSON helpers used by the service and by cloud-capable integrations |
@@ -186,7 +186,7 @@ and the dev harness feeds the same descriptors to its mock agent.
 | `packages/shares-api` | Shares API (D1, Artifacts namespace, Worker) as Alchemy resources; included by the cloud stack, deployable on its own |
 | `apps/cloud` | Cloudflare Worker: OAuth vault, Twitch EventSub, webhooks, machine relay |
 | `apps/release` | Release service Worker + R2: update manifests, files, GitHub OIDC publishing (anomalyco/release protocol) |
-| `examples` | Example scripts (tick, OBS, Twitch, VTS, MIDI, keyboard, WebSocket, webhook) |
+| `examples` | Example scripts (tick, OBS, Twitch, VTS, MIDI, keyboard, WebSocket) |
 
 ## 4. Run it
 
@@ -280,9 +280,9 @@ existing `dist-service`.
   themselves still need a manual pass on macOS and Windows.
 - **macOS keyboard permission** is queried by the shell
   (`systemPreferences.isTrustedAccessibilityClient`) and reported to the service through
-  `ReportShellPermission`; keyboard connection rows carry an `accessibility` approval flag. Input
-  Monitoring still has no public Electron query, and grant changes may need a service/keyboard
-  reconnect (the service reconciles on report).
+  `ReportShellPermission`; keyboard has no connection row, so the shared hook logs Accessibility
+  failures and the service reconciles the hook on report. Input
+  Monitoring still has no public Electron query.
 - **VTube Studio approval** is a distinct `ConnectionApproval` (`kind: "vtuber-studio"`) and the
   connection stays `connecting`, not `reauth-required`. The web UI currently renders the generic
   connection status; a dedicated approval call-to-action is still needed.

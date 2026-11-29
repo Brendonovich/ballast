@@ -45,12 +45,25 @@ const withRoot = async (body: (root: string, env: Record<string, string>) => Pro
 describe("saved service config", () => {
   test("applies only when no flag or environment value overrides it", () =>
     withRoot(async (root, env) => {
-      const saved = await run(env, saveServiceConfig(root, { host: "100.88.38.104", port: 47832 }));
-      expect(saved).toEqual({ schemaVersion: 1, host: "100.88.38.104", port: 47832 });
+      const saved = await run(
+        env,
+        saveServiceConfig(root, {
+          host: "100.88.38.104",
+          port: 47832,
+          trustedOrigins: ["http://brendan-box:47832/"],
+        }),
+      );
+      expect(saved).toEqual({
+        schemaVersion: 1,
+        host: "100.88.38.104",
+        port: 47832,
+        trustedOrigins: ["http://brendan-box:47832"],
+      });
 
       const fromFile = await run(env, resolveServeOptions({}));
       expect(fromFile.host).toBe("100.88.38.104");
       expect(fromFile.port).toBe(47832);
+      expect(fromFile.trustedOrigins).toContain("http://brendan-box:47832");
 
       const fromFlag = await run(env, resolveServeOptions({ host: "127.0.0.1", port: 5000 }));
       expect(fromFlag.host).toBe("127.0.0.1");
@@ -69,6 +82,7 @@ describe("saved service config", () => {
       const afterReset = await run(env, resolveServeOptions({}));
       expect(afterReset.host).toBe("127.0.0.1");
       expect(afterReset.port).toBe(0);
+      expect(afterReset.trustedOrigins).toEqual([]);
     }));
 
   test("a malformed file is reported instead of silently defaulting", () =>

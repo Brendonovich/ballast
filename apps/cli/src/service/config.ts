@@ -253,6 +253,9 @@ export const resolveServeOptions = (
     for (const origin of input.trustedOrigins ?? []) {
       trustedOrigins.push(parseTrustedOrigin(origin, "--trusted-origin"));
     }
+    for (const origin of saved.trustedOrigins ?? []) {
+      trustedOrigins.push(origin);
+    }
 
     const logDir = input.logDir ?? env["BALLAST_LOG_DIR"];
     const cloudUrl = input.cloudUrl ?? env["BALLAST_CLOUD_URL"];
@@ -320,12 +323,16 @@ export interface ServiceConfig {
   readonly schemaVersion: 1;
   readonly host?: string;
   readonly port?: number;
+  /** Extra origins admitted in Host and Origin, such as a MagicDNS name. */
+  readonly trustedOrigins?: ReadonlyArray<string>;
 }
 
 export interface ServiceConfigUpdate {
   readonly host?: string | undefined;
   readonly port?: number | undefined;
-  /** Start from an empty config, then apply host/port. */
+  /** Added to the saved list, deduplicated. */
+  readonly trustedOrigins?: ReadonlyArray<string> | undefined;
+  /** Start from an empty config, then apply host/port/trusted origins. */
   readonly reset?: boolean | undefined;
 }
 
@@ -351,6 +358,7 @@ export const readServiceConfig = (
     const record = value as Record<string, unknown>;
     const host = record["host"];
     const port = record["port"];
+    const origins = record["trustedOrigins"];
     if (host !== undefined && typeof host !== "string") {
       return yield* Effect.fail(
         new ServeConfigError({ message: `${file}: "host" must be a string` }),
@@ -361,10 +369,24 @@ export const readServiceConfig = (
         new ServeConfigError({ message: `${file}: "port" must be a number` }),
       );
     }
+    if (
+      origins !== undefined &&
+      (!Array.isArray(origins) || origins.some((value) => typeof value !== "string"))
+    ) {
+      return yield* Effect.fail(
+        new ServeConfigError({
+          message: `${file}: "trustedOrigins" must be an array of origins`,
+        }),
+      );
+    }
+    const trustedOrigins = Array.isArray(origins)
+      ? origins.map((value) => parseTrustedOrigin(value as string, file))
+      : undefined;
     return {
       schemaVersion: 1,
       ...(typeof host === "string" ? { host: parseHost(host, file) } : {}),
       ...(typeof port === "number" ? { port: parsePort(String(port)) } : {}),
+      ...(trustedOrigins === undefined ? {} : { trustedOrigins }),
     };
   });
 
@@ -383,10 +405,19 @@ export const saveServiceConfig = (
     const host = update.host === undefined ? current.host : parseHost(update.host, "--host");
     const port =
       update.port === undefined ? current.port : parsePort(String(update.port));
+    const trustedOrigins = [
+      ...new Set([
+        ...(current.trustedOrigins ?? []),
+        ...(update.trustedOrigins ?? []).map((origin) =>
+          parseTrustedOrigin(origin, "--trusted-origin"),
+        ),
+      ]),
+    ];
     const next: ServiceConfig = {
       schemaVersion: 1,
       ...(host === undefined ? {} : { host }),
       ...(port === undefined ? {} : { port }),
+      ...(trustedOrigins.length === 0 ? {} : { trustedOrigins }),
     };
     yield* writeJsonAtomic(serviceConfigPath(path, stateDir), next, 0o600).pipe(
       Effect.mapError(

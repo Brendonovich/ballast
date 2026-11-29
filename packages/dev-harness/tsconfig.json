@@ -19,9 +19,6 @@
       "path": "integration"
     },
     {
-      "path": "../integrations/http"
-    },
-    {
       "path": "../integrations/keyboard"
     },
     {

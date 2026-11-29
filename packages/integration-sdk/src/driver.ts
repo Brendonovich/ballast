@@ -69,6 +69,13 @@ export interface DriverScript {
   readonly slots: ReadonlyArray<string>;
 }
 
+/** One running script, for service-level drivers that serve every project. */
+export interface DriverRunningScript {
+  readonly projectId: string;
+  readonly scriptId: string;
+  readonly manifest: Manifest;
+}
+
 /** Everything a driver needs to know about the record it is starting. */
 export interface DriverStartInput {
   readonly integration: string;
@@ -178,12 +185,16 @@ export interface ServiceDriverHost {
   readonly env: (keys: ReadonlyArray<string>) => Effect.Effect<IntegrationEnvironment>;
   readonly patch: (connectionId: string, patch: DriverPatch) => Effect.Effect<void>;
   readonly publish: (input: {
-    readonly connectionId: string;
+    readonly integration: string;
+    /** Omitted for a service-level driver that has no connection record. */
+    readonly connectionId?: string;
     readonly slot: string;
     readonly topic: string;
     readonly payload: unknown;
     readonly key?: string;
   }) => void;
+  /** Every running script, for service-level drivers with no connection record. */
+  readonly runningScripts: Effect.Effect<ReadonlyArray<DriverRunningScript>>;
   readonly log: (
     level: "debug" | "info" | "warn" | "error",
     message: string,
@@ -223,21 +234,27 @@ export interface IntegrationDriver {
     input: DriverStartInput,
     host: DriverHost,
   ) => Effect.Effect<DriverPatch, AgentError, DriverServices>;
-  readonly start: (
+  /**
+   * Start one connection record. Absent for a service-level integration that
+   * has no connection records and runs from `reconcile` instead.
+   */
+  readonly start?: (
     input: DriverStartInput,
     host: DriverHost,
   ) => Effect.Effect<DriverInstance, AgentError, DriverServices>;
-  /** Interactive authorization, for descriptors with `requiresAuth`. */
   /**
-   * Service-level reconcile for shared runtimes, called once per kind after
-   * the per-record pass. Integrations that keep one runtime for every record
-   * of their kind (a shared webhook listener) or that reconcile per owning
-   * script use this instead of doing the work in `start`.
+   * Service-level reconcile for drivers that are not tied to one record,
+   * called once per kind after the per-record pass. Integrations that keep one
+   * runtime for every record of their kind (a shared listener) or that serve
+   * the whole service with no records use this instead of `start`. Return a
+   * `DriverInstance` to serve requests and option sources while no connection
+   * record exists; return nothing otherwise.
    */
   readonly reconcile?: (
     records: ReadonlyArray<ReconcileRecord>,
     host: ServiceDriverHost,
-  ) => Effect.Effect<void, never, DriverServices>;
+  ) => Effect.Effect<DriverInstance | void, never, DriverServices>;
+  /** Interactive authorization, for descriptors with `requiresAuth`. */
   readonly auth?: (
     input: DriverStartInput & {
       readonly scopes?: ReadonlyArray<string>;

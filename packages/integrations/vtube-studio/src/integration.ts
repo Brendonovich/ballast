@@ -6,14 +6,18 @@ import { Socket } from "effect/socket";
 import { agentError } from "@ballast/agent-protocol";
 import type { ConnectionApproval } from "@ballast/agent-protocol";
 import { connectionRequestError } from "@ballast/core";
-import type { DriverInstance, IntegrationDriver } from "@ballast/integration-sdk";
+import type {
+  DriverInstance,
+  DriverStartInput,
+  IntegrationDriver,
+} from "@ballast/integration-sdk";
 import { VTubeStudioDriver } from "./driver/index.ts";
 import type { VTubeStudioSubscription } from "./driver/index.ts";
 
 export { connectionIntegrations as descriptors } from "./manifest.ts";
 
 const subscriptionsFor = (
-  input: Parameters<IntegrationDriver["start"]>[0],
+  input: DriverStartInput,
 ): ReadonlyArray<VTubeStudioSubscription> =>
   input.scripts.flatMap((script) =>
     script.manifest.topics

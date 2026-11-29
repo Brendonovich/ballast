@@ -68,14 +68,14 @@ export const integrationName = (integration: string): string => {
       return "VTube Studio";
     case "keyboard":
       return "Keyboard";
-    case "midi":
-      return "MIDI";
+    case "midi-input":
+      return "MIDI input";
+    case "midi-output":
+      return "MIDI output";
     case "websocket-client":
       return "WebSocket client";
     case "websocket-server":
       return "WebSocket server";
-    case "http":
-      return "HTTP webhooks";
     default:
       return integration;
   }

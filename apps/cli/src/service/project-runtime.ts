@@ -480,10 +480,19 @@ export const ProjectRuntimeLive = (options: ProjectRuntimeOptions) =>
         if (manifest === undefined) return options;
         for (const param of manifest.params) {
           if (param.options === undefined) continue;
-          const instanceId = record.bindings[param.options.integration + "/" + param.options.slot];
-          if (instanceId === undefined) continue;
+          const key = param.options.integration + "/" + param.options.slot;
+          const instanceId = record.bindings[key];
+          const declared = manifest.connections.some(
+            (connection) => connection.integration + "/" + connection.slot === key,
+          );
+          // A service-level integration has no connection record; ask its
+          // shared driver. An unbound declared connection has nothing to ask.
+          if (instanceId === undefined && declared) continue;
           const values = yield* connections
-            .optionValues({ ...param.options, connectionId: instanceId })
+            .optionValues({
+              ...param.options,
+              ...(instanceId === undefined ? {} : { connectionId: instanceId }),
+            })
             .pipe(Effect.catch(() => Effect.succeed(undefined)));
           if (values !== undefined) options.set(param.key, values);
         }
@@ -737,10 +746,20 @@ export const ProjectRuntimeLive = (options: ProjectRuntimeOptions) =>
         const failed = unitIssue(issues, topic.name);
         const connection = boundConnection(record, connectionsById, topic.integration, topic.slot);
         const connected = connection?.status === "connected";
+        // Keyboard is service-level: it has no connection entry in the
+        // manifest, so a running worker is the only readiness signal.
+        const connectionless = !manifest.connections.some(
+          (entry) => entry.integration === topic.integration,
+        );
         return {
           kind: "topic",
           name: topic.name,
-          status: failed === undefined ? (active && connected ? "active" : "waiting") : "failed",
+          status:
+            failed === undefined
+              ? active && (connected || connectionless)
+                ? "active"
+                : "waiting"
+              : "failed",
           ...(failed?.detail === undefined ? {} : { lastError: failed.detail }),
           ...(topic.source === undefined ? {} : { source: topic.source }),
         };
@@ -1882,13 +1901,19 @@ export const ProjectRuntimeLive = (options: ProjectRuntimeOptions) =>
             value.every((entry) => typeof entry === "string"));
         if (!valid) return yield* Effect.fail(agentError("invalid", "Param " + key + " expects a " + param.type + " value"));
         if ((param.type === "enum" || param.type === "strings") && param.options !== undefined) {
-          const instanceId =
-            record.bindings[param.options.integration + "/" + param.options.slot];
+          const key = param.options.integration + "/" + param.options.slot;
+          const instanceId = record.bindings[key];
+          const declared = manifest.connections.some(
+            (connection) => connection.integration + "/" + connection.slot === key,
+          );
           const options =
-            instanceId === undefined
+            instanceId === undefined && declared
               ? undefined
               : yield* connections
-                  .optionValues({ ...param.options, connectionId: instanceId })
+                  .optionValues({
+                    ...param.options,
+                    ...(instanceId === undefined ? {} : { connectionId: instanceId }),
+                  })
                   .pipe(Effect.catch(() => Effect.succeed(undefined)));
           if (options !== undefined) {
             const selected =

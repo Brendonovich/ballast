@@ -9,12 +9,30 @@ const example = fileURLToPath(
 const callRequest = fileURLToPath(new URL("./fixtures/call-request.ts", import.meta.url));
 
 describe("plan keyboard scripts", () => {
-  it.effect("records a Hotkey subscription with its canonical combo as the condition", () =>
+  it.effect("subscribes without a connection and records the hotkey condition", () =>
     Effect.gen(function* () {
       const manifest = yield* plan(example);
-      const hotkey = manifest.topics.find((entry) => entry.topic === "keyboard/Hotkey");
 
-      expect(hotkey?.condition).toEqual({ keys: "Ctrl+Shift+F1", state: "down" });
+      expect(manifest.connections).toEqual([]);
+      expect(
+        manifest.topics.map((topic) => [topic.integration, topic.slot, topic.topic]),
+      ).toEqual([
+        ["keyboard", "local", "keyboard/Hotkey"],
+        ["keyboard", "local", "keyboard/KeyDown"],
+      ]);
+      expect(manifest.topics.find((entry) => entry.topic === "keyboard/Hotkey")?.condition).toEqual({
+        keys: "Ctrl+Shift+F1",
+        state: "down",
+      });
+      expect(manifest.requests).toEqual([
+        { integration: "keyboard", slot: "local", request: "keyboard/tap", scopes: [] },
+        {
+          integration: "keyboard",
+          slot: "local",
+          request: "keyboard/toggle",
+          scopes: [],
+        },
+      ]);
     }),
   );
 

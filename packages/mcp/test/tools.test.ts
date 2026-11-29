@@ -517,7 +517,7 @@ describe("catalog", () => {
     expect(selection.integrations).toHaveLength(8);
     expect(selection.integrations.every((integration) => integration.topics.length === 0)).toBe(true);
     expect(selection.integrations.every((integration) => integration.requests.length === 0)).toBe(true);
-    expect(selection.connectionKinds).toHaveLength(4);
+    expect(selection.connectionKinds).toHaveLength(3);
   });
 
   it("lists topics and requests for one integration", () => {
@@ -537,7 +537,7 @@ describe("catalog", () => {
 
   it("filters to connection kinds", () => {
     const selection = selectCatalog({ kind: "connections" });
-    expect(selection.connectionKinds).toHaveLength(4);
+    expect(selection.connectionKinds).toHaveLength(3);
     expect(selection.integrations.every((integration) => integration.topics.length === 0)).toBe(true);
     expect(selection.integrations.every((integration) => integration.requests.length === 0)).toBe(true);
   });

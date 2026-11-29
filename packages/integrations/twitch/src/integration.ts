@@ -458,6 +458,7 @@ const reconcile = (
         entry.owners.delete(owner);
       }
     }
+    return undefined;
   });
 
 const auth: NonNullable<IntegrationDriver["auth"]> = (input, host) =>

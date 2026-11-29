@@ -1,8 +1,8 @@
+import * as Keyboard from "@ballast/module-keyboard";
 import { Effect } from "effect";
-import * as Keyboard from "../../src/index.ts";
 
-/** Plan must kill this: init may declare a request, never call it. */
+// Deliberately invalid: init calls a request. The planner must report it.
 export default Effect.gen(function* () {
-    const keyboard = yield* Keyboard.Connection("main");
-    yield* keyboard.tap({ key: "F1" });
+  const keyboard = yield* Keyboard.output;
+  yield* keyboard.tap({ key: "F1" }).pipe(Effect.orDie);
 });

@@ -949,6 +949,11 @@ const ServiceConfigFlags = {
     Flag.withDescription("Listen on this port (saved; 0 picks a free port)"),
     Flag.optional,
   ),
+  trustedOrigin: Flag.String("trusted-origin").pipe(
+    Flag.withDescription("Also admit this exact origin in Host and Origin (saved; repeatable)"),
+    Flag.withMetavar("origin"),
+    Flag.atMost(100),
+  ),
   reset: Flag.Boolean("reset").pipe(
     Flag.withDescription("Remove the saved host and port"),
     Flag.withDefault(false),
@@ -963,17 +968,27 @@ const saveConfigFlags = (
   input: {
     readonly host?: Option.Option<string> | undefined;
     readonly port?: Option.Option<number> | undefined;
+    readonly trustedOrigin?: ReadonlyArray<string> | undefined;
     readonly reset?: boolean | undefined;
   },
 ): Effect.Effect<boolean, Error, CliServices> =>
   Effect.gen(function* () {
     const host = input.host === undefined ? undefined : valueOf(input.host);
     const port = input.port === undefined ? undefined : valueOf(input.port);
-    if (host === undefined && port === undefined && input.reset !== true) return false;
+    const trustedOrigin = input.trustedOrigin ?? [];
+    if (
+      host === undefined &&
+      port === undefined &&
+      trustedOrigin.length === 0 &&
+      input.reset !== true
+    ) {
+      return false;
+    }
     const path = yield* Path.Path;
     const update: ServiceConfigUpdate = {
       ...(host === undefined ? {} : { host }),
       ...(port === undefined ? {} : { port }),
+      ...(trustedOrigin.length === 0 ? {} : { trustedOrigins: trustedOrigin }),
       ...(input.reset === true ? { reset: true } : {}),
     };
     yield* saveServiceConfig(stateDir, update).pipe(
@@ -990,6 +1005,7 @@ const serviceAction = (
     readonly dataDir: Option.Option<string>;
     readonly host?: Option.Option<string> | undefined;
     readonly port?: Option.Option<number> | undefined;
+    readonly trustedOrigin?: ReadonlyArray<string> | undefined;
     readonly reset?: boolean | undefined;
   },
 ): Effect.Effect<void, Error, CliServices> =>
@@ -1089,11 +1105,14 @@ const serviceConfigShow = Command.make(
       const file = serviceConfigPath(path, stateDir);
       const host = valueOf(input.host);
       const port = valueOf(input.port);
-      const writing = input.reset || host !== undefined || port !== undefined;
+      const trustedOrigins = input.trustedOrigin;
+      const writing =
+        input.reset || host !== undefined || port !== undefined || trustedOrigins.length > 0;
       const saved = writing
         ? yield* saveServiceConfig(stateDir, {
             ...(host === undefined ? {} : { host }),
             ...(port === undefined ? {} : { port }),
+            ...(trustedOrigins.length === 0 ? {} : { trustedOrigins }),
             ...(input.reset ? { reset: true } : {}),
           })
         : yield* readServiceConfig(stateDir);
@@ -1111,6 +1130,17 @@ const serviceConfigShow = Command.make(
           (env["BALLAST_SERVICE_PORT"] === undefined
             ? ""
             : " (BALLAST_SERVICE_PORT=" + env["BALLAST_SERVICE_PORT"] + " overrides)"),
+      );
+      console.log(
+        "trusted origins " +
+          (saved.trustedOrigins === undefined || saved.trustedOrigins.length === 0
+            ? "none"
+            : saved.trustedOrigins.join(", ")) +
+          (env["BALLAST_TRUSTED_ORIGINS"] === undefined
+            ? ""
+            : " (BALLAST_TRUSTED_ORIGINS=" +
+              env["BALLAST_TRUSTED_ORIGINS"] +
+              " also applies)"),
       );
       if (writing) console.log("run `ballast service restart` to apply");
     }).pipe(Effect.mapError((error) => new Error(formatError(error)))),

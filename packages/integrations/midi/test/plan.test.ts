@@ -7,16 +7,24 @@ const example = fileURLToPath(new URL("../../../../examples/midi-cc.ts", import.
 const callRequest = fileURLToPath(new URL("./fixtures/call-request.ts", import.meta.url));
 
 describe("plan MIDI scripts", () => {
-  it.effect("grants the whole midi/* request namespace and records the outputs option source", () =>
+  it.effect("declares separate input and output connections", () =>
     Effect.gen(function* () {
       const manifest = yield* plan(example);
 
+      expect(manifest.connections).toEqual([
+        { integration: "midi-input", slot: "controller", location: "local" },
+        { integration: "midi-output", slot: "synth", location: "local" },
+      ]);
+      expect(manifest.topics.map((topic) => [topic.integration, topic.slot, topic.topic])).toEqual([
+        ["midi-input", "controller", "midi/ControlChange"],
+        ["midi-input", "controller", "midi/RawMessage"],
+      ]);
       expect(manifest.requests).toEqual([
-        { integration: "midi", slot: "controller", request: "midi/*", scopes: [] },
+        { integration: "midi-output", slot: "synth", request: "midi/*", scopes: [] },
       ]);
       expect(manifest.params[0]?.options).toEqual({
-        integration: "midi",
-        slot: "controller",
+        integration: "midi-output",
+        slot: "synth",
         source: "outputs",
       });
     }),

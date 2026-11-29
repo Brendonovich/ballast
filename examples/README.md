@@ -5,7 +5,7 @@ Sample Ballast scripts:
 - `tick-echo.ts` — the dev harness integration (params, request, topic).
   Topics are subscribed through namespace objects:
   `Harness.Tick.subscribe(harness, (tick) => ...)`. The harness is private
-  test tooling; real projects use OBS, Twitch, WebSocket or webhooks.
+  test tooling; real projects use OBS, Twitch or WebSocket.
 - `database.ts` — declares a local SQLite database with
   `Ballast.Database("main")`, creates a table in `Ballast.run`, and inserts +
   counts a row per harness tick (`yield* db.client` gives the effect/sql

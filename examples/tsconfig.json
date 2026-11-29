@@ -15,7 +15,6 @@
     "keyboard-hotkey.ts",
     "midi-cc.ts",
     "vts-hotkey.ts",
-    "webhook-to-obs.ts",
     "ws-bridge.ts",
     "timer-cooldown.ts",
     "database.ts",
@@ -47,9 +46,6 @@
     },
     {
       "path": "../packages/integrations/vtube-studio"
-    },
-    {
-      "path": "../packages/integrations/http"
     },
     {
       "path": "../packages/integrations/websocket"

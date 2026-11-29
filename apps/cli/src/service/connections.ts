@@ -360,7 +360,7 @@ export interface ConnectionManagerOptions {
     readonly slot: string;
     readonly topic: string;
     readonly payload: unknown;
-    readonly connectionId: string;
+    readonly connectionId?: string;
     readonly key?: string;
   }) => Effect.Effect<void>;
   readonly log?: (entry: LogInput) => Effect.Effect<void>;
@@ -385,7 +385,7 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
           slot: string;
           topic: string;
           payload: unknown;
-          connectionId: string;
+          connectionId?: string;
           key?: string;
         }) => (Option.isSome(routerOption) ? routerOption.value.publishInbound(event) : Effect.void));
       const cloud: ServiceDriverHost["cloud"] =
@@ -457,6 +457,8 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
       const retries = yield* Ref.make<
         ReadonlyMap<string, { readonly attempts: number; readonly nextAt: number }>
       >(new Map());
+      /** Service-level drivers that serve requests without a connection record. */
+      const sharedInstances = yield* Ref.make<ReadonlyMap<string, DriverInstance>>(new Map());
       const shellPermissions = yield* Ref.make<{ accessibility: PermissionStatus }>({
         accessibility: "unknown",
       });
@@ -858,20 +860,25 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
         env: (keys) => readEnvironment(keys),
         patch: (connectionId, patch) =>
           updateRecord(connectionId, (current) => applyPatch(current, patch)).pipe(Effect.asVoid),
-        publish: ({ connectionId, slot, topic, payload, key }) => {
-          const record = Effect.runSync(Ref.get(state)).get(connectionId);
-          if (record === undefined) return;
+        publish: ({ integration, connectionId, slot, topic, payload, key }) => {
           Effect.runForkWith(context)(
             publishInbound({
-              integration: record.integration,
+              integration,
               slot,
               topic,
               payload,
-              connectionId,
+              ...(connectionId === undefined ? {} : { connectionId }),
               ...(key === undefined ? {} : { key }),
             }),
           );
         },
+        runningScripts: Effect.map(Ref.get(lastInput), (input) =>
+          input.running.map((entry) => ({
+            projectId: entry.projectId,
+            scriptId: entry.scriptId,
+            manifest: entry.manifest,
+          })),
+        ),
         log: (level, message) => logWrite({ level, source: "connection", message }),
         accountSlots,
         permissions: Effect.map(Ref.get(shellPermissions), (value) => ({
@@ -929,6 +936,15 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
         topicsKey: string,
       ): Effect.Effect<ConnectionRecord, AgentError> =>
         Effect.gen(function* () {
+          const start = definition.start;
+          if (start === undefined) {
+            return yield* Effect.fail(
+              agentError(
+                "invalid",
+                `"${record.integration}" has no per-connection driver`,
+              ),
+            );
+          }
           const input = yield* Ref.get(lastInput);
           const scope = yield* Scope.make();
           const token = {};
@@ -944,9 +960,10 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
               topicsKey,
             },
           }));
-          const instance = yield* definition
-            .start(startInputFor(record, input, mode), hostFor(record, token))
-            .pipe(
+          const instance = yield* start(
+            startInputFor(record, input, mode),
+            hostFor(record, token),
+          ).pipe(
               Effect.provideService(Scope.Scope, scope),
               provideDriver,
               Effect.onError(() => Scope.close(scope, Exit.void)),
@@ -1063,11 +1080,14 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
             }));
           }
           const definition = driverFor(record.integration);
-          if (definition === undefined) {
+          if (definition === undefined || definition.start === undefined) {
             return yield* updateRecord(record.id, (current) => ({
               ...current,
               status: "error",
-              lastError: `No driver is installed for integration "${record.integration}"`,
+              lastError:
+                definition === undefined
+                  ? `No driver is installed for integration "${record.integration}"`
+                  : `"${record.integration}" is a service-level integration and has no connection driver`,
             }));
           }
           return yield* startInstance(record, definition, mode, configKey, topicsKey).pipe(
@@ -1124,7 +1144,15 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
                   running: record.instance !== undefined,
                 };
               });
-            yield* definition.reconcile(recordsForKind, serviceHost).pipe(provideDriver);
+            const instance = yield* definition
+              .reconcile(recordsForKind, serviceHost)
+              .pipe(provideDriver);
+            yield* Ref.update(sharedInstances, (current) => {
+              const next = new Map(current);
+              if (instance === undefined) next.delete(kind);
+              else next.set(kind, instance);
+              return next;
+            });
           }
         });
 
@@ -1569,6 +1597,10 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
           const id = input.connectionId ?? `${input.integration}/${input.slot}`;
           const record = yield* getRecord(id);
           if (record === undefined) {
+            const shared = (yield* Ref.get(sharedInstances)).get(input.integration);
+            if (shared !== undefined) {
+              return yield* shared.request(input.request, input.input, input.slot);
+            }
             return yield* Effect.fail(
               new ConnectionUnavailable({
                 integration: input.integration,
@@ -1579,6 +1611,10 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
             );
           }
           if (record.instance?.instance === undefined) {
+            const shared = (yield* Ref.get(sharedInstances)).get(input.integration);
+            if (shared !== undefined) {
+              return yield* shared.request(input.request, input.input, input.slot);
+            }
             return yield* Effect.fail(
               new ConnectionUnavailable({
                 integration: record.integration,
@@ -1627,6 +1663,24 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
       }): Effect.Effect<ReadonlyArray<string>, AgentError> =>
         Effect.gen(function* () {
           const id = source.connectionId ?? `${source.integration}/${source.slot}`;
+          const existing = yield* getRecord(id);
+          const shared = (yield* Ref.get(sharedInstances)).get(source.integration);
+          if (
+            shared?.optionValues !== undefined &&
+            (existing === undefined || existing.instance?.instance === undefined)
+          ) {
+            return yield* shared.optionValues(source.source).pipe(
+              Effect.mapError((error) => agentError("upstream", error.message)),
+            );
+          }
+          if (driverFor(source.integration)?.start === undefined) {
+            return yield* Effect.fail(
+              agentError(
+                "upstream",
+                `The service-level ${source.integration} driver has no option source ${source.source}`,
+              ),
+            );
+          }
           const record = yield* ensureRecord(id);
           if (!record.manual) {
             yield* updateRecord(id, (current) => ({ ...current, manual: true }));
@@ -1657,6 +1711,7 @@ export const ConnectionManagerLive = (options: ConnectionManagerOptions) =>
           for (const record of yield* records()) {
             yield* closeDriver(record);
           }
+          yield* Ref.set(sharedInstances, new Map());
         });
 
       /** Used by the user-facing Connect action, never to gate a project start. */

@@ -402,7 +402,10 @@ export const EventRouterLive = Layer.effect(
       key: string,
       input: InboundEvent,
     ): Effect.Effect<void> => {
-      const unitName = entry.unitNames?.get(key) ?? entry.unitNames?.get(input.key ?? "");
+      const unitName =
+        entry.unitNames?.get(key) ??
+        entry.unitNames?.get(input.key ?? "") ??
+        entry.unitNames?.get(`${input.integration}/${input.slot}/${input.topic}`);
       return events.record({
         ...(input.eventId === undefined ? {} : { id: input.eventId }),
         direction: "inbound",
@@ -436,6 +439,9 @@ export const EventRouterLive = Layer.effect(
         }
         if (keys.length > 0) return keys;
       }
+      // The driver may use a key that carries more than integration/slot/topic
+      // (keyboard hotkeys embed their combo and edge). Prefer that exact key.
+      if (input.key !== undefined && subscriptions.has(input.key)) return [input.key];
       const fallback = `${input.integration}/${input.slot}/${input.topic}`;
       return subscriptions.has(fallback) ? [fallback] : [];
     };

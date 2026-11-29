@@ -42,25 +42,11 @@ export default Effect.gen(function* () {
 });
 `;
 
-const httpWebhookScript = `import * as Http from "@ballast/module-http";
-import { Effect, Schema } from "effect";
-
-const Donation = Schema.Struct({ from: Schema.String, amount: Schema.Number });
-
-export default Effect.gen(function* () {
-  const hook = yield* Http.Webhook("kofi");
-  yield* Http.Webhook.json(Donation).subscribe("donation", hook, (donation) =>
-    Effect.log("donation " + donation.from + " " + donation.amount),
-  );
-});
-`;
-
 const keyboardScript = `import * as Keyboard from "@ballast/module-keyboard";
 import { Effect } from "effect";
 
 export default Effect.gen(function* () {
-  const keyboard = yield* Keyboard.Connection("main");
-  yield* Keyboard.KeyDown.subscribe("key-down", keyboard, (event) => Effect.log("keydown " + event.key));
+  yield* Keyboard.KeyDown.subscribe("key-down", (event) => Effect.log("keydown " + event.key));
 });
 `;
 
@@ -68,7 +54,7 @@ const midiScript = `import * as Midi from "@ballast/module-midi";
 import { Effect } from "effect";
 
 export default Effect.gen(function* () {
-  const midi = yield* Midi.Connection("controller");
+  const midi = yield* Midi.Input("controller");
   yield* Midi.NoteOn.subscribe("note-on", midi, (event) => Effect.log("midi note " + event.note));
 });
 `;
@@ -149,7 +135,7 @@ const makeProject = (root: string, scripts: Readonly<Record<string, string>>) =>
   Effect.gen(function* () {
     yield* Effect.promise(() => mkdir(join(root, "scripts"), { recursive: true }));
     yield* Effect.promise(() => mkdir(join(root, "node_modules", "@ballast"), { recursive: true }));
-    for (const pkg of ["core", "harness", "module-obs", "module-websocket", "module-http", "module-keyboard", "module-midi"]) {
+    for (const pkg of ["core", "harness", "module-obs", "module-websocket", "module-keyboard", "module-midi"]) {
       yield* Effect.promise(() =>
         symlink(join(agentNodeModules, "@ballast", pkg), join(root, "node_modules", "@ballast", pkg), "dir"),
       );
@@ -173,7 +159,7 @@ const makeProject = (root: string, scripts: Readonly<Record<string, string>>) =>
 
 describe("integration drivers through the service", () => {
   it.live(
-    "WebSocket client/server and HTTP webhook",
+    "WebSocket client/server",
     () =>
       Effect.gen(function* () {
         const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "ballast-drivers-")));
@@ -185,7 +171,6 @@ describe("integration drivers through the service", () => {
         yield* makeProject(project, {
           "ws-server.ts": wsServerScript,
           "ws-client.ts": wsClientScript,
-          "http-webhook.ts": httpWebhookScript,
         });
 
         const wsServer = yield* Effect.acquireRelease(
@@ -254,22 +239,9 @@ describe("integration drivers through the service", () => {
             values: [{ key: "url", value: wsServer.url }],
           }),
         );
-        const kofiConnection = yield* call((client) =>
-          client.ConfigureConnection({
-            connectionId: "http/kofi",
-            values: [
-              { key: "webhookTransport", value: "local" },
-              { key: "webhookPort", value: "0" },
-              { key: "webhookPath", value: "/hooks/kofi" },
-              { key: "webhookResponseStatus", value: "200" },
-              { key: "webhookResponseBody", value: "ok" },
-            ],
-          }),
-        );
         for (const [integration, slot, instanceId] of [
           ["websocket-server", "bridge", bridgeConnection.id],
           ["websocket-client", "upstream", upstreamConnection.id],
-          ["http", "kofi", kofiConnection.id],
         ] as const) {
           yield* call((client) =>
             client.SetProjectBinding({ projectId, integration, slot, instanceId }),
@@ -322,32 +294,6 @@ describe("integration drivers through the service", () => {
         yield* call((client) =>
           client.StreamLogs({ projectId }).pipe(
             Stream.filter((entry) => entry.message.includes("ws client hello client")),
-            Stream.take(1),
-            Stream.runCollect,
-          ),
-        ).pipe(Effect.timeout("20 seconds"));
-
-        const hook = yield* waitFor(
-          "webhook address",
-          call((client) => client.GetConnection({ connectionId: "http/kofi" })).pipe(
-            Effect.map((connection) => connection.detail),
-            Effect.map((detail) => (detail?.includes("/hooks/kofi") === true ? detail : undefined)),
-          ),
-          service.output,
-        );
-        const hookPort = Number(/:([0-9]+)/.exec(hook)?.[1]);
-        expect(hookPort).toBeGreaterThan(0);
-        const response = yield* Effect.promise(() =>
-          fetch(`http://127.0.0.1:${hookPort}/hooks/kofi`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ from: "alice", amount: 5 }),
-          }),
-        );
-        expect(response.status).toBe(200);
-        yield* call((client) =>
-          client.StreamLogs({ projectId }).pipe(
-            Stream.filter((entry) => entry.message.includes("donation alice 5")),
             Stream.take(1),
             Stream.runCollect,
           ),

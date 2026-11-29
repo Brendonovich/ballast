@@ -1,7 +1,7 @@
 # Ballast
 
 A desktop agent that runs typed Effect scripts against your streaming tools (OBS, VTube Studio,
-MIDI, keyboard, WebSocket, HTTP/webhooks) and cloud services (Twitch, Ko-fi-style webhooks), with
+MIDI, keyboard, WebSocket) and cloud services (Twitch, Ko-fi-style webhooks), with
 a cloud that handles OAuth, webhooks and relaying events to your machine.
 
 Scripts are written with Effect and `@ballast/core`. Running a script in plan mode works out the

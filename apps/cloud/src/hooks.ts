@@ -95,9 +95,8 @@ export interface HookVerificationInput {
 }
 
 /**
- * Edge verification for a cloud hook. Mirrors the agent-side driver in
- * @ballast/module-http: shared-secret or HMAC-SHA256 over the raw body, with
- * an optional timestamp prefix and replay window.
+ * Edge verification for a cloud hook: shared-secret or HMAC-SHA256 over the
+ * raw body, with an optional timestamp prefix and replay window.
  */
 export const verifyHook = (
   input: HookVerificationInput,

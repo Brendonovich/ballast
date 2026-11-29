@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@ballast/agent-protocol": "workspace:*",
-    "@ballast/module-http": "workspace:*",
     "@ballast/module-keyboard": "workspace:*",
     "@ballast/module-midi": "workspace:*",
     "@ballast/module-obs": "workspace:*",

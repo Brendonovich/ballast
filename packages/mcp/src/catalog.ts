@@ -89,12 +89,6 @@ export const connectionKinds: ReadonlyArray<ConnectionKind> = [
     description:
       "The Ballast cloud holds the provider subscription (for example Twitch EventSub) and relays events to the agent. OAuth runs in the cloud; the agent calls the provider API with short-lived tokens.",
   },
-  {
-    id: "cloud-webhook",
-    title: "Cloud or local webhook",
-    description:
-      "The user pastes a per-connection URL into a provider such as Ko-fi or Streamlabs. The agent verifies and delivers the webhook locally, or receives it through the cloud relay.",
-  },
 ];
 
 const humanize = (name: string): string =>
@@ -259,56 +253,56 @@ const twitchRequests: ReadonlyArray<CatalogRequest> = Object.entries(
 
 const midiRequests: ReadonlyArray<CatalogRequest> = [
   {
-    integration: "midi",
+    integration: "midi-output",
     name: "midi/noteOn",
     description: "Send a MIDI Note On message.",
     scopes: [],
-    grantedBy: "Midi.Connection(slot) grants midi/*; call midi.noteOn",
+    grantedBy: "Midi.Output(slot) grants midi/*; call midi.noteOn",
     input: toJsonSchema(Midi.NoteOnInputSchema),
     output: toJsonSchema(Midi.RequestOutputSchema),
   },
   {
-    integration: "midi",
+    integration: "midi-output",
     name: "midi/noteOff",
     description: "Send a MIDI Note Off message.",
     scopes: [],
-    grantedBy: "Midi.Connection(slot) grants midi/*; call midi.noteOff",
+    grantedBy: "Midi.Output(slot) grants midi/*; call midi.noteOff",
     input: toJsonSchema(Midi.NoteOffInputSchema),
     output: toJsonSchema(Midi.RequestOutputSchema),
   },
   {
-    integration: "midi",
+    integration: "midi-output",
     name: "midi/controlChange",
     description: "Send a MIDI Control Change message.",
     scopes: [],
-    grantedBy: "Midi.Connection(slot) grants midi/*; call midi.controlChange",
+    grantedBy: "Midi.Output(slot) grants midi/*; call midi.controlChange",
     input: toJsonSchema(Midi.ControlChangeInputSchema),
     output: toJsonSchema(Midi.RequestOutputSchema),
   },
   {
-    integration: "midi",
+    integration: "midi-output",
     name: "midi/programChange",
     description: "Send a MIDI Program Change message.",
     scopes: [],
-    grantedBy: "Midi.Connection(slot) grants midi/*; call midi.programChange",
+    grantedBy: "Midi.Output(slot) grants midi/*; call midi.programChange",
     input: toJsonSchema(Midi.ProgramChangeInputSchema),
     output: toJsonSchema(Midi.RequestOutputSchema),
   },
   {
-    integration: "midi",
+    integration: "midi-output",
     name: "midi/pitchBend",
     description: "Send a signed MIDI pitch bend (-8192 to 8191).",
     scopes: [],
-    grantedBy: "Midi.Connection(slot) grants midi/*; call midi.pitchBend",
+    grantedBy: "Midi.Output(slot) grants midi/*; call midi.pitchBend",
     input: toJsonSchema(Midi.PitchBendInputSchema),
     output: toJsonSchema(Midi.RequestOutputSchema),
   },
   {
-    integration: "midi",
+    integration: "midi-output",
     name: "midi/raw",
     description: "Send a complete raw MIDI message; the first byte must be a status byte.",
     scopes: [],
-    grantedBy: "Midi.Connection(slot) grants midi/*; call midi.raw",
+    grantedBy: "Midi.Output(slot) grants midi/*; call midi.raw",
     input: toJsonSchema(Midi.RawInputSchema),
     output: toJsonSchema(Midi.RequestOutputSchema),
   },
@@ -320,7 +314,7 @@ const keyboardRequests: ReadonlyArray<CatalogRequest> = [
     name: "keyboard/tap",
     description: "Tap a key once, optionally holding modifiers, on the streamer's machine.",
     scopes: [],
-    grantedBy: "Keyboard.Connection(slot) grants keyboard/*; call keyboard.tap",
+    grantedBy: "Keyboard.output; call keyboard.tap",
     input: toJsonSchema(Keyboard.TapInputSchema),
     output: toJsonSchema(Keyboard.RequestOutputSchema),
   },
@@ -329,7 +323,7 @@ const keyboardRequests: ReadonlyArray<CatalogRequest> = [
     name: "keyboard/toggle",
     description: "Press or release a key without a matching tap (push-to-talk).",
     scopes: [],
-    grantedBy: "Keyboard.Connection(slot) grants keyboard/*; call keyboard.toggle",
+    grantedBy: "Keyboard.output; call keyboard.toggle",
     input: toJsonSchema(Keyboard.ToggleInputSchema),
     output: toJsonSchema(Keyboard.RequestOutputSchema),
   },
@@ -455,25 +449,36 @@ const integrationCatalog: ReadonlyArray<CatalogIntegrationInput> = [
     package: "@ballast/module-keyboard",
     title: "Keyboard",
     description:
-      "Global keyboard events and synthetic key taps. macOS needs Accessibility permission, reported by the desktop shell.",
-    connectionKinds: ["local-native"],
+      "Global keyboard events and synthetic key taps. No connection or binding: subscribe with Keyboard.KeyDown/Hotkey directly. macOS needs Accessibility permission, reported by the desktop shell.",
+    connectionKinds: [],
     connection: {
       location: "local",
       auth: "macos-permission",
-      notes: "On macOS the user grants Accessibility to the Ballast app.",
+      notes: "Service-level: no connection. On macOS the user grants Accessibility to the Ballast app.",
     },
     topics: topicsFromModule("keyboard", Keyboard),
     requests: keyboardRequests,
   },
   {
-    id: "midi",
+    id: "midi-input",
     package: "@ballast/module-midi",
-    title: "MIDI",
+    title: "MIDI input",
     description:
-      "MIDI input events (note on/off, control change, program change, pitch bend, raw) and output messages to a configured device.",
+      "MIDI input events (note on/off, control change, program change, pitch bend, raw) from one configured input port.",
     connectionKinds: ["local-socket"],
-    connection: { location: "local", auth: "none", notes: "Choose input/output ports in connection settings." },
-    topics: topicsFromModule("midi", Midi),
+    connection: { location: "local", auth: "none", notes: "Choose the input port in connection settings." },
+    topics: topicsFromModule(Midi.INPUT_INTEGRATION, Midi),
+    requests: [],
+  },
+  {
+    id: "midi-output",
+    package: "@ballast/module-midi",
+    title: "MIDI output",
+    description:
+      "MIDI output messages to one configured output port.",
+    connectionKinds: ["local-socket"],
+    connection: { location: "local", auth: "none", notes: "Choose the output port in connection settings." },
+    topics: [],
     requests: midiRequests,
   },
   {
@@ -505,32 +510,6 @@ const integrationCatalog: ReadonlyArray<CatalogIntegrationInput> = [
       ClientDisconnected: WebSocket.ClientDisconnected,
     }),
     requests: websocketServerRequests,
-  },
-  {
-    id: "http",
-    package: "@ballast/module-http",
-    title: "HTTP webhooks",
-    description:
-      "Local or cloud webhooks for providers such as Ko-fi and Streamlabs. Outbound HTTP uses Effect's HttpClient.",
-    connectionKinds: ["cloud-webhook"],
-    connection: {
-      location: "either",
-      auth: "none",
-      notes: "Webhook slots get a generated URL; outbound HTTP needs no connection.",
-    },
-    topics: [
-      {
-        integration: "http",
-        name: "Webhook",
-        topic: "http/webhook",
-        description:
-          "A verified webhook delivery. Scope http:webhook:<hook>; the hook name is the connection slot.",
-        scopes: ["http:webhook:<hook>"],
-        onStale: "drop",
-        maxAgeMs: 60_000,
-      },
-    ],
-    requests: [],
   },
 ];
 

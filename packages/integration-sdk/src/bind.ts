@@ -21,6 +21,7 @@ export const bindHost = (
   publish: (topic, payload, options) => {
     if (!isCurrent()) return;
     host.publish({
+      integration: record.integration,
       connectionId: record.connectionId,
       slot: options?.slot ?? record.slot,
       topic,

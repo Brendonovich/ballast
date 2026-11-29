@@ -59,9 +59,6 @@
     },
     {
       "path": "../integrations/websocket"
-    },
-    {
-      "path": "../integrations/http"
     }
   ]
 }

@@ -56,7 +56,8 @@ BALLAST_TRUSTED_ORIGINS=https://box.tailnet.ts.net:8446 ballast service restart
 
 Only those exact origins' hosts are accepted in `Host` and `Origin`; the service token is
 still required, and the listener stays on loopback. `BALLAST_TRUSTED_ORIGINS` must be set in
-the environment that starts the service (it is inherited by the detached process).
+the environment that starts the service (it is inherited by the detached process), or saved
+with `ballast service config --trusted-origin` (see below).
 
 ### Exposing on an interface
 
@@ -76,10 +77,19 @@ survive restarts and do not need environment variables. A flag or `BALLAST_SERVI
 `BALLAST_SERVICE_PORT` still wins for one run, then the saved value applies again.
 
 Only the bound address (scheme, host and port) is admitted in `Host` and `Origin`; requests
-for any other address are still refused. A wildcard bind (`0.0.0.0` or `::`) listens
-everywhere and advertises loopback to local clients, so add each address you will use as a
-`--trusted-origin`. The token is still required. Binding beyond loopback is an explicit
-opt-in: the default remains `127.0.0.1`.
+for any other address are still refused. Hostnames (for example a MagicDNS name) are a
+different origin from the bound IP, so add the exact one you type:
+
+```bash
+ballast service config --trusted-origin http://brendan-box:47832 \
+  --trusted-origin http://brendan-box.tailnet.ts.net:47832
+ballast service restart
+```
+
+`--trusted-origin` is repeatable and adds to the saved list (deduplicated). A wildcard bind
+(`0.0.0.0` or `::`) listens everywhere and advertises loopback to local clients, so it
+almost always needs these explicit origins too. The token is still required. Binding beyond
+loopback is an explicit opt-in: the default remains `127.0.0.1`.
 
 There is no OS supervisor (no LaunchAgent, Scheduled Task or start at login). `service start`
 re-runs the CLI's own runtime and entry with `serve` as a detached process (stdin ignored,

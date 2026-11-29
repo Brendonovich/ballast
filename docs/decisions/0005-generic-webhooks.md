@@ -1,5 +1,8 @@
 # 0005 — Generic webhooks through the cloud relay
 
+> **Update 2026-11-29:** the agent-side `@ballast/module-http` package was removed.
+> The cloud hook API and relay plumbing described here remain.
+
 *Status: proposed · 2026-11-23 · effect `4.0.6` · agent driver implemented, cloud side not yet
 implemented*
 

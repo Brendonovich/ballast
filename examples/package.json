@@ -14,7 +14,6 @@
     "@ballast/artifact": "workspace:*",
     "@ballast/core": "workspace:*",
     "@ballast/harness": "workspace:*",
-    "@ballast/module-http": "workspace:*",
     "@ballast/module-keyboard": "workspace:*",
     "@ballast/module-midi": "workspace:*",
     "@ballast/module-obs": "workspace:*",

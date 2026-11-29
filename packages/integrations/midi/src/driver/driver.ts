@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
-import { INTEGRATION } from "../constants.ts";
+import { INPUT_INTEGRATION, TOPIC_PREFIX } from "../constants.ts";
 import {
   MidiDecoder,
   MidiEncodingError,
@@ -69,7 +69,7 @@ export type DriverEventPayload =
   | RawMessagePayload;
 
 export interface DriverEvent {
-  readonly integration: typeof INTEGRATION;
+  readonly integration: typeof INPUT_INTEGRATION;
   readonly slot: string;
   readonly topic: string;
   readonly key: string;
@@ -110,15 +110,15 @@ export class Driver extends Context.Service<Driver, DriverService>()(
   "ballast/module-midi/Driver",
 ) {}
 
-const NOTE_ON = `${INTEGRATION}/NoteOn`;
-const NOTE_OFF = `${INTEGRATION}/NoteOff`;
-const CONTROL_CHANGE = `${INTEGRATION}/ControlChange`;
-const PROGRAM_CHANGE = `${INTEGRATION}/ProgramChange`;
-const PITCH_BEND = `${INTEGRATION}/PitchBend`;
-const RAW_MESSAGE = `${INTEGRATION}/RawMessage`;
+const NOTE_ON = `${TOPIC_PREFIX}/NoteOn`;
+const NOTE_OFF = `${TOPIC_PREFIX}/NoteOff`;
+const CONTROL_CHANGE = `${TOPIC_PREFIX}/ControlChange`;
+const PROGRAM_CHANGE = `${TOPIC_PREFIX}/ProgramChange`;
+const PITCH_BEND = `${TOPIC_PREFIX}/PitchBend`;
+const RAW_MESSAGE = `${TOPIC_PREFIX}/RawMessage`;
 
 const topicKey = (slot: string, topic: string): string =>
-  `${INTEGRATION}/${slot}/${topic}`;
+  `${INPUT_INTEGRATION}/${slot}/${topic}`;
 
 interface Subscriptions {
   noteOn: boolean;
@@ -284,7 +284,7 @@ const make = Effect.gen(function* () {
 
   const publish = (topic: string, payload: DriverEventPayload): void => {
     const event: DriverEvent = {
-      integration: INTEGRATION,
+      integration: INPUT_INTEGRATION,
       slot,
       topic,
       key: topicKey(slot, topic),

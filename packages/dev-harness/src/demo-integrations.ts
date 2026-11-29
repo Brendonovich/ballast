@@ -1,7 +1,5 @@
 import type { ConnectionIntegration } from "@ballast/agent-protocol";
 import { connectionIntegrations as harness } from "@ballast/harness/manifest";
-import { connectionIntegrations as http } from "@ballast/module-http/manifest";
-import { connectionIntegrations as keyboard } from "@ballast/module-keyboard/manifest";
 import { connectionIntegrations as midi } from "@ballast/module-midi/manifest";
 import { connectionIntegrations as obs } from "@ballast/module-obs/manifest";
 import { connectionIntegrations as twitch } from "@ballast/module-twitch/manifest";
@@ -18,8 +16,6 @@ export const harnessIntegrations: ReadonlyArray<ConnectionIntegration> = [
   ...twitch(),
   ...harness(),
   ...vts(),
-  ...keyboard(),
   ...midi(),
   ...websocket(),
-  ...http(),
 ];

@@ -444,9 +444,6 @@ importers:
       '@ballast/harness':
         specifier: workspace:*
         version: link:../packages/dev-harness/integration
-      '@ballast/module-http':
-        specifier: workspace:*
-        version: link:../packages/integrations/http
       '@ballast/module-keyboard':
         specifier: workspace:*
         version: link:../packages/integrations/keyboard
@@ -575,9 +572,6 @@ importers:
       '@ballast/harness':
         specifier: workspace:*
         version: link:integration
-      '@ballast/module-http':
-        specifier: workspace:*
-        version: link:../integrations/http
       '@ballast/module-keyboard':
         specifier: workspace:*
         version: link:../integrations/keyboard
@@ -648,9 +642,6 @@ importers:
       '@ballast/integration-sdk':
         specifier: workspace:*
         version: link:../integration-sdk
-      '@ballast/module-http':
-        specifier: workspace:*
-        version: link:../integrations/http
       '@ballast/module-keyboard':
         specifier: workspace:*
         version: link:../integrations/keyboard
@@ -722,49 +713,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.13.3
-
-  packages/integrations/http:
-    dependencies:
-      '@ballast/agent-protocol':
-        specifier: workspace:*
-        version: link:../../agent-protocol
-      '@ballast/cloud-protocol':
-        specifier: workspace:*
-        version: link:../../cloud-protocol
-      '@ballast/core':
-        specifier: workspace:*
-        version: link:../../core
-      '@ballast/integration-sdk':
-        specifier: workspace:*
-        version: link:../../integration-sdk
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.1.7(effect@4.1.7)(redis@6.3.1)
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.7
-    devDependencies:
-      '@ballast/module-obs':
-        specifier: workspace:*
-        version: link:../obs
-      '@ballast/planner':
-        specifier: workspace:*
-        version: link:../../planner
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.1.7(effect@4.1.7)(vitest@5.1.2(@types/node@24.13.3)(vite@8.3.8(@types/node@24.13.3)))
-      '@types/node':
-        specifier: 'catalog:'
-        version: 24.13.3
-      '@types/ws':
-        specifier: 'catalog:'
-        version: 8.18.2
-      vitest:
-        specifier: 'catalog:'
-        version: 5.1.2(@types/node@24.13.3)(vite@8.3.8(@types/node@24.13.3))
-      ws:
-        specifier: 'catalog:'
-        version: 8.23.0
 
   packages/integrations/keyboard:
     dependencies:
@@ -1009,9 +957,6 @@ importers:
       '@ballast/agent-protocol':
         specifier: workspace:*
         version: link:../agent-protocol
-      '@ballast/module-http':
-        specifier: workspace:*
-        version: link:../integrations/http
       '@ballast/module-keyboard':
         specifier: workspace:*
         version: link:../integrations/keyboard
