@@ -2,7 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": ".",
-    "lib": ["ESNext", "DOM"],
+    "lib": [
+      "ESNext",
+      "DOM"
+    ],
     "outDir": "dist/types",
     "types": [
       "node"
@@ -10,5 +13,55 @@
   },
   "include": [
     "test"
+  ],
+  "references": [
+    {
+      "path": "../../apps/cli"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../planner"
+    },
+    {
+      "path": "../agent-protocol"
+    },
+    {
+      "path": "../cloud-protocol"
+    },
+    {
+      "path": "../cloud-client"
+    },
+    {
+      "path": "../integration-sdk"
+    },
+    {
+      "path": "../integrations/fake"
+    },
+    {
+      "path": "../integrations/obs"
+    },
+    {
+      "path": "../integrations/sceneify"
+    },
+    {
+      "path": "../integrations/twitch"
+    },
+    {
+      "path": "../integrations/vtube-studio"
+    },
+    {
+      "path": "../integrations/keyboard"
+    },
+    {
+      "path": "../integrations/midi"
+    },
+    {
+      "path": "../integrations/websocket"
+    },
+    {
+      "path": "../integrations/http"
+    }
   ]
 }

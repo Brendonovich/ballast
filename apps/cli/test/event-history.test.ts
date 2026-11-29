@@ -53,7 +53,7 @@ const project = (root: string) => ({
 
 const topic = {
   name: "ticks",
-  integration: "fake",
+  integration: "example",
   slot: "main",
   topic: "tick",
   schemaFingerprint: "schema-v1",
@@ -72,7 +72,7 @@ describe("subscription event history", () => {
         let fileDuringDelivery = "";
         const session: RuntimeSession = {
           generation: 1,
-          subscriptions: new Set(["fake/main/tick"]),
+          subscriptions: new Set(["example/main/tick"]),
           ready: Effect.void,
           exitReason: Effect.succeed(undefined),
           deliver: () => {
@@ -91,10 +91,10 @@ describe("subscription event history", () => {
         yield* router.expectSubscriptions({
           projectId: "project-1",
           scriptId: "ballast.ts",
-          subscriptions: ["fake/main/tick"],
+          subscriptions: ["example/main/tick"],
         });
         yield* router.publishInbound({
-          integration: "fake",
+          integration: "example",
           slot: "main",
           topic: "tick",
           payload: { n: 1 },

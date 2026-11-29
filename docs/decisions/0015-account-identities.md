@@ -1,6 +1,7 @@
 # 0015 — One account root: Anomaly pairs machines, Twitch is a linked connection
 
-*Status: accepted and implemented · amends 0002, 0013 and 0014*
+*Status: accepted and implemented · amends 0002, 0013 and 0014 · the machine
+pairing handoff is superseded by 0017*
 
 ## Context
 

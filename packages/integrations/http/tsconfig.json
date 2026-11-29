@@ -20,6 +20,15 @@
     },
     {
       "path": "../obs"
+    },
+    {
+      "path": "../../agent-protocol"
+    },
+    {
+      "path": "../../integration-sdk"
+    },
+    {
+      "path": "../../cloud-protocol"
     }
   ]
 }

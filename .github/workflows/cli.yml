@@ -1,11 +1,11 @@
 name: cli
 
 # Builds the self-contained Ballast CLI (the `ballast` command plus the agent service bundle, web UI,
-# native addons and tsgo) for Linux x64 and macOS arm64, and publishes it to Ballast's release
-# service (apps/release) as ballast/cli/<channel>. docs/releasing.md covers installing and cutting
-# a CLI release.
+# native addons and tsgo) for Linux x64, macOS arm64 and Windows x64, and publishes it to
+# Ballast's release service (apps/release) as ballast/cli/<channel>. docs/releasing.md covers
+# installing and cutting a CLI release.
 #
-# - pull_request: builds both targets, publishes nothing.
+# - pull_request: builds all three targets, publishes nothing.
 # - push to dev: publishes 0.0.0-dev-<run number> on the dev channel.
 # - workflow_dispatch on dev with a version: publishes X.Y.Z on the stable channel; without one,
 #   publishes a dev build.
@@ -161,10 +161,30 @@ jobs:
           path: ${{ runner.temp }}/build
           retention-days: "7"
 
+  build-windows:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env: *build-env
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+      - *build
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: cli-windows-x64
+          path: ${{ runner.temp }}/build
+          retention-days: "7"
+
   # ---- Publish: release environment; OIDC only ----------------------------------------------------
 
   publish:
-    needs: [plan, build-linux, build-macos]
+    needs: [plan, build-linux, build-macos, build-windows]
     if: ${{ needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -189,6 +209,7 @@ jobs:
           digests: >-
             cli-linux-x64=${{ needs.build-linux.outputs.digest }}
             cli-macos-arm64=${{ needs.build-macos.outputs.digest }}
+            cli-windows-x64=${{ needs.build-windows.outputs.digest }}
       - name: Publish
         run: |
           jq -n --arg channel "$CHANNEL" --arg version "$VERSION" \
@@ -200,10 +221,11 @@ jobs:
             --release "$RUNNER_TEMP/release.json" \
             --target "linux-x64=$RUNNER_TEMP/in/cli-linux-x64/ballast-cli-$VERSION-linux-x64.tar.gz" \
             --target "macos-arm64=$RUNNER_TEMP/in/cli-macos-arm64/ballast-cli-$VERSION-macos-arm64.tar.gz" \
+            --target "windows-x64=$RUNNER_TEMP/in/cli-windows-x64/ballast-cli-$VERSION-windows-x64.zip" \
             --out "$RUNNER_TEMP/manifest.json" \
             --verify-downloads
           {
             echo "### Ballast CLI $VERSION on $CHANNEL"
-            for target in linux-x64 macos-arm64; do echo "- $RELEASE/ballast/cli/$CHANNEL/$target"; done
+            for target in linux-x64 macos-arm64 windows-x64; do echo "- $RELEASE/ballast/cli/$CHANNEL/$target"; done
             echo '```json'; cat "$RUNNER_TEMP/manifest.json"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

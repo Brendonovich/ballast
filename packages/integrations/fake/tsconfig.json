@@ -4,10 +4,18 @@
     "rootDir": "src",
     "outDir": "dist/types"
   },
-  "include": ["src"],
+  "include": [
+    "src"
+  ],
   "references": [
     {
       "path": "../../core"
+    },
+    {
+      "path": "../../agent-protocol"
+    },
+    {
+      "path": "../../integration-sdk"
     }
   ]
 }

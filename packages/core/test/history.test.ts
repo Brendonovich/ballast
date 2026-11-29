@@ -9,17 +9,17 @@ const Payload = Schema.Struct({ n: Schema.Number });
 
 const Topic = Ballast.Topic<
   Schema.Schema.Type<typeof Payload>,
-  "fake",
+  "example",
   Ballast.HistoryOptions
 >({
-  integration: "fake",
-  topic: "fake/history",
+  integration: "example",
+  topic: "example/history",
   schema: Payload,
   history: { maxEntries: 10, retention: "1 hour" },
 });
 
-const connection: Ballast.ConnectionRef<"fake"> = {
-  integration: "fake",
+const connection: Ballast.ConnectionRef<"example"> = {
+  integration: "example",
   slot: "main",
   location: "local",
 };

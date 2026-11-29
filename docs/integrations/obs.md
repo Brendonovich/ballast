@@ -1,8 +1,11 @@
 # OBS integration
 
 `@ballast/module-obs` (at `packages/integrations/obs`) exposes the full
-obs-websocket v5 protocol to scripts. The agent owns the local WebSocket
-connection; scripts get a typed request client and typed event subscriptions.
+obs-websocket v5 protocol to scripts. The local WebSocket connection lives in
+the same package: `@ballast/module-obs/driver` exports the socket client, the
+reconnecting driver and the connection config resolution the agent and
+`ballast run` use, and `@ballast/module-obs/manifest` exports the connection
+descriptor. Scripts get a typed request client and typed event subscriptions.
 
 ## Script API
 
@@ -15,7 +18,7 @@ export default Effect.gen(function* () {
     const obs = yield* OBS.Connection("main");
     const scene = yield* Ballast.Param.string("scene", { options: OBS.scenes(obs) });
 
-    yield* OBS.CurrentProgramSceneChanged.subscribe(obs, (event) =>
+    yield* OBS.CurrentProgramSceneChanged.subscribe("scene-changed", obs, (event) =>
       Effect.log(`scene now ${event.sceneName}`),
     );
 

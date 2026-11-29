@@ -1,0 +1,24 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist/types",
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../agent-protocol"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../cloud-client"
+    }
+  ]
+}

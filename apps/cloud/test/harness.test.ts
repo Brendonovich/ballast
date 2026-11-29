@@ -215,7 +215,7 @@ describe("local end-to-end harness", () => {
             })
             .pipe(Effect.result),
         );
-        if (Result.isFailure(auth) || auth.success.id !== machineId) {
+        if (Result.isFailure(auth) || auth.success.machineId !== machineId) {
           socket.destroy();
           return;
         }

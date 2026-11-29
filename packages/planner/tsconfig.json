@@ -3,9 +3,14 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "dist/types",
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src", "test"],
+  "include": [
+    "src",
+    "test"
+  ],
   "exclude": [
     "test/fixtures/type-error",
     "test/fixtures/project",
@@ -19,6 +24,9 @@
   "references": [
     {
       "path": "../core"
+    },
+    {
+      "path": "../integration-sdk"
     }
   ]
 }

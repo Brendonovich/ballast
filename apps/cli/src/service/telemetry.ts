@@ -43,7 +43,7 @@ export interface LogFilter {
 
 /**
  * Record a JSON-safe copy of a payload. Service events are often decoded
- * schemas (Twitch timestamps become `Date`) and webhook deliveries contain
+ * schemas (integration timestamps can become `Date`) and webhook deliveries contain
  * bytes, neither of which `Schema.Json` accepts directly. JSON.stringify
  * turns Dates into ISO strings and skips undefined/function values; the
  * replacer keeps bigints and cycles from throwing.

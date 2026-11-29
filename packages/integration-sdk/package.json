@@ -1,0 +1,21 @@
+{
+  "name": "@ballast/integration-sdk",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsgo -b"
+  },
+  "dependencies": {
+    "@ballast/agent-protocol": "workspace:*",
+    "@ballast/cloud-client": "workspace:*",
+    "@ballast/core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

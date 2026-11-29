@@ -7,12 +7,12 @@ import { parseSigningKey, type ClientSigningKey } from "./shares/oidc.ts";
 /** "Sign in with Anomaly" (decision 0014). */
 export const DEFAULT_SHARE_ISSUER = "https://account.anoma.ly";
 
-export interface ShareSignInConfig {
+export interface SignInConfig {
   /** OpenID Connect issuer people sign in to the share server with. */
   readonly issuer: string;
   /**
    * The registered client id. Unset, the server uses its own client ID
-   * metadata document URL (`/api/shares/auth/client.json`) as the id.
+   * metadata document URL (`/oauth2/client.json`) as the id.
    */
   readonly clientId: string | undefined;
   /** Private ES256 JWK for `private_key_jwt`; unset, sign-in answers 503. */
@@ -33,7 +33,7 @@ export interface CloudConfigService {
   readonly retentionMs: number;
   readonly twitchIdBaseUrl: string;
   readonly twitchApiBaseUrl: string;
-  readonly shareSignIn: ShareSignInConfig;
+  readonly signIn: SignInConfig;
 }
 
 export class CloudConfig extends Context.Service<CloudConfig, CloudConfigService>()(
@@ -97,7 +97,7 @@ export const makeCloudConfig = (values: {
   retentionMs: values.retentionMs ?? DEFAULT_RETENTION_MS,
   twitchIdBaseUrl: (values.twitchIdBaseUrl ?? "https://id.twitch.tv").replace(/\/$/, ""),
   twitchApiBaseUrl: (values.twitchApiBaseUrl ?? "https://api.twitch.tv").replace(/\/$/, ""),
-  shareSignIn: {
+  signIn: {
     issuer: (values.shareIssuer || DEFAULT_SHARE_ISSUER).replace(/\/$/, ""),
     clientId: values.shareClientId || undefined,
     signingKey: values.shareClientKey ? parseKeyOrThrow(values.shareClientKey) : undefined,

@@ -56,41 +56,63 @@ export const MachineRow = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
   name: Schema.String,
-  tokenHash: Schema.String,
+  /** Stable per-install key; re-signing in reuses the row (decision 0017). */
+  machineKey: Schema.NullOr(Schema.String),
   createdAt: Schema.Number,
   lastSeenAt: Schema.Number,
 });
 export type MachineRow = typeof MachineRow.Type;
 
-export const AuthPurpose = Schema.Literals(["share", "pairing"]);
+export const AuthPurpose = Schema.Literals(["device"]);
 export type AuthPurpose = typeof AuthPurpose.Type;
 
-/** A browser sign-in in flight: shares and pairing share one handoff. */
+/** An Anomaly sign-in in flight for a device authorization. */
 export const AuthSignInRow = Schema.Struct({
   state: Schema.String,
   purpose: AuthPurpose,
-  /** Sealed JSON; see `shares/auth.ts`. */
+  /** Sealed JSON; see `oauth/device.ts`. */
   payload: Schema.String,
   createdAt: Schema.Number,
   expiresAt: Schema.Number,
 });
 export type AuthSignInRow = typeof AuthSignInRow.Type;
 
-/** A redeemed browser sign-in: a share session or a machine pairing. */
-export const AuthCodeRow = Schema.Struct({
-  codeHash: Schema.String,
-  purpose: AuthPurpose,
-  accountId: Schema.String,
-  /** The issuer that authenticated the account for this handoff. */
-  issuer: Schema.String,
-  codeChallenge: Schema.String,
-  redirectUri: Schema.String,
-  machineName: Schema.NullOr(Schema.String),
+/** A device authorization wait (RFC 8628). */
+export const DeviceAuthorizationRow = Schema.Struct({
+  deviceCodeHash: Schema.String,
+  userCodeHash: Schema.String,
+  clientId: Schema.String,
+  machineName: Schema.String,
   platform: Schema.NullOr(Schema.String),
+  machineKey: Schema.String,
+  scopes: Schema.Array(Schema.String),
+  status: Schema.Literals(["pending", "approved", "consumed", "denied"]),
+  accountId: Schema.NullOr(Schema.String),
+  machineId: Schema.NullOr(Schema.String),
+  intervalSeconds: Schema.Number,
+  lastPolledAt: Schema.NullOr(Schema.Number),
   createdAt: Schema.Number,
   expiresAt: Schema.Number,
+  approvedAt: Schema.NullOr(Schema.Number),
 });
-export type AuthCodeRow = typeof AuthCodeRow.Type;
+export type DeviceAuthorizationRow = typeof DeviceAuthorizationRow.Type;
+
+/** One access or refresh token, stored as a peppered hash (decision 0017). */
+export const OAuthTokenRow = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["access", "refresh"]),
+  tokenHash: Schema.String,
+  familyId: Schema.String,
+  clientId: Schema.String,
+  accountId: Schema.String,
+  machineId: Schema.NullOr(Schema.String),
+  scopes: Schema.Array(Schema.String),
+  createdAt: Schema.Number,
+  expiresAt: Schema.Number,
+  lastUsedAt: Schema.NullOr(Schema.Number),
+  revokedAt: Schema.NullOr(Schema.Number),
+});
+export type OAuthTokenRow = typeof OAuthTokenRow.Type;
 
 export const OAuthStateRow = Schema.Struct({
   state: Schema.String,
@@ -167,18 +189,6 @@ export const WebhookHookRow = Schema.Struct({
   updatedAt: Schema.Number,
 });
 export type WebhookHookRow = typeof WebhookHookRow.Type;
-
-/** A person session on this server (decision 0014). */
-export const AccountSessionRow = Schema.Struct({
-  id: Schema.String,
-  accountId: Schema.String,
-  issuer: Schema.String,
-  tokenHash: Schema.String,
-  deviceName: Schema.String,
-  createdAt: Schema.Number,
-  lastUsedAt: Schema.Number,
-});
-export type AccountSessionRow = typeof AccountSessionRow.Type;
 
 /**
  * Durable storage for everything except relay buffers. Relay buffers live in
@@ -269,29 +279,49 @@ export interface CloudStoreService {
   readonly deleteHooks: (machineId: string, hookIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly pruneHooks: (before: number) => Effect.Effect<void>;
 
-  // Pairing and machines
-  readonly insertMachine: (row: MachineRow) => Effect.Effect<void>;
+  // Machines (decision 0017)
+  readonly upsertMachine: (row: {
+    readonly id: string;
+    readonly accountId: string;
+    readonly name: string;
+    readonly machineKey: string;
+    readonly now: number;
+  }) => Effect.Effect<MachineRow>;
   readonly findMachine: (id: string) => Effect.Effect<Option.Option<MachineRow>>;
-  readonly findMachineByTokenHash: (
-    tokenHash: string,
-  ) => Effect.Effect<Option.Option<MachineRow>>;
   readonly touchMachine: (id: string, now: number) => Effect.Effect<void>;
 
-  // Browser sign-in for shares and pairing (decisions 0014, 0015)
+  // Anomaly sign-in for device approval (decision 0017)
   readonly insertAuthSignIn: (row: AuthSignInRow) => Effect.Effect<void>;
   /** Single use: the row is deleted; expired rows are not returned. */
   readonly takeAuthSignIn: (state: string, now: number) => Effect.Effect<Option.Option<AuthSignInRow>>;
-  readonly insertAuthCode: (row: AuthCodeRow) => Effect.Effect<void>;
-  /** Single use: the row is deleted; expired rows are not returned. */
-  readonly takeAuthCode: (codeHash: string, now: number) => Effect.Effect<Option.Option<AuthCodeRow>>;
-  readonly insertAccountSession: (row: AccountSessionRow) => Effect.Effect<void>;
-  readonly findAccountSessionByTokenHash: (
+
+  // Device authorization and tokens (decision 0017)
+  readonly insertDeviceAuthorization: (row: DeviceAuthorizationRow) => Effect.Effect<void>;
+  readonly findDeviceAuthorizationByUserCodeHash: (
+    userCodeHash: string,
+  ) => Effect.Effect<Option.Option<DeviceAuthorizationRow>>;
+  readonly findDeviceAuthorizationByDeviceCodeHash: (
+    deviceCodeHash: string,
+  ) => Effect.Effect<Option.Option<DeviceAuthorizationRow>>;
+  readonly markDeviceAuthorizationPolled: (deviceCodeHash: string, now: number) => Effect.Effect<void>;
+  readonly approveDeviceAuthorization: (
+    deviceCodeHash: string,
+    accountId: string,
+    machineId: string | null,
+    now: number,
+  ) => Effect.Effect<void>;
+  /** True when this call marked the code consumed; only then may tokens be issued. */
+  readonly consumeDeviceAuthorization: (deviceCodeHash: string) => Effect.Effect<boolean>;
+  readonly pruneDeviceAuthorizations: (now: number) => Effect.Effect<void>;
+
+  readonly insertOAuthToken: (row: OAuthTokenRow) => Effect.Effect<void>;
+  readonly findOAuthTokenByHash: (
     tokenHash: string,
-  ) => Effect.Effect<Option.Option<AccountSessionRow>>;
-  readonly touchAccountSession: (id: string, now: number) => Effect.Effect<void>;
-  readonly deleteAccountSession: (id: string) => Effect.Effect<void>;
-  /** Drop expired sign-ins and codes, and sessions unused since `staleBefore`. */
-  readonly pruneAuth: (now: number, staleBefore: number) => Effect.Effect<void>;
+  ) => Effect.Effect<Option.Option<OAuthTokenRow>>;
+  readonly touchOAuthToken: (id: string, now: number) => Effect.Effect<void>;
+  readonly revokeOAuthToken: (id: string, now: number) => Effect.Effect<void>;
+  readonly revokeOAuthTokenFamily: (familyId: string, now: number) => Effect.Effect<void>;
+  readonly pruneOAuthTokens: (now: number) => Effect.Effect<void>;
 
   // Rate limits
   /**

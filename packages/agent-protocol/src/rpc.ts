@@ -9,7 +9,7 @@ import {
   WriteProjectAgentConfigsRequest,
 } from "./agents.ts";
 import {
-  CloudPairingSession,
+  CloudLoginSession,
   CloudStatus,
   ListCloudAccountsResponse,
 } from "./cloud.ts";
@@ -498,14 +498,14 @@ export const ListCloudAccounts = Rpc.make("ListCloudAccounts", {
   error: AgentError,
 });
 
-/** Start pairing in the browser; the service finishes on its loopback callback. */
-export const BeginCloudPairing = Rpc.make("BeginCloudPairing", {
+/** Start a device sign-in; the UI shows the code and the service polls the cloud. */
+export const BeginCloudLogin = Rpc.make("BeginCloudLogin", {
   payload: Schema.Struct({ machineName: Schema.String }),
-  success: CloudPairingSession,
+  success: CloudLoginSession,
   error: AgentError,
 });
 
-export const UnpairCloud = Rpc.make("UnpairCloud", {
+export const SignOutCloud = Rpc.make("SignOutCloud", {
   success: CloudStatus,
   error: AgentError,
 });
@@ -650,8 +650,8 @@ export const AgentRpcs = RpcGroup.make(
   StartConnectionAuth,
   GetCloudStatus,
   ListCloudAccounts,
-  BeginCloudPairing,
-  UnpairCloud,
+  BeginCloudLogin,
+  SignOutCloud,
   ListArtifacts,
   GetArtifactView,
   RenewArtifactView,

@@ -1,6 +1,6 @@
 # 0016 — Project dependencies and dynamic integrations
 
-*Status: accepted · phases 1–2 implemented · amends 0008 and 0011*
+*Status: accepted · phases 1–3 implemented · amends 0008 and 0011*
 
 ## Context
 
@@ -149,6 +149,89 @@ Constraints:
   integrity pinning are the minimum; a separate integration host process is a
   later isolation step.
 
+### 7. Dynamically loaded drivers share the service's Effect and core
+
+A driver is not behind a serialized boundary like a script worker: it returns
+`Stream`s, `Deferred`s and `Effect`s and provides `Context.Service` tags
+the connection manager consumes directly. Two copies of Effect in one process
+break tag identity and cross-runtime fiber semantics, so a dynamically
+imported driver must resolve `effect` and `@ballast/core` to the *same
+module instances* the service uses. Declaring them as peer dependencies is not
+sufficient on its own: Node resolution from the project's `node_modules`
+would still find the project's copy.
+
+Decision (implemented):
+
+- Only `effect` is external as a shared service/driver module. It is the one
+  identity-critical library, and npm ships it as compiled JavaScript, so the
+  stage has exactly one copy that both sides resolve through the ordinary
+  `dist-service/node_modules` hierarchy. No loader hook is needed.
+  Integration-owned npm libraries can also remain external, but they are not
+  shared service modules: the build discovers and stages each package's full
+  dependency closure instead of naming individual integrations or addons.
+- `@ballast/*` is inlined on both sides. Those packages are TypeScript
+  source, which Node refuses to import from node_modules, and nothing in them
+  needs module identity across the boundary: host capabilities are plain
+  objects, errors are matched by `_tag`, and the `Context.Service` tags a
+  driver uses are created and consumed inside its own bundle. The driver's
+  registry entry is compiled with rolldown for exactly this reason.
+- An integration package therefore uses the service's Effect version, not its
+  own. The compatibility declaration from section 6 covers this. Project
+  installs must not hand a driver a second copy of `effect`; when
+  integrations become project-installed, their `effect` peer stays resolved
+  to the service copy.
+
+A separate driver host process (section 6's isolation step) would make this
+unnecessary, at the cost of RPC-only driver ergonomics. It stays a later
+phase.
+
+### 8. Driver identity when projects pin different versions
+
+Open question, must be answered before drivers load per project. Drivers
+resolve from each project's dependency generation, but connection instances
+are shared and bound to project slots. If two projects pin
+`@ballast/module-obs@1` and `@2`, one `obs/main` instance cannot serve
+both. Candidates:
+
+- key a driver by resolved module URL plus slot, and let one connection
+  instance run several driver generations, reporting the conflict in the UI;
+- refuse the binding with a clear error until the projects agree on a
+  version;
+- make integrations service-installed (one version per machine) rather than
+  project-installed, which removes the problem and the main benefit of
+  project pins.
+
+The catalog half has no such problem: descriptors are pure data and are read
+per project without holding state.
+
+### 9. Per-connection controllers, and the two that do not fit
+
+The driver contract is per connection: `descriptors(env)` plus a
+`drivers` map keyed by integration kind, each with `configured`,
+`probe`, `start` and `auth`. `start` receives the record's config,
+the running scripts bound to it and their required scopes, and a
+`DriverHost` (patch, publish, env, log, accountSlots, cloud, openUrl). It
+returns a `DriverInstance` (`request`, `ready`, `optionValues`,
+`reportPermission`). The connection manager owns the scope and merges
+patches; patches from a stale instance are ignored, which replaces the old
+`current.driver === state` compare-and-set inside every driver.
+
+Implemented: every built-in integration has a per-connection controller in
+its package, including option sources and shell-permission reconnects. The
+connection manager and standalone run host are generic; their old
+integration-specific wiring is deleted.
+
+Two integrations need more than a per-connection start:
+
+- `http` runs one webhook listener and relay for the whole service, with
+  definitions contributed by every http record. Its controller needs a shared
+  runtime with reference counting (last record closed stops the listener),
+  not a per-record listener.
+- `twitch` resolves conditions across accounts (`host.accountSlots`
+  covers this) and reconciles subscriptions per *owner* script, which is
+  per-record but has to be re-driven by the manager on every reconcile, not
+  only at start.
+
 ## Phasing
 
 1. Portable generated tsconfigs and the `.ballast` bases (implemented).
@@ -157,6 +240,28 @@ Constraints:
    UI approval and a separately isolated installer process remain.
 3. `@ballast/integration-sdk`, move OBS/Twitch drivers into packages, load
    manifests and drivers dynamically; ship built-ins as app resources.
+   Implemented: OBS and Twitch drivers live in `@ballast/module-obs/driver` and
+   `@ballast/module-twitch/driver`, every integration package exports its
+   catalog as `./manifest` (pure data, type-only imports), and
+   `@ballast/agent-protocol` no longer carries per-integration descriptors.
+   `@ballast/integration-sdk` discovers packages by their
+   `ballast.integration` package.json field and imports that entry at run
+   time; the service builds its catalog from those discovered descriptors in
+   `apps/cli/src/service/integrations.ts`, so no source file lists
+   integrations. `@ballast/cloud-client` holds the neutral cloud API client,
+   machine relay and cloud session storage that both the service and
+   cloud-capable integrations use. Every built-in integration implements the
+   driver contract in its own `src/integration.ts`; the connection manager
+   and `ballast run` are generic hosts, so `apps/cli/src` contains no
+   integration names, and the integration-dependent tests live in
+   `packages/e2e`. `apps/cli/scripts/build-service.mjs` discovers the same
+   packages and compiles their entries into `dist-service/integrations/` for
+   the packaged build. Only `effect` is external between the service and the
+   drivers: it is the one identity-critical library, and npm ships it as
+   compiled JS while our workspace packages are TS source, which Node will
+   not import from node_modules. Planner and scaffold type paths are discovered
+   from package metadata too, and packaged OBS/Twitch flows plus the complete
+   e2e suite verify the dynamically compiled drivers.
 4. Third-party integration distribution, browser dependency resolution,
    isolation and native-addon policy.
 

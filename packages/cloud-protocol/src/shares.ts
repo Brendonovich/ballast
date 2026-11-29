@@ -202,27 +202,6 @@ export const shareManifestHash = (manifest: ShareManifest): Effect.Effect<string
     crypto.subtle.digest("SHA-256", new TextEncoder().encode(encodeShareManifest(manifest))),
   ).pipe(Effect.map(hex));
 
-// ---- Share server sign-in (decision 0014) ----
-
-/**
- * A share server authenticates people, not machines: the server is an
- * OpenID Connect client of an issuer (Anomaly for the hosted cloud) and
- * hands the agent its own session token. The agent only knows the server's
- * URL and these paths, so any server that speaks them can be used.
- *
- * 1. The agent opens `GET {server}${SHARE_AUTH_LOGIN_PATH}` in a browser with
- *    a loopback `redirect_uri`, a `state` and an S256 `code_challenge`.
- * 2. The server runs the OIDC code flow and redirects the browser to
- *    `redirect_uri?code=…&state=…` (or `?error=…&state=…`).
- * 3. The agent posts the code and its verifier to
- *    `${SHARE_AUTH_TOKEN_PATH}` and gets a bearer token for `/api/shares/*`.
- */
-export const SHARE_AUTH_LOGIN_PATH = "/api/shares/auth/login";
-export const SHARE_AUTH_CALLBACK_PATH = "/api/shares/auth/callback";
-export const SHARE_AUTH_TOKEN_PATH = "/api/shares/auth/token";
-export const SHARE_AUTH_ME_PATH = "/api/shares/auth/me";
-export const SHARE_AUTH_LOGOUT_PATH = "/api/shares/auth/logout";
-
 /** The person a share-server session belongs to. `id` is the server's, stable across renames. */
 export const ShareUser = Schema.Struct({
   id: Schema.String,
@@ -232,26 +211,6 @@ export const ShareUser = Schema.Struct({
   username: Schema.NullOr(Schema.String),
 });
 export type ShareUser = typeof ShareUser.Type;
-
-export const ShareAuthTokenRequest = Schema.Struct({
-  code: Schema.String,
-  codeVerifier: Schema.String,
-  /** Shown in the server's session list; defaults to "Ballast". */
-  deviceName: Schema.optionalKey(Schema.String),
-});
-export type ShareAuthTokenRequest = typeof ShareAuthTokenRequest.Type;
-
-export const ShareAuthTokenResponse = Schema.Struct({
-  /** Bearer token for `/api/shares/*`; revoked by `${SHARE_AUTH_LOGOUT_PATH}`. */
-  token: Schema.String,
-  user: ShareUser,
-});
-export type ShareAuthTokenResponse = typeof ShareAuthTokenResponse.Type;
-
-export const ShareAuthMeResponse = Schema.Struct({
-  user: ShareUser,
-});
-export type ShareAuthMeResponse = typeof ShareAuthMeResponse.Type;
 
 // ---- HTTP API (`/api/shares/*`: publishing is signed in, reading takes a share code) ----
 

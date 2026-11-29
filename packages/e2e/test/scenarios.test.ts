@@ -115,22 +115,23 @@ const followRedirect = (url: string) =>
     return location;
   });
 
-/** Anomaly sign-in -> cloud callback -> the service's loopback callback. */
-const pair = (client: Client) =>
+/** Device sign-in: the e2e service shows a code, the test approves it as the user. */
+const signIn = (client: Client) =>
   Effect.gen(function* () {
-    const session = yield* client.BeginCloudPairing({ machineName: "e2e service" });
-    const authorize = yield* followRedirect(session.url);
+    const session = yield* client.BeginCloudLogin({ machineName: "e2e service" });
+    const login = new URL(session.verificationUri);
+    login.searchParams.set("user_code", session.userCode);
+    const authorize = yield* followRedirect(login.toString());
     const cloudCallback = yield* followRedirect(authorize);
-    const serviceCallback = yield* followRedirect(cloudCallback);
-    const finished = yield* Effect.promise(() => fetch(serviceCallback));
+    const finished = yield* Effect.promise(() => fetch(cloudCallback));
     if (!finished.ok)
-      return yield* Effect.fail(new Error("pairing callback failed: " + finished.status));
+      return yield* Effect.fail(new Error("device approval failed: " + finished.status));
     for (let attempt = 0; attempt < 150; attempt++) {
       const status = yield* client.GetCloudStatus();
-      if (status.state === "linked" && status.relay?.connected === true) return status;
+      if (status.state === "signed-in" && status.relay?.connected === true) return status;
       yield* Effect.sleep("100 millis");
     }
-    return yield* Effect.fail(new Error("cloud pairing did not connect the relay"));
+    return yield* Effect.fail(new Error("cloud sign-in did not connect the relay"));
   });
 
 /** Attach a Twitch connection to the paired account through the machine-authenticated route. */
@@ -323,7 +324,7 @@ const readMachineToken = async (dataDir: string): Promise<string | undefined> =>
     const value: unknown = JSON.parse(await readFile(join(dataDir, "cloud.json"), "utf8"));
     if (typeof value !== "object" || value === null) return undefined;
     const record = value as Record<string, unknown>;
-    return typeof record["machineToken"] === "string" ? record["machineToken"] : undefined;
+    return typeof record["accessToken"] === "string" ? record["accessToken"] : undefined;
   } catch {
     return undefined;
   }
@@ -331,7 +332,7 @@ const readMachineToken = async (dataDir: string): Promise<string | undefined> =>
 
 describe("real cloud + real desktop service", () => {
   it(
-    "Twitch cloud mode: pairing, consent, delivery, buffering and owner reconcile",
+    "Twitch cloud mode: sign-in, consent, delivery, buffering and owner reconcile",
     async (ctx) => {
       const process = requireCloud(ctx);
       if (process === undefined || fake === undefined) return;
@@ -354,7 +355,7 @@ describe("real cloud + real desktop service", () => {
       try {
         const setup = await withAgentClient(service.registration, (client) =>
           Effect.gen(function* () {
-            yield* pair(client);
+            yield* signIn(client);
             yield* connectTwitch(process.url, service.dataDir);
             const first = yield* client.AddProject({ path: one, name: "E2E One" });
             const second = yield* client.AddProject({ path: two, name: "E2E Two" });
@@ -515,7 +516,7 @@ describe("real cloud + real desktop service", () => {
       try {
         const webhook = await withAgentClient(service.registration, (client) =>
           Effect.gen(function* () {
-            yield* pair(client);
+            yield* signIn(client);
             const detail = yield* client.AddProject({ path: project, name: "E2E Webhook" });
             const connection = yield* client.CreateConnection({
               integration: "http",

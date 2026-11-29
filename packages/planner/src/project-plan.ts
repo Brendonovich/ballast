@@ -47,7 +47,10 @@ export const planProject = (
           }),
       ),
     );
-    const checked = yield* typecheckProject(entry.root, { entry: entry.entryFile });
+    const checked = yield* typecheckProject(entry.root, {
+      entry: entry.entryFile,
+      ...(options.resolveDir === undefined ? {} : { resolveDir: options.resolveDir }),
+    });
     const plannedEffect = planDetails(entry.entryFile, {
       ...options,
       scriptId: entry.entry,

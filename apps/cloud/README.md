@@ -11,8 +11,13 @@ See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
 | `POST /api/twitch/authorize` | Machine-authenticated: start Twitch OAuth bound to the account |
 | `GET /oauth/twitch/callback` | Attach the Twitch connection to the account that started the flow |
 | `POST /webhooks/twitch/eventsub/:connectionId` | Twitch EventSub ingress |
-| `GET /api/pairing/login` | Browser: start Sign in with Anomaly for pairing (loopback `redirect_uri`, PKCE S256) |
-| `POST /api/pairing/claim` | Machine: redeem the pairing code with its PKCE verifier |
+| `GET /.well-known/oauth-authorization-server` | OAuth authorization-server metadata (decision 0017) |
+| `POST /oauth2/device_authorization` | Start a device sign-in (RFC 8628) |
+| `POST /oauth2/token` | `device_code` and `refresh_token` grants |
+| `POST /oauth2/revoke` | Revoke a token family (sign-out) |
+| `GET /oauth2/device` · `/oauth2/device/login` · `/oauth2/device/callback` | Verification page, Anomaly sign-in and approval |
+| `GET /oauth2/client.json` | Client ID metadata document for Anomaly |
+| `GET /api/account` | The account an access token belongs to |
 | `GET /api/connections` | Connections for the machine's user |
 | `POST /api/tokens/twitch` | Short-lived Twitch access token |
 | `POST /api/twitch/helix` | Scope-checked Helix proxy |
@@ -22,11 +27,6 @@ See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
 | `GET /api/hooks` | List a machine's hooks without secrets |
 | `/hooks/:machineId/:hookId` | Public generic webhook ingress, any method |
 | `GET /relay/:machineId` | Authenticated agent WebSocket |
-| `GET /api/shares/auth/login` | Browser: start Sign in with Anomaly for an agent's loopback `redirect_uri` (PKCE S256) |
-| `GET /api/shares/auth/callback` | Browser: the issuer's redirect; sends a one-time code back to the agent |
-| `POST /api/shares/auth/token` | Agent: redeem the code with its PKCE verifier for a `blst_s_…` session token |
-| `GET /api/shares/auth/me` · `POST /api/shares/auth/logout` | The signed-in user · revoke the session |
-| `GET /api/shares/auth/client.json` | Client ID metadata document (when `ANOMALY_CLIENT_KEY` is set) |
 | `POST /api/shares` | Share a project: create its repo and share code |
 | `GET /api/shares/:id` | Share info and code (owner) |
 | `POST /api/shares/:id/deploy-token` | Short-lived git write token + remote (owner) |
@@ -139,7 +139,7 @@ node scripts/anomaly-client.mjs https://<public origin> ballast
 prints the `ANOMALY_CLIENT_ID` / `ANOMALY_CLIENT_KEY` secrets and the first-party
 `ACCOUNT_CLIENTS` entry (public key only) to add to the stage in anomalyco/account. Without a
 registration, a public https deployment can leave `ANOMALY_CLIENT_ID` unset: the client id is
-then its own metadata document, `<origin>/api/shares/auth/client.json`. Without
+then its own metadata document, `<origin>/oauth2/client.json`. Without
 `ANOMALY_CLIENT_KEY`, sign-in answers 503. A plain-http loopback issuer is allowed for local
 development.
 
@@ -147,7 +147,7 @@ development.
 
 | Control | Limit | Scope |
 | --- | --- | --- |
-| Pairing claims | 10 / 15 min | client IP (`CF-Connecting-IP`, else first `X-Forwarded-For`) |
+| Device authorizations | 20 / 15 min | client IP (`CF-Connecting-IP`, else first `X-Forwarded-For`) |
 | Pairing / share sign-ins | 30 / 15 min | client IP, per purpose |
 
 Counters live in D1 (`rate_limits`) as fixed windows, so they survive Worker restarts and are

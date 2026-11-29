@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { listIntegrationPackages, resolvePackageImport } from "@ballast/integration-sdk";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import {
@@ -369,7 +371,9 @@ const isGeneratedArtifactShape = (config: ConfigObject): boolean => {
     isRecord(compiler) &&
     compiler["jsxImportSource"] === "solid-js" &&
     Array.isArray(include) &&
-    include.includes("../src/**/*.ts")
+    include.some(
+      (entry) => typeof entry === "string" && entry.endsWith("/src/**/*.ts"),
+    )
   );
 };
 
@@ -418,29 +422,13 @@ const extendsPath = (
 const workerCompilerOptions = (
   path: Path.Path,
   toolchain: Toolchain,
+  integrationPaths: PathMap,
 ): Readonly<Record<string, unknown>> => {
   const packagePaths = [
     path.join(toolchain.ballastRoot, "*", "src", "index.ts"),
     path.join(toolchain.ballastRoot, "integrations", "*", "src", "index.ts"),
   ];
-  const integrationPackages: Readonly<Record<string, string>> = {
-    "@ballast/fake": "fake",
-    "@ballast/module-http": "http",
-    "@ballast/module-obs": "obs",
-    "@ballast/module-sceneify": "sceneify",
-    "@ballast/module-twitch": "twitch",
-    "@ballast/module-vtube-studio": "vtube-studio",
-    "@ballast/module-keyboard": "keyboard",
-    "@ballast/module-midi": "midi",
-    "@ballast/module-websocket": "websocket",
-  };
-  const exactPaths: Record<string, ReadonlyArray<string>> = {};
-  for (const [name, directory] of Object.entries(integrationPackages)) {
-    exactPaths[name] = [
-      path.join(toolchain.ballastRoot, name.slice("@ballast/".length), "src", "index.ts"),
-      path.join(toolchain.ballastRoot, "integrations", directory, "src", "index.ts"),
-    ];
-  }
+  const exactPaths: Record<string, ReadonlyArray<string>> = { ...integrationPaths };
   // Browser artifacts import the package's subpath exports directly.
   exactPaths["@ballast/artifact/protocol"] = [
     path.join(toolchain.ballastRoot, "artifact", "src", "protocol.ts"),
@@ -485,8 +473,9 @@ const workerCompilerOptions = (
 const generatedBaseConfig = (
   path: Path.Path,
   toolchain: Toolchain,
+  integrationPaths: PathMap,
 ): ConfigObject => ({
-  compilerOptions: workerCompilerOptions(path, toolchain),
+  compilerOptions: workerCompilerOptions(path, toolchain, integrationPaths),
   include: [...baseInclude],
   exclude: [...baseExclude],
 });
@@ -501,6 +490,7 @@ const ensureBaseConfig = async (
   path: Path.Path,
   toolchain: Toolchain,
   projectRoot: string,
+  integrationPaths: PathMap,
   warnings: Array<TypecheckDiagnostic>,
 ): Promise<string> => {
   const projectConfig = projectTsconfigPath(path, projectRoot);
@@ -512,7 +502,7 @@ const ensureBaseConfig = async (
       path,
       projectRoot,
       configPath,
-      await writeGeneratedConfig(configPath, generatedBaseConfig(path, toolchain), {
+      await writeGeneratedConfig(configPath, generatedBaseConfig(path, toolchain, integrationPaths), {
         generatedShape: isGeneratedBaseShape,
       }),
       warnings,
@@ -534,7 +524,7 @@ const ensureBaseConfig = async (
       path,
       projectRoot,
       configPath,
-      await writeGeneratedConfig(configPath, generatedBaseConfig(path, toolchain), {
+      await writeGeneratedConfig(configPath, generatedBaseConfig(path, toolchain, integrationPaths), {
         generatedShape: isGeneratedBaseShape,
       }),
       warnings,
@@ -642,9 +632,23 @@ const ensureConfigs = async (
   path: Path.Path,
   toolchain: Toolchain,
   projectRoot: string,
+  resolveDir: string | undefined,
 ): Promise<ProjectConfigs> => {
+  const integrations = await listIntegrationPackages([
+    ...(resolveDir === undefined ? [] : [path.join(resolveDir, "integrations")]),
+    fileURLToPath(new URL("../../../packages/integrations", import.meta.url)),
+  ]);
+  const integrationPaths: PathMap = Object.fromEntries(
+    integrations.map((integration) => [
+      integration.packageName,
+      [
+        resolvePackageImport(integrations, integration.packageName) ??
+          path.join(toolchain.modulesRoot, integration.packageName, "src", "index.ts"),
+      ],
+    ]),
+  );
   const warnings: Array<TypecheckDiagnostic> = [];
-  const base = await ensureBaseConfig(path, toolchain, projectRoot, warnings);
+  const base = await ensureBaseConfig(path, toolchain, projectRoot, integrationPaths, warnings);
   const rootConfig = projectTsconfigPath(path, projectRoot);
   const projectConfig = existsSync(rootConfig) ? rootConfig : base;
   if (!existsSync(path.join(projectRoot, "artifacts"))) {
@@ -818,14 +822,14 @@ const ensureEntryCheck = async (
  */
 export const typecheckProject = (
   projectRoot: string,
-  options: { readonly entry?: string } = {},
+  options: { readonly entry?: string; readonly resolveDir?: string } = {},
 ): Effect.Effect<TypecheckResult, TypecheckError, Path.Path> =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const toolchain = toolchainFor(path);
     const root = path.resolve(projectRoot);
     const entry = options.entry === undefined ? undefined : path.resolve(options.entry);
-    const configs = yield* Effect.promise(() => ensureConfigs(path, toolchain, root));
+    const configs = yield* Effect.promise(() => ensureConfigs(path, toolchain, root, options.resolveDir));
     const check =
       entry === undefined
         ? undefined

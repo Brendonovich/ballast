@@ -10,7 +10,7 @@ export interface ArtifactOptions {
   readonly description?: string;
   /** Project-relative browser entry, for example "./artifacts/dashboard/main.tsx". */
   readonly entry: string;
-  /** Prefer a transparent page background (OBS browser source overlays). */
+  /** Prefer a transparent page background for browser-source overlays. */
   readonly transparent?: boolean;
 }
 
@@ -31,7 +31,7 @@ declare global {
 
 /**
  * A declared artifact. `url` is always a string so it can be passed straight
- * to a schema-typed declaration such as a Sceneify browser source.
+ * to a schema-typed declaration from another integration.
  *
  * - With an artifact host (the Ballast service), it is the stable page URL,
  *   and survives service restarts.
@@ -90,7 +90,7 @@ export const artifactPageUrl = (
 
 /**
  * A stand-in for plan output when no gateway is running. It must be obviously
- * unusable so a copied value cannot be mistaken for a working OBS URL; reading
+ * unusable so a copied value cannot be mistaken for a working artifact URL; reading
  * it also records an `unresolved` manifest entry.
  */
 export const unresolvedArtifactUrl = (artifact: string, transparent: boolean): string =>
@@ -106,11 +106,11 @@ const unavailableMessage = (name: string): string =>
  * Declare a browser artifact. Plan records its name, entry and source; the
  * planner builds it and the service hosts it. The returned handle exposes
  * `url` as a plain string so init can pass it straight to another declaration
- * (for example an OBS browser source) without I/O.
+ * (for example a browser-source declaration) without I/O.
  *
  * The URL comes from the bundle constant the service folds in. When no host is
  * available, plan returns a placeholder and records an unresolved entry the
- * first time `url` is read; runtime throws instead of handing OBS a broken
+ * first time `url` is read; runtime throws instead of handing a consumer a broken
  * page.
  */
 export const Artifact = (

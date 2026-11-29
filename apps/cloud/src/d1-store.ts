@@ -6,10 +6,10 @@ import { WebhookStaticResponse as WebhookStaticResponseSchema } from "@ballast/c
 import {
   AccountSecrets,
   CloudStore,
+  DeviceAuthorizationRow,
   HookVerificationConfig,
   MachineRow,
-  AccountSessionRow,
-  AuthCodeRow,
+  OAuthTokenRow,
   AuthSignInRow,
   type AccountRow,
   type CloudStoreService,
@@ -193,10 +193,79 @@ const accountOfDb = (row: unknown): AccountRow => decode(AccountDb, row);
 
 const authSignInOfDb = (row: unknown): AuthSignInRow => decode(AuthSignInRow, row);
 
-const authCodeOfDb = (row: unknown): AuthCodeRow => decode(AuthCodeRow, row);
+const deviceAuthorizationOfDb = (row: unknown): DeviceAuthorizationRow => {
+  const decoded = decode(
+    Schema.Struct({
+      deviceCodeHash: Schema.String,
+      userCodeHash: Schema.String,
+      clientId: Schema.String,
+      machineName: Schema.String,
+      platform: Schema.NullOr(Schema.String),
+      machineKey: Schema.String,
+      scopesJson: Schema.String,
+      status: Schema.Literals(["pending", "approved", "consumed", "denied"]),
+      accountId: Schema.NullOr(Schema.String),
+      machineId: Schema.NullOr(Schema.String),
+      intervalSeconds: Schema.Number,
+      lastPolledAt: Schema.NullOr(Schema.Number),
+      createdAt: Schema.Number,
+      expiresAt: Schema.Number,
+      approvedAt: Schema.NullOr(Schema.Number),
+    }),
+    row,
+  );
+  return {
+    deviceCodeHash: decoded.deviceCodeHash,
+    userCodeHash: decoded.userCodeHash,
+    clientId: decoded.clientId,
+    machineName: decoded.machineName,
+    platform: decoded.platform,
+    machineKey: decoded.machineKey,
+    scopes: decodeJson(Schema.Array(Schema.String), decoded.scopesJson),
+    status: decoded.status,
+    accountId: decoded.accountId,
+    machineId: decoded.machineId,
+    intervalSeconds: decoded.intervalSeconds,
+    lastPolledAt: decoded.lastPolledAt,
+    createdAt: decoded.createdAt,
+    expiresAt: decoded.expiresAt,
+    approvedAt: decoded.approvedAt,
+  };
+};
 
-const accountSessionOfDb = (row: unknown): AccountSessionRow =>
-  decode(AccountSessionRow, row);
+const tokenOfDb = (row: unknown): OAuthTokenRow => {
+  const decoded = decode(
+    Schema.Struct({
+      id: Schema.String,
+      kind: Schema.Literals(["access", "refresh"]),
+      tokenHash: Schema.String,
+      familyId: Schema.String,
+      clientId: Schema.String,
+      accountId: Schema.String,
+      machineId: Schema.NullOr(Schema.String),
+      scopesJson: Schema.String,
+      createdAt: Schema.Number,
+      expiresAt: Schema.Number,
+      lastUsedAt: Schema.NullOr(Schema.Number),
+      revokedAt: Schema.NullOr(Schema.Number),
+    }),
+    row,
+  );
+  return {
+    id: decoded.id,
+    kind: decoded.kind,
+    tokenHash: decoded.tokenHash,
+    familyId: decoded.familyId,
+    clientId: decoded.clientId,
+    accountId: decoded.accountId,
+    machineId: decoded.machineId,
+    scopes: decodeJson(Schema.Array(Schema.String), decoded.scopesJson),
+    createdAt: decoded.createdAt,
+    expiresAt: decoded.expiresAt,
+    lastUsedAt: decoded.lastUsedAt,
+    revokedAt: decoded.revokedAt,
+  };
+};
 
 const subscriptionToValues = (row: SubscriptionRow) => [
   row.id,
@@ -502,31 +571,52 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     pruneHooks: (before) =>
       run("DELETE FROM webhook_hooks WHERE updated_at < ?", before).pipe(Effect.asVoid),
 
-    insertMachine: (row) =>
-      run(
-        "INSERT INTO machines (id, account_id, name, token_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
-        row.id,
-        row.accountId,
-        row.name,
-        row.tokenHash,
-        row.createdAt,
-        row.lastSeenAt,
-      ).pipe(Effect.asVoid),
+    upsertMachine: ({ id, accountId, name, machineKey, now }) =>
+      Effect.gen(function* () {
+        const existing = yield* findOne(
+          first(
+            "SELECT id, account_id AS accountId, name, machine_key AS machineKey, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE account_id = ? AND machine_key = ?",
+            accountId,
+            machineKey,
+          ),
+          (row) => decode(MachineRow, row),
+        );
+        if (Option.isSome(existing)) {
+          yield* run(
+            "UPDATE machines SET name = ?, last_seen_at = ? WHERE id = ?",
+            name,
+            now,
+            existing.value.id,
+          );
+          return { ...existing.value, name, lastSeenAt: now };
+        }
+        yield* run(
+          "INSERT INTO machines (id, account_id, name, token_hash, created_at, last_seen_at, machine_key) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          id,
+          accountId,
+          name,
+          // Inert since decision 0017; the column predates OAuth tokens.
+          "retired:" + crypto.randomUUID(),
+          now,
+          now,
+          machineKey,
+        );
+        const stored = yield* findOne(
+          first(
+            "SELECT id, account_id AS accountId, name, machine_key AS machineKey, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE id = ?",
+            id,
+          ),
+          (row) => decode(MachineRow, row),
+        );
+        if (Option.isNone(stored)) return yield* Effect.die(new Error("machine disappeared"));
+        return stored.value;
+      }),
 
     findMachine: (id) =>
       findOne(
         first(
-          "SELECT id, account_id AS accountId, name, token_hash AS tokenHash, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE id = ?",
+          "SELECT id, account_id AS accountId, name, machine_key AS machineKey, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE id = ?",
           id,
-        ),
-        (row) => decode(MachineRow, row),
-      ),
-
-    findMachineByTokenHash: (tokenHash) =>
-      findOne(
-        first(
-          "SELECT id, account_id AS accountId, name, token_hash AS tokenHash, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE token_hash = ?",
-          tokenHash,
         ),
         (row) => decode(MachineRow, row),
       ),
@@ -554,66 +644,112 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
         authSignInOfDb,
       ),
 
-    insertAuthCode: (row) =>
+    insertDeviceAuthorization: (row) =>
       run(
-        "INSERT INTO auth_codes (code_hash, purpose, account_id, issuer, code_challenge, redirect_uri, machine_name, platform, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        row.codeHash,
-        row.purpose,
-        row.accountId,
-        row.issuer,
-        row.codeChallenge,
-        row.redirectUri,
+        "INSERT INTO oauth_device_authorizations (device_code_hash, user_code_hash, client_id, machine_name, platform, machine_key, scopes, status, account_id, machine_id, interval_seconds, last_polled_at, created_at, expires_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        row.deviceCodeHash,
+        row.userCodeHash,
+        row.clientId,
         row.machineName,
         row.platform,
+        row.machineKey,
+        encodeJson(row.scopes),
+        row.status,
+        row.accountId,
+        row.machineId,
+        row.intervalSeconds,
+        row.lastPolledAt,
         row.createdAt,
         row.expiresAt,
+        row.approvedAt,
       ).pipe(Effect.asVoid),
 
-    takeAuthCode: (codeHash, now) =>
+    findDeviceAuthorizationByUserCodeHash: (userCodeHash) =>
       findOne(
         first(
-          "DELETE FROM auth_codes WHERE code_hash = ? AND expires_at > ? RETURNING code_hash AS codeHash, purpose, account_id AS accountId, issuer, code_challenge AS codeChallenge, redirect_uri AS redirectUri, machine_name AS machineName, platform, created_at AS createdAt, expires_at AS expiresAt",
-          codeHash,
-          now,
+          "SELECT device_code_hash AS deviceCodeHash, user_code_hash AS userCodeHash, client_id AS clientId, machine_name AS machineName, platform, machine_key AS machineKey, scopes AS scopesJson, status, account_id AS accountId, machine_id AS machineId, interval_seconds AS intervalSeconds, last_polled_at AS lastPolledAt, created_at AS createdAt, expires_at AS expiresAt, approved_at AS approvedAt FROM oauth_device_authorizations WHERE user_code_hash = ?",
+          userCodeHash,
         ),
-        authCodeOfDb,
+        deviceAuthorizationOfDb,
       ),
 
-    insertAccountSession: (row) =>
-      run(
-        "INSERT INTO account_sessions (id, account_id, issuer, token_hash, device_name, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        row.id,
-        row.accountId,
-        row.issuer,
-        row.tokenHash,
-        row.deviceName,
-        row.createdAt,
-        row.lastUsedAt,
-      ).pipe(Effect.asVoid),
-
-    findAccountSessionByTokenHash: (tokenHash) =>
+    findDeviceAuthorizationByDeviceCodeHash: (deviceCodeHash) =>
       findOne(
         first(
-          "SELECT id, account_id AS accountId, issuer, token_hash AS tokenHash, device_name AS deviceName, created_at AS createdAt, last_used_at AS lastUsedAt FROM account_sessions WHERE token_hash = ?",
+          "SELECT device_code_hash AS deviceCodeHash, user_code_hash AS userCodeHash, client_id AS clientId, machine_name AS machineName, platform, machine_key AS machineKey, scopes AS scopesJson, status, account_id AS accountId, machine_id AS machineId, interval_seconds AS intervalSeconds, last_polled_at AS lastPolledAt, created_at AS createdAt, expires_at AS expiresAt, approved_at AS approvedAt FROM oauth_device_authorizations WHERE device_code_hash = ?",
+          deviceCodeHash,
+        ),
+        deviceAuthorizationOfDb,
+      ),
+
+    markDeviceAuthorizationPolled: (deviceCodeHash, now) =>
+      run(
+        "UPDATE oauth_device_authorizations SET last_polled_at = ? WHERE device_code_hash = ?",
+        now,
+        deviceCodeHash,
+      ).pipe(Effect.asVoid),
+
+    approveDeviceAuthorization: (deviceCodeHash, accountId, machineId, now) =>
+      run(
+        "UPDATE oauth_device_authorizations SET status = 'approved', account_id = ?, machine_id = ?, approved_at = ? WHERE device_code_hash = ? AND status = 'pending'",
+        accountId,
+        machineId,
+        now,
+        deviceCodeHash,
+      ).pipe(Effect.asVoid),
+
+    consumeDeviceAuthorization: (deviceCodeHash) =>
+      run(
+        "UPDATE oauth_device_authorizations SET status = 'consumed' WHERE device_code_hash = ? AND status = 'approved'",
+        deviceCodeHash,
+      ).pipe(Effect.map((result) => (result.meta.changes ?? 0) > 0)),
+
+    pruneDeviceAuthorizations: (now) =>
+      run("DELETE FROM oauth_device_authorizations WHERE expires_at < ?", now).pipe(Effect.asVoid),
+
+    insertOAuthToken: (row) =>
+      run(
+        "INSERT INTO oauth_tokens (id, kind, token_hash, family_id, client_id, account_id, machine_id, scopes, created_at, expires_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        row.id,
+        row.kind,
+        row.tokenHash,
+        row.familyId,
+        row.clientId,
+        row.accountId,
+        row.machineId,
+        encodeJson(row.scopes),
+        row.createdAt,
+        row.expiresAt,
+        row.lastUsedAt,
+        row.revokedAt,
+      ).pipe(Effect.asVoid),
+
+    findOAuthTokenByHash: (tokenHash) =>
+      findOne(
+        first(
+          "SELECT id, kind, token_hash AS tokenHash, family_id AS familyId, client_id AS clientId, account_id AS accountId, machine_id AS machineId, scopes AS scopesJson, created_at AS createdAt, expires_at AS expiresAt, last_used_at AS lastUsedAt, revoked_at AS revokedAt FROM oauth_tokens WHERE token_hash = ?",
           tokenHash,
         ),
-        accountSessionOfDb,
+        tokenOfDb,
       ),
 
-    touchAccountSession: (id, now) =>
-      run("UPDATE account_sessions SET last_used_at = ? WHERE id = ?", now, id).pipe(Effect.asVoid),
+    touchOAuthToken: (id, now) =>
+      run("UPDATE oauth_tokens SET last_used_at = ? WHERE id = ?", now, id).pipe(Effect.asVoid),
 
-    deleteAccountSession: (id) =>
-      run("DELETE FROM account_sessions WHERE id = ?", id).pipe(Effect.asVoid),
+    revokeOAuthToken: (id, now) =>
+      run("UPDATE oauth_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, id).pipe(
+        Effect.asVoid,
+      ),
 
-    pruneAuth: (now, staleBefore) =>
-      Effect.promise(() =>
-        raw.batch([
-          raw.prepare("DELETE FROM auth_sign_ins WHERE expires_at <= ?").bind(now),
-          raw.prepare("DELETE FROM auth_codes WHERE expires_at <= ?").bind(now),
-          raw.prepare("DELETE FROM account_sessions WHERE last_used_at < ?").bind(staleBefore),
-        ]),
+    revokeOAuthTokenFamily: (familyId, now) =>
+      run(
+        "UPDATE oauth_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
+        now,
+        familyId,
       ).pipe(Effect.asVoid),
+
+    pruneOAuthTokens: (now) =>
+      run("DELETE FROM oauth_tokens WHERE expires_at < ?", now).pipe(Effect.asVoid),
 
     listSubscriptions: (accountId) =>
       all(

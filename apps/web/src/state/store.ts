@@ -7,7 +7,7 @@ import type {
   ArtifactSummary,
   ArtifactUrlSummary,
   ArtifactView,
-  CloudPairingSession,
+  CloudLoginSession,
   CloudStatus,
   CloudTwitchAccount,
   CreateArtifactUrlResult,
@@ -239,10 +239,10 @@ export interface AgentStore {
     mode?: ConnectionMode,
     scopes?: ReadonlyArray<string>,
   ) => Promise<ConnectionAuth | undefined>;
-  readonly beginCloudPairing: (
+  readonly beginCloudLogin: (
     machineName: string,
-  ) => Promise<CloudPairingSession | undefined>;
-  readonly unpairCloud: () => Promise<CloudStatus | undefined>;
+  ) => Promise<CloudLoginSession | undefined>;
+  readonly signOutCloud: () => Promise<CloudStatus | undefined>;
   /** Share servers and who is signed in to each (decision 0014). */
   readonly shareServers: Accessor<ShareServersStatus | undefined>;
   /** How the latest browser sign-in ended, per server. */
@@ -1314,18 +1314,18 @@ export const createAgentStore = (
     return outcome.ok ? outcome.value : undefined;
   };
 
-  const beginCloudPairing = async (
+  const beginCloudLogin = async (
     machineName: string,
-  ): Promise<CloudPairingSession | undefined> => {
+  ): Promise<CloudLoginSession | undefined> => {
     const outcome = await execute(
       "cloud:begin",
-      runtime.client.BeginCloudPairing({ machineName }),
+      runtime.client.BeginCloudLogin({ machineName }),
     );
     return outcome.ok ? outcome.value : undefined;
   };
 
-  const unpairCloud = async (): Promise<CloudStatus | undefined> => {
-    const outcome = await execute("cloud:unpair", runtime.client.UnpairCloud());
+  const signOutCloud = async (): Promise<CloudStatus | undefined> => {
+    const outcome = await execute("cloud:sign-out", runtime.client.SignOutCloud());
     if (!outcome.ok) return undefined;
     setCloud(outcome.value);
     setCloudAccounts([]);
@@ -1448,8 +1448,8 @@ export const createAgentStore = (
     connectConnection,
     disconnectConnection,
     startConnectionAuth,
-    beginCloudPairing,
-    unpairCloud,
+    beginCloudLogin,
+    signOutCloud,
     reportShellPermission,
     shutdownService,
   };

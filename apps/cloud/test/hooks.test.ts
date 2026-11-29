@@ -403,7 +403,7 @@ describe("cloud hook relay delivery", () => {
             })
             .pipe(Effect.result),
         );
-        if (Result.isFailure(auth) || auth.success.id !== machineId) {
+        if (Result.isFailure(auth) || auth.success.machineId !== machineId) {
           socket.destroy();
           return;
         }

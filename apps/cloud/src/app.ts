@@ -1,6 +1,10 @@
 import { EventSub, Protocol } from "@ballast/module-twitch";
 import {
   HelixRequest,
+  MACHINE_SCOPE,
+  OAUTH_ACCOUNT_PATH,
+  OAUTH_CLIENT_METADATA_PATH,
+  SHARES_SCOPE,
   ReconcileSubscriptionsRequest,
   RegisterHooksRequest,
   TwitchAuthorizeRequest,
@@ -19,7 +23,6 @@ import type { SharesApiRpc } from "@ballast/shares-api";
 
 import { CloudConfig, type CloudConfigService } from "./config.ts";
 import {
-  bearerToken,
   clientIp,
   decodeJson,
   escapeHtml,
@@ -65,24 +68,26 @@ import {
   verifyHook,
 } from "./hooks.ts";
 import { RelayGateway, type RelayGatewayService } from "./relay/gateway.ts";
-import { SHARE_AUTH_CLIENT_METADATA_PATH, makeBrowserAuth } from "./shares/auth.ts";
+import { makeDeviceAuth } from "./oauth/device.ts";
+import { makeOAuthRoutes } from "./oauth/routes.ts";
+import { makeOAuthTokens, type TokenPrincipal } from "./oauth/tokens.ts";
 import {
   makeOidcIdentityProvider,
   unconfiguredIdentityProvider,
   type IdentityProviderService,
 } from "./shares/oidc.ts";
 import { makeShareRoutes } from "./shares/routes.ts";
+import type { AuthPrincipal } from "./shares/principal.ts";
 import { shareLinkPage } from "./shares/link-page.ts";
 import {
-  hashMachineToken,
   randomToken,
   TokenVault,
   type TokenVaultService,
 } from "./secrets.ts";
 import {
   CloudStore,
+  type AccountRow,
   type CloudStoreService,
-  type MachineRow,
   type SubscriptionOwnerRow,
   type SubscriptionRow,
   type TwitchAccountRow,
@@ -90,10 +95,16 @@ import {
 } from "./store.ts";
 import { TwitchApi, type TwitchApiService, type TwitchUser } from "./twitch-api.ts";
 
+/** The account and machine an access token speaks for. */
+export interface MachinePrincipal {
+  readonly accountId: string;
+  readonly machineId: string;
+}
+
 export interface CloudAppService {
   readonly fetch: (request: HttpRequest) => Effect.Effect<HttpResponse>;
   /** Used by the /relay route before handing the socket to the Durable Object. */
-  readonly authenticateMachine: (request: HttpRequest) => Effect.Effect<MachineRow, HttpError>;
+  readonly authenticateMachine: (request: HttpRequest) => Effect.Effect<MachinePrincipal, HttpError>;
 }
 
 export class CloudApp extends Context.Service<CloudApp, CloudAppService>()("Ballast/CloudApp") {}
@@ -225,12 +236,12 @@ const recoverableRevocation = (reason: string): boolean =>
   reason === "notification_failures_exceeded";
 
 const identityProviderFor = (config: CloudConfigService): IdentityProviderService => {
-  const signIn = config.shareSignIn;
+  const signIn = config.signIn;
   return signIn.signingKey === undefined
     ? unconfiguredIdentityProvider(signIn.issuer)
     : makeOidcIdentityProvider({
         issuer: signIn.issuer,
-        clientId: signIn.clientId ?? config.publicOrigin + SHARE_AUTH_CLIENT_METADATA_PATH,
+        clientId: signIn.clientId ?? config.publicOrigin + OAUTH_CLIENT_METADATA_PATH,
         signingKey: signIn.signingKey,
         // A local issuer (the account repo's dev server, or a test issuer) may be plain http.
         insecure: /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(signIn.issuer),
@@ -249,8 +260,8 @@ export interface CloudAppDeps {
    */
   readonly shares?: SharesApiRpc;
   /**
-   * The OpenID Connect issuer people sign in to sharing with (decision
-   * 0014). Defaults to one built from `config.shareSignIn`.
+   * The OpenID Connect issuer people sign in with (decisions 0014, 0017).
+   * Defaults to one built from `config.signIn`.
    */
   readonly identity?: IdentityProviderService;
 }
@@ -273,19 +284,7 @@ export const makeCloudApp = (
         .seal(value)
         .pipe(Effect.mapError(() => internalError("A secret could not be encrypted")));
 
-    const authenticateMachine = (request: HttpRequest): Effect.Effect<MachineRow, HttpError> =>
-      Effect.gen(function* () {
-        const token = bearerToken(request);
-        if (token === undefined) return yield* unauthorized();
-        const hash = yield* Effect.promise(() => hashMachineToken(config.tokenPepper, token));
-        const machine = yield* store.findMachineByTokenHash(hash);
-        if (Option.isNone(machine)) return yield* unauthorized();
-        const now = yield* Clock.currentTimeMillis;
-        yield* store.touchMachine(machine.value.id, now);
-        return machine.value;
-      });
-
-    const twitchAccountFor = (machine: MachineRow, connectionId: string) =>
+    const twitchAccountFor = (machine: MachinePrincipal, connectionId: string) =>
       Effect.gen(function* () {
         const account = yield* store.findTwitchAccount(connectionId);
         if (Option.isNone(account)) return yield* notFound("Unknown Twitch connection");
@@ -320,13 +319,36 @@ export const makeCloudApp = (
       deps.shares === undefined
         ? undefined
         : makeShareRoutes({ api: deps.shares, enforceRateLimit });
-    const shareAuth = makeBrowserAuth({
+
+    // The cloud is an OAuth authorization server for its own APIs (decision 0017).
+    const tokens = makeOAuthTokens({ config, store });
+    const devices = makeDeviceAuth({ config, store, tokens });
+    const oauth = makeOAuthRoutes({
       config,
       store,
       vault,
       provider: deps.identity ?? identityProviderFor(config),
+      tokens,
+      devices,
       enforceRateLimit,
     });
+
+    const authenticateMachine = (request: HttpRequest): Effect.Effect<MachinePrincipal, HttpError> =>
+      Effect.gen(function* () {
+        const principal = yield* tokens.authenticateRequest(request, MACHINE_SCOPE);
+        if (principal.machineId === null)
+          return yield* unauthorized("This token does not belong to a machine");
+        return { accountId: principal.accountId, machineId: principal.machineId };
+      });
+
+    /** A person token for /api/shares/*; the account row carries display fields. */
+    const authenticatePerson = (request: HttpRequest): Effect.Effect<AuthPrincipal, HttpError> =>
+      Effect.gen(function* () {
+        const principal: TokenPrincipal = yield* tokens.authenticateRequest(request, SHARES_SCOPE);
+        const account: Option.Option<AccountRow> = yield* store.findAccount(principal.accountId);
+        if (Option.isNone(account)) return yield* unauthorized();
+        return { account: account.value };
+      });
 
     const needsFreshToken = (account: TwitchAccountRow, force: boolean): boolean =>
       force ||
@@ -493,7 +515,7 @@ export const makeCloudApp = (
     });
 
     const reconcileSubscriptions = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
       request: ReconcileSubscriptionsRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
@@ -582,7 +604,7 @@ export const makeCloudApp = (
             { totalCost, maxCost: config.maxSubscriptionCost },
           );
 
-        yield* store.updateAccountMachine(account.id, machine.id, now);
+        yield* store.updateAccountMachine(account.id, machine.machineId, now);
 
         const appTokenValue = yield* appAccessToken;
         const callbackUrl = `${config.publicOrigin}/webhooks/twitch/eventsub/${account.id}`;
@@ -650,7 +672,7 @@ export const makeCloudApp = (
           const base: SubscriptionRow = {
             id: previous?.id ?? crypto.randomUUID(),
             accountId: account.id,
-            machineId: machine.id,
+            machineId: machine.machineId,
             type: spec.type,
             version: spec.version,
             condition: spec.condition,
@@ -740,7 +762,7 @@ export const makeCloudApp = (
           const effective = effectivePolicy(owners);
           const updated: SubscriptionRow = {
             ...row,
-            machineId: machine.id,
+            machineId: machine.machineId,
             onStale: effective.onStale,
             maxAgeMs: effective.maxAgeMs,
             updatedAt: now,
@@ -767,7 +789,7 @@ export const makeCloudApp = (
       });
 
     const handleTwitchAuthorize = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
@@ -914,7 +936,7 @@ export const makeCloudApp = (
       });
 
     const handleListConnections = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const accounts = yield* store.listTwitchAccounts(machine.accountId);
@@ -922,13 +944,13 @@ export const makeCloudApp = (
       });
 
     const handleRegisterHooks = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* enforceRateLimit(
-          `hooks-register:${machine.id}`,
+          `hooks-register:${machine.machineId}`,
           HOOK_REGISTRATIONS_PER_MACHINE,
           HOOK_RATE_WINDOW_MS,
           now,
@@ -938,7 +960,7 @@ export const makeCloudApp = (
           return yield* badRequest(
             `A machine may register at most ${HOOK_MAX_PER_MACHINE} hooks`,
           );
-        const existing = yield* store.listHooks(machine.id);
+        const existing = yield* store.listHooks(machine.machineId);
         const existingByHookId = new Map(existing.map((hook) => [hook.hookId, hook]));
         const seen = new Set<string>();
         const rows: Array<WebhookHookRow> = [];
@@ -979,7 +1001,7 @@ export const makeCloudApp = (
               : yield* sealSecret(registration.verification.secret);
           rows.push({
             id: crypto.randomUUID(),
-            machineId: machine.id,
+            machineId: machine.machineId,
             hookId: registration.hookId,
             label: registration.label ?? null,
             verification,
@@ -991,42 +1013,42 @@ export const makeCloudApp = (
             updatedAt: now,
           });
         }
-        yield* store.replaceHooks(machine.id, rows);
+        yield* store.replaceHooks(machine.machineId, rows);
         yield* store.pruneHooks(now - HOOK_RETENTION_MS);
         return json(200, {
           hooks: rows.map((row) => ({
             hookId: row.hookId,
-            url: hookUrl(config.publicOrigin, machine.id, row.hookId),
+            url: hookUrl(config.publicOrigin, machine.machineId, row.hookId),
           })),
         });
       });
 
     const handleUnregisterHooks = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* enforceRateLimit(
-          `hooks-register:${machine.id}`,
+          `hooks-register:${machine.machineId}`,
           HOOK_REGISTRATIONS_PER_MACHINE,
           HOOK_RATE_WINDOW_MS,
           now,
         );
         const body = yield* decodeJson(UnregisterHooksRequest, request.body);
-        yield* store.deleteHooks(machine.id, body.hookIds);
+        yield* store.deleteHooks(machine.machineId, body.hookIds);
         return { status: 204 };
       });
 
     const handleListHooks = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const hooks = yield* store.listHooks(machine.id);
+        const hooks = yield* store.listHooks(machine.machineId);
         return json(200, {
           hooks: hooks.map((hook) => ({
             hookId: hook.hookId,
-            url: hookUrl(config.publicOrigin, machine.id, hook.hookId),
+            url: hookUrl(config.publicOrigin, machine.machineId, hook.hookId),
             label: hook.label,
             maxAgeMs: hook.maxAgeMs,
             onStale: hook.onStale,
@@ -1114,7 +1136,7 @@ export const makeCloudApp = (
       });
 
     const handleGetToken = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
@@ -1134,7 +1156,7 @@ export const makeCloudApp = (
       });
 
     const handleHelix = (
-      machine: MachineRow,
+      machine: MachinePrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
@@ -1398,6 +1420,12 @@ export const makeCloudApp = (
           const linkPage = shareLinkPage(url.origin, path);
           if (linkPage !== undefined) return linkPage;
         }
+
+        // The cloud's own authorization server (decision 0017). These routes are
+        // unauthenticated by design; the grants authenticate themselves.
+        const oauthRoute = oauth.route(request, url);
+        if (oauthRoute !== undefined) return yield* oauthRoute;
+
         if (request.method === "GET" && path === "/oauth/twitch/callback")
           return yield* handleOAuthCallback(request, url);
 
@@ -1409,15 +1437,24 @@ export const makeCloudApp = (
         }
 
         // Publishing a share needs a signed-in person; reading one needs only its code (decision 0014).
-        const authRoute = shareAuth.route(request, url);
-        if (authRoute !== undefined) return yield* authRoute;
         const codeRoute = shares?.publicRoute(request, url);
         if (codeRoute !== undefined) return yield* codeRoute;
         if (shares !== undefined && (path === "/api/shares" || path.startsWith("/api/shares/"))) {
-          const principal = yield* shareAuth.authenticate(request);
+          const principal = yield* authenticatePerson(request);
           const shareRoute = shares.route(principal, request, url);
           if (shareRoute !== undefined) return yield* shareRoute;
           return yield* notFound("Not found");
+        }
+
+        if (request.method === "GET" && path === OAUTH_ACCOUNT_PATH) {
+          const principal = yield* tokens.authenticateRequest(request);
+          const account = yield* store.findAccount(principal.accountId);
+          if (Option.isNone(account)) return yield* unauthorized();
+          return json(200, {
+            id: account.value.id,
+            login: account.value.username,
+            displayName: account.value.name,
+          });
         }
 
         const machine = yield* authenticateMachine(request);

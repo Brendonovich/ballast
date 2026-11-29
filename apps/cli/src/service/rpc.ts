@@ -209,8 +209,9 @@ export const AgentRpcsLive = (options: AgentRpcOptions) => {
         Effect.gen(function* () {
           yield* connections.reportShellPermission(request);
           yield* publishHealth;
+          // A permission change can affect any integration; let each
+          // driver's own approval/status decide what the UI shows.
           for (const connection of yield* connections.summaries()) {
-            if (connection.integration !== "keyboard") continue;
             yield* hub.publish({ _tag: "connection", connection });
           }
         }),
@@ -487,10 +488,10 @@ export const AgentRpcsLive = (options: AgentRpcOptions) => {
           };
         }),
 
-      BeginCloudPairing: ({ machineName }: { readonly machineName: string }) =>
-        cloud.beginPairing(machineName),
+      BeginCloudLogin: ({ machineName }: { readonly machineName: string }) =>
+        cloud.beginLogin(machineName),
 
-      UnpairCloud: () => cloud.unpair(),
+      SignOutCloud: () => cloud.signOut(),
 
       ListArtifacts: ({ projectId }: { readonly projectId: string }) =>
         Effect.map(artifacts.listArtifacts(projectId), (artifacts) => ({ artifacts })),

@@ -8,6 +8,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { agentError } from "@ballast/agent-protocol";
 import { generatedConfigText } from "@ballast/planner";
+import { listIntegrationPackages, resolvePackageImport } from "@ballast/integration-sdk";
+import { integrationRoots } from "./integrations.ts";
 import type { AgentError } from "@ballast/agent-protocol";
 import { isNotFound } from "./fs.ts";
 
@@ -194,7 +196,13 @@ const entry = (name: string): string =>
  * The generated base carries every machine-local path. The project-owned
  * tsconfig.json only extends it, so a project stays portable and shareable.
  */
-const baseTsconfig = (path: Path.Path, typesDir: string): string =>
+type IntegrationPaths = Readonly<Record<string, ReadonlyArray<string>>>;
+
+const baseTsconfig = (
+  path: Path.Path,
+  typesDir: string,
+  integrationPaths: IntegrationPaths,
+): string =>
   generatedConfigText({
     compilerOptions: {
       target: "ES2024",
@@ -212,6 +220,7 @@ const baseTsconfig = (path: Path.Path, typesDir: string): string =>
       composite: false,
       allowImportingTsExtensions: true,
       paths: {
+        ...integrationPaths,
         "@ballast/*": [path.join(typesDir, "@ballast", "*", "src", "index.ts")],
         "@ballast/artifact/protocol": [
           path.join(typesDir, "@ballast", "artifact", "src", "protocol.ts"),
@@ -251,7 +260,11 @@ const rootTsconfig = (): string =>
  * Generated artifact base. The project-owned artifacts/tsconfig.json only
  * extends it, so no machine-local path lives in the artifact folder.
  */
-const artifactsBaseTsconfig = (path: Path.Path, typesDir: string): string =>
+const artifactsBaseTsconfig = (
+  path: Path.Path,
+  typesDir: string,
+  integrationPaths: IntegrationPaths,
+): string =>
   generatedConfigText({
     extends: "../tsconfig.json",
     compilerOptions: {
@@ -267,6 +280,7 @@ const artifactsBaseTsconfig = (path: Path.Path, typesDir: string): string =>
       sourceMap: false,
       incremental: false,
       paths: {
+        ...integrationPaths,
         "@ballast/artifact": [
           path.join(typesDir, "@ballast", "artifact", "src", "index.ts"),
         ],
@@ -384,6 +398,24 @@ export const scaffoldProject = (input: {
         agentError("internal", "The @ballast/artifact template package is not installed"),
       );
     }
+    const integrations = yield* Effect.tryPromise({
+      try: () => listIntegrationPackages(integrationRoots()),
+      catch: (cause) =>
+        agentError(
+          "internal",
+          "Could not discover integration types: " +
+            (cause instanceof Error ? cause.message : String(cause)),
+        ),
+    });
+    const integrationPaths: IntegrationPaths = Object.fromEntries(
+      integrations.map((integration) => [
+        integration.packageName,
+        [
+          resolvePackageImport(integrations, integration.packageName) ??
+            path.join(input.typesDir, integration.packageName, "src", "index.ts"),
+        ],
+      ]),
+    );
     yield* Effect.gen(function* () {
       yield* fs.makeDirectory(root, { recursive: true });
       if (templateRoot !== undefined) {
@@ -403,14 +435,14 @@ export const scaffoldProject = (input: {
       yield* fs.makeDirectory(path.join(root, ".ballast"), { recursive: true });
       yield* fs.writeFileString(
         path.join(root, ".ballast", "tsconfig.generated.json"),
-        baseTsconfig(path, input.typesDir),
+        baseTsconfig(path, input.typesDir, integrationPaths),
       );
       yield* fs.writeFileString(path.join(root, "tsconfig.json"), rootTsconfig());
       if (templateRoot !== undefined) {
         yield* fs.makeDirectory(path.join(root, "artifacts"), { recursive: true });
         yield* fs.writeFileString(
           path.join(root, ".ballast", "tsconfig.artifacts.generated.json"),
-          artifactsBaseTsconfig(path, input.typesDir),
+          artifactsBaseTsconfig(path, input.typesDir, integrationPaths),
         );
         yield* fs.writeFileString(
           path.join(root, "artifacts", "tsconfig.json"),

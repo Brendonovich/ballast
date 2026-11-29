@@ -23,7 +23,7 @@ export const useShareSignIn = () => {
       toast.error("Could not start sign-in", store.lastActionError() ?? "The share server is unreachable.");
       return;
     }
-    openExternal(started.url);
+    openExternal(started.verificationUriComplete ?? started.verificationUri);
   };
 };
 

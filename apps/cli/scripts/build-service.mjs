@@ -1,9 +1,9 @@
 // Build the staged service directory consumed by apps/desktop:
 //   main.mjs, plan-worker.mjs, web/, version.json, node_modules/ (runtime deps)
 // Run with `pnpm --filter @ballast/cli build:service`.
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { readFileSync } from "node:fs";
-import { access, cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readFile, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
@@ -32,8 +32,19 @@ const packageRootFor = async (request, name) => {
     const candidate = join(base, ...segments);
     try {
       const pkg = JSON.parse(await readFile(join(candidate, "package.json"), "utf8"));
-      // Return the real .pnpm path; callers use its siblings (bindings, helpers).
-      if (pkg.name === name) return await realpath(candidate);
+      if (pkg.name === name) {
+        const source = await realpath(candidate);
+        // Keep pnpm's virtual-store location for file: packages. Resolving all
+        // the way to their source would hide the dependencies installed next
+        // to the package in .pnpm; ordinary workspace links still use source.
+        try {
+          const installed = resolve(dirname(candidate), await readlink(candidate));
+          if (installed.split(/[\\/]/).includes(".pnpm")) return installed;
+        } catch {
+          // Not a symlink.
+        }
+        return source;
+      }
     } catch {
       // not installed at this level
     }
@@ -77,7 +88,7 @@ const copyFrom = async (source, destination) => {
 };
 
 const copyWorkspacePackage = async (name, sourceDir) => {
-  const target = join(outDir, "node_modules", "@ballast", name);
+  const target = join(outDir, "node_modules", name);
   await mkdir(dirname(target), { recursive: true });
   await cp(sourceDir, target, {
     recursive: true,
@@ -118,8 +129,22 @@ const bundle = async (input, output, options = {}) => {
 await rm(outDir, { recursive: true, force: true });
 await mkdir(join(outDir, "node_modules", "@ballast"), { recursive: true });
 
+// Shared packages stay external: the service and the dynamically loaded
+// integration drivers must see the same module instances (Effect tags,
+// streams, deferreds and the core service classes are identity-sensitive).
+// Only effect is external in the shared sense: it is the one library whose
+// module identity matters across the service/driver boundary (streams,
+// deferreds, pubsubs, scopes). @ballast/* is inlined on both sides; it carries
+// no cross-boundary module identity, and npm ships effect as compiled JS while
+// our workspace packages are TS source, which Node will not import.
+const sharedServiceExternal = (id) =>
+  id === "rolldown" ||
+  id === "ws" ||
+  id === "effect" ||
+  id.startsWith("effect/");
+
 const mainBytes = await bundle(join(agentRoot, "src", "bin.ts"), join(outDir, "main.mjs"), {
-  external: ["rolldown", "ws", "uiohook-napi", "@julusian/midi", "@julusian/midi/lazy"],
+  external: sharedServiceExternal,
   rewrite: (code) => code.replaceAll("./plan-worker.ts", "./plan-worker.mjs"),
 });
 const workerBytes = await bundle(
@@ -171,55 +196,86 @@ await copyPackage("@types/node");
     await copyFrom(join(bindingsDir, entry), join("@rolldown", entry));
   }
 }
-await copyWorkspacePackage("core", join(repoRoot, "packages", "core"));
-await copyWorkspacePackage("planner", join(repoRoot, "packages", "planner"));
-await copyWorkspacePackage("fake", join(repoRoot, "packages", "integrations", "fake"));
-await copyWorkspacePackage("module-obs", join(repoRoot, "packages", "integrations", "obs"));
-await copyWorkspacePackage("module-sceneify", join(repoRoot, "packages", "integrations", "sceneify"));
-{
-  // module-sceneify builds on Sceneify; project bundles and typechecks resolve it from here.
-  // Sceneify only imports obs-websocket-js for types.
-  const sceneifyModuleRequire = createRequire(join(repoRoot, "packages", "integrations", "sceneify", "package.json"));
-  const sceneifyRoot = await packageRootFor(sceneifyModuleRequire, "@sceneify/core-rewrite");
-  const sceneifyRequire = createRequire(join(sceneifyRoot, "package.json"));
-  await copyFrom(sceneifyRoot, "@sceneify/core-rewrite");
-  await copyFrom(await packageRootFor(sceneifyRequire, "obs-websocket-js"), "obs-websocket-js");
-}
-await copyWorkspacePackage("module-twitch", join(repoRoot, "packages", "integrations", "twitch"));
-await copyWorkspacePackage("module-vtube-studio", join(repoRoot, "packages", "integrations", "vtube-studio"));
-await copyWorkspacePackage("module-keyboard", join(repoRoot, "packages", "integrations", "keyboard"));
-await copyWorkspacePackage("module-midi", join(repoRoot, "packages", "integrations", "midi"));
-await copyWorkspacePackage("module-websocket", join(repoRoot, "packages", "integrations", "websocket"));
-await copyWorkspacePackage("module-http", join(repoRoot, "packages", "integrations", "http"));
-{
-  const keyboardRequire = createRequire(join(repoRoot, "packages", "integrations", "keyboard", "package.json"));
-  const midiRequire = createRequire(join(repoRoot, "packages", "integrations", "midi", "package.json"));
-  const uiohookRoot = await packageRootFor(keyboardRequire, "uiohook-napi");
-  const midiRoot = await packageRootFor(midiRequire, "@julusian/midi");
-  await copyFrom(uiohookRoot, "uiohook-napi");
-  await copyFrom(join(dirname(uiohookRoot), "node-gyp-build"), "node-gyp-build");
-  await copyFrom(midiRoot, "@julusian/midi");
-  // Ship only this platform's native addons: the others are dead weight, and
-  // macOS notarization requires every Mach-O file to be signed.
-  const platform = `${process.platform}-${process.arch}`;
-  for (const prebuilds of [
-    join(outDir, "node_modules", "uiohook-napi", "prebuilds"),
-    join(outDir, "node_modules", "@julusian", "midi", "prebuilds"),
-  ]) {
-    for (const entry of await readdir(prebuilds)) {
-      if (entry !== platform && entry !== `midi-${platform}`) {
-        await rm(join(prebuilds, entry), { recursive: true, force: true });
-      }
+await copyWorkspacePackage("@ballast/core", join(repoRoot, "packages", "core"));
+await copyWorkspacePackage("@ballast/planner", join(repoRoot, "packages", "planner"));
+/**
+ * Integration packages are discovered, never listed: any directory under
+ * packages/integrations is shipped for script resolution, and any package that
+ * opts in with the `ballast.integration` field is also compiled for the
+ * service's runtime registry.
+ */
+const integrationPackages = async () => {
+  const root = join(repoRoot, "packages", "integrations");
+  const packages = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = join(root, entry.name);
+    let pkg;
+    try {
+      pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+    } catch {
+      continue;
     }
+    packages.push({
+      directory,
+      name: pkg.name ?? entry.name,
+      entry: typeof pkg.ballast?.integration === "string" ? pkg.ballast.integration : undefined,
+    });
   }
-  const midiModules = dirname(dirname(midiRoot));
-  for (const name of ["pkg-prebuilds", "tslib", "node-addon-api"]) {
-    await copyFrom(join(midiModules, name), name);
-  }
+  return packages;
+};
+
+const integrations = await integrationPackages();
+for (const pkg of integrations) {
+  await copyWorkspacePackage(pkg.name, pkg.directory);
 }
-await copyWorkspacePackage("cloud-protocol", join(repoRoot, "packages", "cloud-protocol"));
-await copyWorkspacePackage("agent-protocol", join(repoRoot, "packages", "agent-protocol"));
-await copyWorkspacePackage("artifact", join(repoRoot, "packages", "artifact"));
+
+/**
+ * Compile each integration's registry entry into dist-service/integrations.
+ * Everything shared stays external so the driver and the service resolve the
+ * same module instance from dist-service/node_modules: Effect service tags,
+ * streams and deferreds only work across the boundary when there is one copy.
+ */
+// Integration packages own their npm dependencies. Bundle their workspace
+// TypeScript sources, but leave bare npm imports external and stage the full
+// dependency closure below. This needs no package-specific external list.
+const integrationExternal = (id) =>
+  isBuiltin(id) ||
+  id === "effect" ||
+  id.startsWith("effect/") ||
+  (!id.startsWith(".") && !id.startsWith("/") && !id.startsWith("@ballast/"));
+for (const pkg of integrations) {
+  if (pkg.entry === undefined) continue;
+  const directory = join(outDir, "integrations", basename(pkg.directory));
+  await mkdir(directory, { recursive: true });
+  const build = await rolldown({
+    input: join(pkg.directory, pkg.entry),
+    platform: "node",
+    external: integrationExternal,
+    onwarn() {},
+  });
+  const output = await build.generate({ format: "esm", minify: "dce-only", codeSplitting: false });
+  await build.close();
+  const chunk = output.output.find((item) => item.type === "chunk");
+  if (chunk === undefined) throw new Error("No chunk for " + pkg.name);
+  await writeFile(join(directory, "integration.mjs"), chunk.code);
+  await writeFile(
+    join(directory, "package.json"),
+    JSON.stringify(
+      {
+        name: pkg.name,
+        type: "module",
+        ballast: { integration: "./integration.mjs" },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+}
+
+await copyWorkspacePackage("@ballast/cloud-protocol", join(repoRoot, "packages", "cloud-protocol"));
+await copyWorkspacePackage("@ballast/agent-protocol", join(repoRoot, "packages", "agent-protocol"));
+await copyWorkspacePackage("@ballast/artifact", join(repoRoot, "packages", "artifact"));
 
 /**
  * Copy an npm dependency and its transitive dependencies into the stage.
@@ -230,11 +286,11 @@ await copyWorkspacePackage("artifact", join(repoRoot, "packages", "artifact"));
  */
 const copyDependencyClosure = async (names) => {
   const owners = new Map();
-  const queue = names.map((name) => ({
-    name,
-    request: requireFromAgent,
-    parent: outDir,
-  }));
+  const queue = names.map((entry) =>
+    typeof entry === "string"
+      ? { name: entry, request: requireFromAgent, parent: outDir }
+      : entry,
+  );
   while (queue.length > 0) {
     const entry = queue.shift();
     if (entry === undefined) break;
@@ -297,12 +353,51 @@ const copyDependencyClosure = async (names) => {
   }
 };
 
+const integrationDependencies = integrations.flatMap((pkg) => {
+  const manifest = JSON.parse(readFileSync(join(pkg.directory, "package.json"), "utf8"));
+  const request = createRequire(join(pkg.directory, "package.json"));
+  return [
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.optionalDependencies ?? {}),
+    ...Object.keys(manifest.peerDependencies ?? {}),
+  ].map((name) => ({ name, request, parent: outDir }));
+});
+
 await copyDependencyClosure([
+  ...integrationDependencies,
   "@npmcli/arborist",
   "@npmcli/config",
   "npm-package-arg",
   "pacote",
 ]);
+
+// Native packages use different prefixes for the same platform directories.
+// Prune by the platform suffix, without naming any integration or dependency.
+const pruneForeignPrebuilds = async (directory) => {
+  const platform = `${process.platform}-${process.arch}`;
+  const platformDirectory = /(?:^|-)(?:darwin|linux|win32)-[a-z0-9_]+(?:-|$)/;
+  const visit = async (parent) => {
+    for (const entry of await readdir(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(parent, entry.name);
+      if (entry.name !== "prebuilds") {
+        await visit(path);
+        continue;
+      }
+      for (const prebuild of await readdir(path)) {
+        if (
+          platformDirectory.test(prebuild) &&
+          prebuild !== platform &&
+          !prebuild.endsWith(`-${platform}`)
+        ) {
+          await rm(join(path, prebuild), { recursive: true, force: true });
+        }
+      }
+    }
+  };
+  await visit(directory);
+};
+await pruneForeignPrebuilds(join(outDir, "node_modules"));
 
 const webDist = join(repoRoot, "apps", "web", "dist");
 await mkdir(join(outDir, "web"), { recursive: true });

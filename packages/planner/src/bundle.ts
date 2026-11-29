@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
+import { discoverIntegrationsCached, resolvePackageImport } from "@ballast/integration-sdk";
 import type { Plugin } from "rolldown";
 
 const requireFromHere = createRequire(fileURLToPath(import.meta.url));
@@ -54,7 +55,7 @@ export const resolverPlugin = (
       : createRequire(join(resolve(resolveDir), "package.json"));
   return {
     name: "ballast-plan-resolve",
-    resolveId(source, importer) {
+    async resolveId(source, importer) {
       if (source.startsWith("node:") || isBuiltin(source)) {
         return { id: source, external: true };
       }
@@ -78,7 +79,14 @@ export const resolverPlugin = (
         try {
           return requireFromHere.resolve(source);
         } catch {
-          return null;
+          // Same fallback as the runtime bundle: the discovered integration
+          // packages, so a project needs no node_modules of its own.
+          const roots = resolveDir === undefined ? [] : [join(resolveDir, "integrations")];
+          const discovered = await discoverIntegrationsCached([
+            ...roots,
+            fileURLToPath(new URL("../../../packages/integrations", import.meta.url)),
+          ]);
+          return resolvePackageImport(discovered, source) ?? null;
         }
       }
     },

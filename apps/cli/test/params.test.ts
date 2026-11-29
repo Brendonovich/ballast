@@ -83,7 +83,7 @@ describe("run params", () => {
           {
             key: "scene",
             type: "string",
-            options: { integration: "obs", slot: "main", source: "scenes" },
+            options: { integration: "example", slot: "main", source: "scenes" },
           },
         ],
       };
@@ -94,7 +94,7 @@ describe("run params", () => {
       ).pipe(Effect.flip);
 
       expect(error.message).toContain('Param "scene" value "Missing scene" is not available');
-      expect(error.message).toContain("obs/main/scenes");
+      expect(error.message).toContain("example/main/scenes");
       expect(error.message).toContain("Scene 1, Scene 2");
     }),
   );
@@ -107,7 +107,7 @@ describe("run params", () => {
           {
             key: "scenes",
             type: "strings",
-            options: { integration: "obs", slot: "main", source: "scenes" },
+            options: { integration: "example", slot: "main", source: "scenes" },
           },
         ],
       };
@@ -125,7 +125,7 @@ describe("run params", () => {
       ).pipe(Effect.flip);
 
       expect(error.message).toContain('Param "scenes" value "Missing scene" is not available');
-      expect(error.message).toContain("obs/main/scenes");
+      expect(error.message).toContain("example/main/scenes");
     }),
   );
 
@@ -137,18 +137,18 @@ describe("run params", () => {
           {
             key: "scene",
             type: "string",
-            options: { integration: "obs", slot: "main", source: "scenes" },
+            options: { integration: "example", slot: "main", source: "scenes" },
           },
         ],
       };
       const error = yield* parseParamValues(
         withOptions,
         new Map([["scene", "Scene 1"]]),
-        () => Effect.fail(new Error("OBS not connected")),
+        () => Effect.fail(new Error("Connection unavailable")),
       ).pipe(Effect.flip);
 
       expect(error.message).toContain('Could not resolve options for param "scene"');
-      expect(error.message).toContain("OBS not connected");
+      expect(error.message).toContain("Connection unavailable");
     }),
   );
 });

@@ -63,32 +63,6 @@ export const PairedAccount = Schema.Struct({
 });
 export type PairedAccount = typeof PairedAccount.Type;
 
-// ---- Pairing ----
-
-/**
- * Machine pairing uses the same browser handoff as share sign-in (decision
- * 0015): the agent opens the login URL with a loopback redirect, a state and
- * an S256 challenge, then redeems the returned code here.
- */
-export const PAIRING_LOGIN_PATH = "/api/pairing/login";
-export const PAIRING_CLAIM_PATH = "/api/pairing/claim";
-
-export const PairingClaimRequest = Schema.Struct({
-  code: Schema.String,
-  codeVerifier: Schema.String,
-  /** Overrides the name the agent sent to the login URL. */
-  machineName: Schema.optionalKey(Schema.String),
-  platform: Schema.optionalKey(Schema.String),
-});
-export type PairingClaimRequest = typeof PairingClaimRequest.Type;
-
-export const PairingClaimResponse = Schema.Struct({
-  machineId: Schema.String,
-  machineToken: Schema.String,
-  account: PairedAccount,
-});
-export type PairingClaimResponse = typeof PairingClaimResponse.Type;
-
 // ---- Tokens ----
 
 export const TwitchTokenRequest = Schema.Struct({

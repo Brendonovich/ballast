@@ -15,6 +15,20 @@ export interface ConnectionRef<Integration extends string = string> {
   readonly location: ConnectionLocation;
 }
 
+/**
+ * Host-side connection configuration values, keyed by `integration/slot`.
+ * The CLI fills these from `--connection`/`--connection-secret` flags and
+ * the service from a stored connection instance; integration drivers read
+ * their own keys. Core defines the shape so no integration package has to
+ * import the CLI.
+ */
+export interface ConnectionOptions {
+  /** `--connection integration/slot=url` values. */
+  readonly connections: ReadonlyMap<string, string>;
+  /** `--connection-secret integration/slot=secret` values. */
+  readonly secrets: ReadonlyMap<string, string>;
+}
+
 export interface ConnectionSpec<Integration extends string = string> {
   readonly integration: Integration;
   readonly slot: string;
@@ -22,8 +36,7 @@ export interface ConnectionSpec<Integration extends string = string> {
   /**
    * Request names this connection grants. Use `"*"` to grant the
    * integration's whole request namespace (recorded as `<integration>/*`).
-   * Local integrations such as OBS have no scopes, so a connection is the
-   * grant.
+   * Local integrations may have no scopes, so a connection is the grant.
    */
   readonly requests?: ReadonlyArray<string>;
 }

@@ -4,13 +4,20 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./manifest": "./src/manifest.ts",
+    "./driver": "./src/driver.ts"
   },
   "scripts": {
     "typecheck": "tsgo -b"
   },
   "dependencies": {
+    "@ballast/agent-protocol": "workspace:*",
     "@ballast/core": "workspace:*",
+    "@ballast/integration-sdk": "workspace:*",
     "effect": "catalog:"
+  },
+  "ballast": {
+    "integration": "./src/integration.ts"
   }
 }

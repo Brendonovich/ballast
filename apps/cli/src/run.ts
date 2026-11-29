@@ -1,52 +1,40 @@
 import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stdio from "effect/Stdio";
 import * as Terminal from "effect/Terminal";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
-import { FetchHttpClient } from "effect/http";
 import { diff, plan } from "@ballast/planner";
 import type { ManifestDiff } from "@ballast/planner";
 import {
-  ConnectionUnavailable,
-  connectionRequestError,
   makeTimerScheduler,
 } from "@ballast/core";
 import type { ConnectionRequestError } from "@ballast/core";
 import type { Manifest, ParamManifest, ParamOptionSource, TimerManifest } from "@ballast/core";
-import { RequestSchemas } from "@ballast/module-obs";
+import { ConnectionManager, ConnectionManagerLive } from "./service/connections.ts";
+import type { ConnectionMode } from "@ballast/agent-protocol";
+import { resolveDataDir } from "@ballast/cloud-client";
+import { makeCliCloudHost } from "./cloud-host.ts";
 import { AgentEventBus } from "./event-bus.ts";
 import { bundleScript } from "./bundle.ts";
-import { resolveObsConnectionConfig } from "./connection-config.ts";
 import type { ConnectionOptions } from "./connection-config.ts";
-import { handleFakeRequest, startFakeDriver } from "./fake.ts";
-import { startObsDriver } from "./obs-driver.ts";
-import type { ObsDriver } from "./obs-driver.ts";
 import { startRuntimeSession } from "./runtime-session.ts";
 import type { RuntimeSession, RuntimeSettings } from "./runtime-session.ts";
 import { startRunDatabases } from "./service/database.ts";
 import type { RunDatabases } from "./service/database.ts";
-import { authorizeTwitchAccount } from "./twitch/auth.ts";
-import {
-  readStoredTwitchAccount,
-  resolveDataDir,
-  resolveTwitchAppConfig,
-  twitchEnvKeys,
-} from "./twitch/config.ts";
 import { readEnvironment } from "./service/config.ts";
-import type { TwitchMode } from "./twitch/config.ts";
-import { startTwitchRuntime } from "./twitch/runtime.ts";
 
 export interface RunOptions extends ConnectionOptions {
   readonly entry: string;
   readonly params: ReadonlyMap<string, string>;
-  readonly twitchModes: ReadonlyMap<string, TwitchMode>;
+  readonly connectionModes: ReadonlyMap<string, ConnectionMode>;
   readonly cloudUrl: string | undefined;
 }
 
@@ -307,25 +295,9 @@ const startWorker = (
     return session;
   });
 
-interface ObsSlotState {
-  readonly driver: ObsDriver;
-  readonly scope: Scope.Closeable;
-  readonly topics: string;
-}
-
-const obsTopics = (manifest: Manifest, slot: string): ReadonlyArray<string> =>
-  manifest.topics
-    .filter((topic) => topic.integration === "obs" && topic.slot === slot)
-    .map((topic) => topic.topic);
-
-const obsSlotsFor = (manifest: Manifest): ReadonlyArray<string> =>
-  manifest.connections
-    .filter((connection) => connection.integration === "obs" && connection.location !== "cloud")
-    .map((connection) => connection.slot);
-
 const watchEntry = (
   entry: string,
-  reload: () => Effect.Effect<void, never, FileSystem.FileSystem | Terminal.Terminal>,
+  reload: () => Effect.Effect<void, Error, FileSystem.FileSystem | Terminal.Terminal>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -357,22 +329,10 @@ export const runScript = (options: RunOptions) =>
         | Stdio.Stdio
         | Terminal.Terminal
       >();
-      const provide = <A, E>(
-        effect: Effect.Effect<
-          A,
-          E,
-          | ChildProcessSpawner
-          | SecureRandom.SecureRandom
-          | FileSystem.FileSystem
-          | Path.Path
-          | Scope.Scope
-          | Stdio.Stdio
-          | Terminal.Terminal
-        >,
-      ): Effect.Effect<A, E> => Effect.provideContext(effect, platform);
       const env = yield* readEnvironment([
         "CI",
         "BALLAST_CI",
+        "BALLAST_DATA_DIR",
         "XDG_DATA_HOME",
         "LOCALAPPDATA",
         "HOME",
@@ -384,155 +344,195 @@ export const runScript = (options: RunOptions) =>
       yield* Effect.addFinalizer(() => databases.close);
       const initialContent = yield* readEntry(entry);
       const bus = new AgentEventBus();
-      const obsSlots = new Map<string, ObsSlotState>();
       const runScope = yield* Scope.Scope;
+      const dataDir = resolveDataDir(path, env);
+      const cloudHost = yield* makeCliCloudHost(dataDir, options.cloudUrl, runScope);
+      const managerContext = yield* ConnectionManagerLive({
+        dataDir,
+        publishInbound: (event) =>
+          Effect.sync(() => {
+            const key = event.key ?? event.integration + "/" + event.slot + "/" + event.topic;
+            bus.publish(key, event.payload);
+          }),
+        log: (entry) => Effect.sync(() => console.log("[" + entry.source + "] " + entry.message)),
+        cloud: cloudHost,
+      }).pipe(
+        Layer.provide(Layer.succeedContext(platform)),
+        Layer.buildWithScope(runScope),
+      );
+      const manager = Context.get(managerContext, ConnectionManager);
 
-      const reauthorizeTwitch = (
-        slot: string,
-        scopes: ReadonlyArray<string>,
-      ): Effect.Effect<boolean, Error> =>
-        provide(Effect.gen(function* () {
-          const stdio = yield* Stdio.Stdio;
-          const stdinIsTerminal = yield* stdio.stdinIsTerminal;
-          if (!stdinIsTerminal || env["CI"] === "1") return false;
-          const stored = yield* readStoredTwitchAccount(slot).pipe(
-            Effect.mapError(
-              (cause) =>
-                new Error(
-                  "Could not read the stored Twitch token: " +
-                    (cause instanceof Error ? cause.message : String(cause)),
-                ),
-            ),
-          );
-          if (stored === undefined) return false;
+      /** First required field, else the first field: the `--connection` target. */
+      const primaryField = (integration: string): string | undefined => {
+        const descriptor = manager
+          .integrations()
+          .find((entry) => entry.integration === integration);
+        return (
+          descriptor?.fields.find((field) => field.required)?.key ?? descriptor?.fields[0]?.key
+        );
+      };
+      const secretField = (integration: string): string | undefined =>
+        manager
+          .integrations()
+          .find((entry) => entry.integration === integration)
+          ?.fields.find((field) => field.kind === "secret")?.key;
 
-          const twitchEnv = {
-            ...env,
-            ...(yield* readEnvironment(twitchEnvKeys(slot))),
-          };
-          const config = yield* Effect.try({
-            try: () => resolveTwitchAppConfig(slot, options, stored, twitchEnv),
-            catch: (cause) =>
-              cause instanceof Error ? cause : new Error(String(cause)),
-          });
+      const noteConfigError = (id: string, error: unknown): void => {
+        console.error(`[run] could not configure ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      };
+      for (const [id, value] of options.connections) {
+        const integration = id.split("/")[0] ?? "";
+        const field = primaryField(integration);
+        if (field === undefined) {
+          console.error(`[run] no connection field for ${id}`);
+          continue;
+        }
+        yield* manager.configure({ connectionId: id, values: [{ key: field, value }] }).pipe(
+          Effect.catch((error) => Effect.sync(() => noteConfigError(id, error))),
+        );
+      }
+      for (const [id, secret] of options.secrets) {
+        const integration = id.split("/")[0] ?? "";
+        const field = secretField(integration);
+        if (field === undefined) {
+          console.error(`[run] no secret field for ${id}`);
+          continue;
+        }
+        yield* manager.configure({ connectionId: id, values: [{ key: field, value: secret }] }).pipe(
+          Effect.catch((error) => Effect.sync(() => noteConfigError(id, error))),
+        );
+      }
+      for (const [id, mode] of options.connectionModes) {
+        if (id === "") continue;
+        yield* manager.configure({ connectionId: id, values: [], mode }).pipe(
+          Effect.catch((error) => Effect.sync(() => noteConfigError(id, error))),
+        );
+      }
+      const defaultMode = options.connectionModes.get("");
+      const modesApplied = new Set<string>();
 
-          const approved = yield* askQuestion(
-            "[twitch:" +
-              slot +
-              "] the stored token is missing scopes: " +
-              scopes.join(", ") +
-              ". Re-authorize now? [y/N] ",
-          );
-          if (!approved) return false;
-
-          yield* authorizeTwitchAccount({
-            slot,
-            config,
-            dataDir: resolveDataDir(path, env),
-            scopes,
-          }).pipe(Effect.provide(FetchHttpClient.layer));
-          return true;
-        }));
-
-      const twitch = yield* provide(startTwitchRuntime({
-        options: {
-          connections: options.connections,
-          secrets: options.secrets,
-        },
-        twitchModes: options.twitchModes,
-        ...(options.cloudUrl === undefined ? {} : { cloudUrl: options.cloudUrl }),
-        publish: (key, payload) => bus.publish(key, payload),
-        reauthorize: reauthorizeTwitch,
-      }));
-      yield* Effect.addFinalizer(() => twitch.close);
-
-      const ensureObs = (
-        manifest: Manifest,
-        slot: string,
-        parentScope: Scope.Scope,
-      ): Effect.Effect<ObsDriver, Error> =>
+      const projectId = "run";
+      const entryFor = (manifest: Manifest) => ({
+        projectId,
+        scriptId: "run",
+        manifest,
+        enabled: true,
+      });
+      // Bind each requirement to the record that actually exists for it:
+      // a stored instance (conn_…) wins over the legacy integration/slot id,
+      // otherwise subscriptions and scopes never resolve to a driver.
+      const bindingsFor = (manifest: Manifest) =>
         Effect.gen(function* () {
-          const topics = obsTopics(manifest, slot);
-          const topicsKey = topics.join(",");
-          const existing = obsSlots.get(slot);
-          if (existing !== undefined && existing.topics === topicsKey) {
-            return existing.driver;
-          }
-          if (existing !== undefined) {
-            yield* Scope.close(existing.scope, Exit.void);
-            obsSlots.delete(slot);
-          }
-
-          const config = yield* Effect.try({
-            try: () => resolveObsConnectionConfig(slot, options, env),
-            catch: (cause) =>
-              cause instanceof Error ? cause : new Error(String(cause)),
-          });
-
-          const scope = yield* Scope.fork(parentScope, "parallel");
-          const driver = yield* provide(startObsDriver({
-            slot,
-            url: config.url,
-            ...(config.password === undefined ? {} : { password: config.password }),
-            topics,
-            publish: (key, payload) => bus.publish(key, payload),
-          })).pipe(Scope.provide(scope));
-          obsSlots.set(slot, { driver, scope, topics: topicsKey });
-          return driver;
+          const summaries = yield* manager.summaries();
+          const idFor = (integration: string, slot: string): string =>
+            summaries.find((summary) => summary.integration === integration && summary.slot === slot)
+              ?.id ?? integration + "/" + slot;
+          return new Map([
+            [
+              projectId,
+              new Map(
+                manifest.connections.map((connection) => [
+                  connection.integration + "/" + connection.slot,
+                  idFor(connection.integration, connection.slot),
+                ]),
+              ),
+            ],
+          ]);
         });
+      const reconcileFor = (manifest: Manifest) =>
+        Effect.gen(function* () {
+          if (defaultMode !== undefined) {
+            for (const connection of manifest.connections) {
+              const id = connection.integration + "/" + connection.slot;
+              if (modesApplied.has(id)) continue;
+              modesApplied.add(id);
+              yield* manager.configure({ connectionId: id, values: [], mode: defaultMode }).pipe(
+                Effect.catch((error) => Effect.sync(() => noteConfigError(id, error))),
+              );
+            }
+          }
+          const bindings = yield* bindingsFor(manifest);
+          yield* manager.reconcile({
+            running: [entryFor(manifest)],
+            known: [entryFor(manifest)],
+            bindings,
+          });
+        });
+      const readyFor = (manifest: Manifest) =>
+        manager.ready(
+          manifest.connections.map((connection) => connection.integration + "/" + connection.slot),
+        );
 
       const resolveOptionsFor =
-        (manifest: Manifest): ParamOptionResolver =>
+        (_manifest: Manifest): ParamOptionResolver =>
         (source) =>
-          Effect.gen(function* () {
-            if (source.integration !== "obs") {
-              return yield* Effect.fail(
-                new Error(
-                  `No options provider for ${source.integration}/${source.slot}/${source.source}`,
-                ),
-              );
-            }
-            if (source.source !== "scenes") {
-              return yield* Effect.fail(
-                new Error(`Unknown OBS option source "${source.source}"`),
-              );
-            }
+          manager
+            .optionValues({
+              integration: source.integration,
+              slot: source.slot,
+              source: source.source,
+            })
+            .pipe(Effect.mapError((error) => new Error(error.message)));
 
-            const driver = yield* ensureObs(manifest, source.slot, runScope);
-            yield* driver.ready.pipe(
-              Effect.timeout("10 seconds"),
-              Effect.mapError(
-                () =>
-                  new Error(
-                    `OBS obs/${source.slot} did not connect within 10s (${driver.url})`,
-                  ),
-              ),
+      const maybeReauthorize = (): Effect.Effect<void, never, Terminal.Terminal> =>
+        Effect.gen(function* () {
+          if (env["CI"] === "1") return;
+          for (const summary of yield* manager.summaries()) {
+            if (summary.status !== "reauth-required") continue;
+            const approved = yield* askQuestion(
+              `[${summary.id}] authorization is missing scopes: ${summary.scopes.missing.join(", ")}. Re-authorize now? [y/N] `,
             );
-
-            const response = yield* driver
-              .request("GetSceneList", {})
-              .pipe(Effect.mapError((error) => new Error(error.message)));
-            const decoded = yield* Effect.try({
-              try: () =>
-                Schema.decodeUnknownSync(RequestSchemas.GetSceneList.output)(response),
-              catch: (cause) =>
-                new Error(
-                  `Unexpected GetSceneList response: ${
-                    cause instanceof Error ? cause.message : String(cause)
-                  }`,
-                ),
-            });
-            const scenes = decoded.scenes.flatMap((scene) => {
-              const name = scene["sceneName"];
-              return typeof name === "string" ? [name] : [];
-            });
-            if (scenes.length === 0) {
-              return yield* Effect.fail(
-                new Error(`OBS obs/${source.slot} returned no scenes`),
-              );
+            if (!approved) continue;
+            const auth = yield* manager.startAuth({ connectionId: summary.id }).pipe(
+              Effect.catch((error) => {
+                console.error(`[run] could not start authorization: ${error.message}`);
+                return Effect.succeed(undefined);
+              }),
+            );
+            if (auth === undefined) continue;
+            if (auth._tag === "browser") {
+              console.log(`[run] open ${auth.url} to authorize`);
+            } else if (auth._tag === "device-code") {
+              console.log(`[run] open ${auth.verificationUrl} and enter ${auth.userCode}`);
+            } else {
+              console.log(`[run] ${auth.message}`);
+              continue;
             }
-            return scenes;
-          });
+            yield* manager.ready([summary.id]).pipe(Effect.catch(() => Effect.void));
+          }
+        });
+
+      const connectDeclared = (manifest: Manifest) =>
+        Effect.gen(function* () {
+          yield* reconcileFor(manifest);
+          const result = yield* readyFor(manifest).pipe(Effect.exit);
+          if (Exit.isFailure(result)) {
+            // A missing grant is fatal, exactly as before: report the scopes
+            // and stop rather than running a script that cannot work.
+            const blocked = (yield* manager.summaries()).filter(
+              (summary) => summary.status === "reauth-required",
+            );
+            if (blocked.length > 0) {
+              yield* maybeReauthorize();
+              const stillBlocked = (yield* manager.summaries()).filter(
+                (summary) => summary.status === "reauth-required",
+              );
+              if (stillBlocked.length > 0) {
+                const missing = [...new Set(stillBlocked.flatMap((summary) => summary.scopes.missing))];
+                return yield* Effect.fail(new Error("missing scopes: " + missing.join(", ")));
+              }
+              return;
+            }
+            const failure = Cause.squash(result.cause);
+            const message =
+              failure instanceof Error
+                ? failure.message
+                : typeof failure === "object" && failure !== null && "message" in failure
+                  ? String(failure.message)
+                  : String(failure);
+            console.error(`[run] ${message}`);
+          }
+        });
 
       const initialManifest = yield* plan(entry, {
         resolveDir: yield* resolveDir(path),
@@ -540,13 +540,7 @@ export const runScript = (options: RunOptions) =>
         Effect.mapError((error) => new Error(error.message)),
       );
 
-      yield* twitch.sync(initialManifest).pipe(
-        Effect.mapError((error) => new Error(error.message)),
-      );
-
-      for (const slot of obsSlotsFor(initialManifest)) {
-        yield* ensureObs(initialManifest, slot, runScope);
-      }
+      yield* connectDeclared(initialManifest);
 
       const initialValues = yield* parseParamValues(
         initialManifest,
@@ -554,36 +548,8 @@ export const runScript = (options: RunOptions) =>
         resolveOptionsFor(initialManifest),
       );
 
-      const requestHandler: RequestHandler = (integration, request, slot, input) => {
-        const failed = (message: string): ConnectionRequestError =>
-          connectionRequestError({ integration, slot, message });
-        if (integration === "fake") {
-          return handleFakeRequest(request, slot, input).pipe(
-            Effect.mapError(failed),
-          );
-        }
-        if (integration === "obs") {
-          const state = obsSlots.get(slot);
-          if (state === undefined) {
-            return Effect.fail(
-              new ConnectionUnavailable({
-                integration,
-                slot,
-                message: `No OBS connection for slot "${slot}"`,
-              }),
-            );
-          }
-          return state.driver.request(request, input);
-        }
-        if (integration === "twitch") {
-          return twitch.request(slot, request, input).pipe(
-            Effect.mapError((error) => failed(error.message)),
-          );
-        }
-        return Effect.fail(
-          failed(`No runtime handler for integration "${integration}"`),
-        );
-      };
+      const requestHandler: RequestHandler = (integration, request, slot, input) =>
+        manager.request({ integration, slot, request, input });
 
       // In-process `ballast run` keeps timers in memory. The service uses the
       // persisted project store; here a Ctrl-C loses pending timers.
@@ -681,9 +647,6 @@ export const runScript = (options: RunOptions) =>
       bus.setActive(applied.session);
 
       yield* Effect.addFinalizer(() => applied.session.close);
-      yield* startFakeDriver((key, payload) => bus.publish(key, payload)).pipe(
-        Effect.forkScoped,
-      );
 
       console.log(`[run] watching ${entry}`);
 
@@ -726,32 +689,15 @@ export const runScript = (options: RunOptions) =>
             console.log("[run] script changed; restarting worker");
           }
 
-          for (const slot of obsSlotsFor(nextManifest)) {
-            yield* ensureObs(nextManifest, slot, runScope).pipe(
-              Effect.catch((error) => {
-                console.error(`[run] could not connect OBS: ${error.message}`);
-                return Effect.succeed(undefined);
-              }),
-            );
-          }
-
-          const declared = new Set(obsSlotsFor(nextManifest));
-          for (const [slot, state] of obsSlots) {
-            if (declared.has(slot)) continue;
-            yield* Scope.close(state.scope, Exit.void);
-            obsSlots.delete(slot);
-          }
-
-          const twitchSynced = yield* twitch.sync(nextManifest).pipe(
-            Effect.as(true),
-            Effect.catch((error) => {
-              console.error(`[run] twitch: ${error.message}`);
-              return Effect.succeed(false);
-            }),
+          yield* connectDeclared(nextManifest);
+          const blocked = (yield* manager.summaries()).filter(
+            (summary) => summary.status === "error" || summary.status === "reauth-required",
           );
-          if (!twitchSynced) {
+          if (blocked.length > 0) {
             console.log(
-              `[run] keeping worker generation ${applied.session.generation}; Twitch did not apply`,
+              `[run] keeping worker generation ${applied.session.generation}; ${blocked
+                .map((summary) => summary.id)
+                .join(", ")} did not apply`,
             );
             return;
           }

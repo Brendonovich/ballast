@@ -1,6 +1,6 @@
 # Ballast: handoff
 
-*Last updated 2026-11-23. Status: **local agent + desktop shell work end to end**. The real
+*Last updated 2026-11-29. Status: **local agent + desktop shell work end to end**. The real
 `apps/cli` service is staged by the desktop dev/pack scripts, the Electron shell (or CLI) starts
 it as a detached background process, and the Playwright E2E proves start → fake-tick script → UI →
 quit UI with the service still running → stop with no process left. Phase 1 drivers (OBS,
@@ -20,7 +20,7 @@ still open, and what to build next.
   project does not need its own `node_modules`.
 - **Planner + CLI.** `ballast plan`, `ballast run`, project/script/connection/consent/cloud/service
   commands. `plan` and `run` are in-process; the rest are clients of a running `ballast serve`.
-- **Agent service.** `ballast serve` owns projects, scripts, connections, cloud pairing, logs/events
+- **Agent service.** `ballast serve` owns projects, scripts, connections, cloud sign-in, logs/events
   and consent. It writes `service.json` (0600), enforces one service per user with `service.lock`,
   serves the Solid UI at `/`, unauthenticated `/health` for discovery, and typed Effect RPC at
   `/rpc`. `ShutdownService` exits 0; restart is stop + spawn by the caller. The CLI's
@@ -81,14 +81,18 @@ still open, and what to build next.
   entry check reports a clear message, and `satisfies Ballast.Project` gives the
   editor the same error at the offending line.
 - **Cloud.** Cloudflare Worker/Alchemy app for accounts, Twitch OAuth/EventSub and webhook
-  ingress, machine pairing/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; a deployed
-  end-to-end run is still a next task.
-- **Accounts and pairing (0015).** One account root: Sign in with Anomaly creates it, and
-  `ballast pair` uses the 0014 loopback + PKCE handoff (nothing is retyped). Twitch is a linked
-  connection through the machine-authenticated `POST /api/twitch/authorize`, not a login;
-  generic webhooks no longer imply a Twitch account. See `docs/decisions/0015-account-identities.md`.
-- **Share sign-in (0014).** Publishing and pairing both use Sign in with Anomaly;
-  subscribing needs only the share link (`{server}/s/{code}`), no sign-in.
+  ingress, machine sign-in/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; it has
+  been exercised end to end against the deployed dev Worker and a real Anomaly sign-in.
+- **Cloud OAuth server (0017).** The cloud is an OAuth 2.0 authorization server for its own
+  APIs. Machines and the CLI sign in with the device grant (`ballast cloud login`,
+  `ballast shares login`), receive a 15-minute opaque access token and a rotating refresh
+  token, and the relay authenticates with the access token. Twitch is a linked connection
+  through the machine-authenticated `POST /api/twitch/authorize`, not a login. This replaces
+  the loopback + PKCE pairing handoff, so sign-in works from any browser, including over
+  Tailscale. See `docs/decisions/0017-cloud-oauth-provider.md`.
+- **Share sign-in (0014, via 0017).** Publishing uses the same device grant with the
+  `ballast-cli` client and `shares:write` scope; subscribing needs only the share link
+  (`{server}/s/{code}`), no sign-in.
   `ballast shares login` (or Settings → Sharing) signs this machine in to a share server
   (the cloud by default, `BALLAST_SHARE_SERVER`/`--share-server` or `ballast shares default`
   for another); projects remember their server. Register the cloud with
@@ -131,7 +135,9 @@ still open, and what to build next.
   (`pnpm --filter @ballast/desktop test:e2e`) passes on macOS against the real service. The black-box cloud suite (`packages/e2e`, run under fnm 24.22.2)
   passes Twitch cloud mode (pairing, signed EventSub delivery to a worker, relay buffering/replay,
   owner-keyed reconcile) and cloud webhooks; its local-app/Twitch-CLI scenario is skipped because
-  Twitch CLI's mock API is not a drop-in Helix/OAuth server.
+  Twitch CLI's mock API is not a drop-in Helix/OAuth server. Packaged `dist-service/main.mjs`
+  runs also pass OBS scene changes/events, Twitch cloud relay delivery/acks, and planning for a
+  project without `node_modules`.
 
 ## 2. Decisions
 
@@ -158,15 +164,23 @@ still open, and what to build next.
 | `packages/agent-protocol` | Schemas, `AgentRpcs`, `AgentClient`, mock layer, service events (including `script-source-changed` and `timer-fired`), timer list/cancel RPCs |
 | `packages/cloud-protocol` | Cloud worker/protocol schemas shared by agent and cloud |
 | `packages/integrations/fake` | Deterministic tick/chat/echo integration for tests and the E2E |
-| `packages/integrations/obs` | OBS WebSocket driver, events, scene/source requests |
-| `packages/integrations/twitch` | Twitch transport (local/cloud), EventSub messages/signature, Helix, scopes |
+| `packages/integrations/obs` | OBS script API and generated protocol; agent driver (socket, reconnect, connection config) in `./driver` |
+| `packages/integrations/twitch` | Twitch script API, EventSub messages/signature, Helix, scopes; local/cloud transports, OAuth flow, token store and run-mode runtime in `./driver` |
 | `packages/integrations/vtube-studio` | VTS plugin auth, status/approval state, events, hotkeys, params |
 | `packages/integrations/keyboard` | Global keyboard driver; macOS Accessibility hint/status |
 | `packages/integrations/midi` | MIDI input/output driver |
 | `packages/integrations/websocket` | WebSocket client/server driver and JSON helpers |
 | `packages/integrations/http` | Local webhook server, verification and cloud relay adapter; outbound HTTP uses `effect/http` |
-| `packages/e2e` | Cross-package protocol tests (no product UI) |
+| `packages/e2e` | Integration-dependent tests and dev mocks: every test that drives a real integration through the CLI/service, so `apps/cli` needs no integration dependencies |
+| `packages/integration-sdk` | Integration driver contract (`descriptors`, `drivers`, `DriverHost`), package discovery and dynamic loading, `defaultOpenUrl` |
+| `packages/cloud-client` | Neutral cloud API client, machine relay, cloud session storage and atomic JSON helpers used by the service and by cloud-capable integrations |
 | `apps/cli` | `ballast` CLI + `ballast serve` service + `dist-service` build |
+
+Every integration package also exports `./manifest`: its connection
+descriptors (title, fields, modes, redirect URL) as pure data with type-only
+imports. `@ballast/agent-protocol` carries only the descriptor types; the
+service assembles the catalog in `apps/cli/src/service/integrations.ts`
+and the web dev mock feeds the same descriptors to `MockAgentLayer`.
 | `apps/web` | Solid web UI served by the agent (scripts, source, logs, connections, settings) |
 | `apps/desktop` | Electron shell: service launcher, tray, bridge, updater |
 | `packages/shares-api` | Shares API (D1, Artifacts namespace, Worker) as Alchemy resources; included by the cloud stack, deployable on its own |

@@ -185,16 +185,31 @@ export const makeTestApp = async (options: {
 
   const seedMachine: TestApp["seedMachine"] = async (accountId, name = "Test machine") => {
     const machineId = `m_${crypto.randomUUID()}`;
-    const token = `blst_m_${crypto.randomUUID()}`;
+    const token = `blst_a_${crypto.randomUUID()}`;
     const now = Date.now();
     await Effect.runPromise(
-      store.insertMachine({
+      store.upsertMachine({
         id: machineId,
         accountId,
         name,
+        machineKey: `k_${crypto.randomUUID()}`,
+        now,
+      }),
+    );
+    await Effect.runPromise(
+      store.insertOAuthToken({
+        id: crypto.randomUUID(),
+        kind: "access",
         tokenHash: await hashMachineToken(config.tokenPepper, token),
+        familyId: crypto.randomUUID(),
+        clientId: "ballast-agent",
+        accountId,
+        machineId,
+        scopes: ["machine", "offline_access"],
         createdAt: now,
-        lastSeenAt: now,
+        expiresAt: now + 60 * 60_000,
+        lastUsedAt: null,
+        revokedAt: null,
       }),
     );
     return { machineId, token };

@@ -27,8 +27,8 @@ describe("service telemetry", () => {
       const redeemedAt = new Date("2026-01-02T03:04:05.000Z");
       yield* events.record({
         direction: "inbound",
-        integration: "twitch",
-        topic: "twitch/channel.channel_points_custom_reward_redemption.add",
+        integration: "example",
+        topic: "example/channel.channel_points_custom_reward_redemption.add",
         payload: {
           id: "redemption-1",
           redeemed_at: redeemedAt,
@@ -50,7 +50,7 @@ describe("service telemetry", () => {
   it.effect("buffers a relayed event until the generation registers", () =>
     Effect.gen(function* () {
       const router = yield* EventRouter;
-      const key = "twitch/broadcaster/twitch/channel.channel_points_custom_reward_redemption.add";
+      const key = "example/broadcaster/example/channel.channel_points_custom_reward_redemption.add";
       const delivered: Array<unknown> = [];
       const session: RuntimeSession = {
         generation: 1,
@@ -71,9 +71,9 @@ describe("service telemetry", () => {
         subscriptions: [key],
       });
       yield* router.publishInbound({
-        integration: "twitch",
+        integration: "example",
         slot: "broadcaster",
-        topic: "twitch/channel.channel_points_custom_reward_redemption.add",
+        topic: "example/channel.channel_points_custom_reward_redemption.add",
         payload: { id: "redemption-1" },
       });
       expect(delivered).toEqual([]);
@@ -86,7 +86,7 @@ describe("service telemetry", () => {
   it.effect("holds startup events until a bound generation announces its topics", () =>
     Effect.gen(function* () {
       const router = yield* EventRouter;
-      const key = "twitch/broadcaster/twitch/channel.channel_points_custom_reward_redemption.add";
+      const key = "example/broadcaster/example/channel.channel_points_custom_reward_redemption.add";
       const delivered: Array<unknown> = [];
       const session: RuntimeSession = {
         generation: 1,
@@ -103,10 +103,10 @@ describe("service telemetry", () => {
 
       yield* router.beginWarmup;
       yield* router.publishInbound({
-        integration: "twitch",
+        integration: "example",
         slot: "broadcaster",
-        topic: "twitch/channel.channel_points_custom_reward_redemption.add",
-        connectionId: "conn_twitch",
+        topic: "example/channel.channel_points_custom_reward_redemption.add",
+        connectionId: "conn_example",
         payload: { id: "redemption-startup" },
       });
       expect(delivered).toEqual([]);
@@ -115,7 +115,7 @@ describe("service telemetry", () => {
         projectId: "project",
         scriptId: "script",
         subscriptions: [key],
-        bindings: new Map([["twitch/broadcaster", "conn_twitch"]]),
+        bindings: new Map([["example/broadcaster", "conn_example"]]),
       });
       yield* router.register({ projectId: "project", scriptId: "script", session });
       yield* router.finishWarmup;
@@ -129,9 +129,9 @@ describe("service telemetry", () => {
       const events = yield* EventLog;
 
       yield* router.publishInbound({
-        integration: "twitch",
+        integration: "example",
         slot: "broadcaster",
-        topic: "twitch/channel.channel_points_custom_reward_redemption.add",
+        topic: "example/channel.channel_points_custom_reward_redemption.add",
         payload: { id: "redemption-2" },
       });
 

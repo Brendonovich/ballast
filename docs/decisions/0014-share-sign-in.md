@@ -1,7 +1,8 @@
 # 0014 — Share servers and Sign in with Anomaly
 
 *Status: accepted and implemented (2026-11-27) · amends 0013 · oauth4webapi `3.8.9`
-· pairing moved onto this handoff by 0015*
+· pairing moved onto this handoff by 0015 · the loopback handoff and `blst_s_…`
+sessions are replaced by the cloud OAuth server in 0017*
 
 ## Context
 

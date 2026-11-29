@@ -1,9 +1,9 @@
 import {
   AGENT_RPC_PATH,
   AgentRpcs,
-  MockAgentLayer,
   makeMockAgentLayer,
 } from "@ballast/agent-protocol";
+import { demoIntegrations } from "./demo-integrations.ts";
 import { testOnboarding } from "../lib/onboarding.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -35,7 +35,12 @@ export class AgentClientService extends Context.Service<
 const MockClientLive: Layer.Layer<AgentClientService> = Layer.effect(
   AgentClientService,
   RpcTest.makeClient(AgentRpcs).pipe(
-    Effect.provide(testOnboarding ? makeMockAgentLayer({ fresh: true }) : MockAgentLayer),
+    Effect.provide(
+      makeMockAgentLayer({
+        integrations: demoIntegrations,
+        ...(testOnboarding ? { fresh: true } : {}),
+      }),
+    ),
   ),
 );
 

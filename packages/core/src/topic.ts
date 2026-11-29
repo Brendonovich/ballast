@@ -88,7 +88,7 @@ export const resolveHistoryPolicy = (
  */
 export interface TopicMetadata<A, Integration extends string = string> {
   readonly integration: Integration;
-  /** The topic name, e.g. `fake/tick`. */
+  /** The topic name, e.g. `example/tick`. */
   readonly topic: string;
   readonly scopes: ReadonlyArray<string>;
   readonly onStale: OnStale;
@@ -115,7 +115,7 @@ export interface Topic<
   /**
    * Subscribe to this topic on a connection from the same integration. The
    * handler payload is inferred from the topic's schema. Integrations that
-   * need provider-side filters (for example a Twitch reward id) accept them as
+   * need provider-side filters (for example a provider reward id) accept them as
    * the third argument and turn them into manifest `condition` entries.
    */
   readonly subscribe: (
@@ -132,7 +132,7 @@ export interface TopicSpec<
   Options = {},
 > {
   readonly integration: Integration;
-  /** The topic name, e.g. `fake/tick`. */
+  /** The topic name, e.g. `example/tick`. */
   readonly topic: string;
   readonly scopes?: ReadonlyArray<string>;
   readonly onStale?: OnStale;

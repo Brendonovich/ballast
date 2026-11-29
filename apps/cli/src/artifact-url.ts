@@ -5,7 +5,7 @@ import type { ArtifactHost } from "@ballast/core";
 
 /**
  * The artifact gateway's default port. A fixed port is what makes a copied
- * OBS URL outlive a service restart. Set BALLAST_ARTIFACT_PORT to override
+ * Browser-source URL outlive a service restart. Set BALLAST_ARTIFACT_PORT to override
  * (0 asks the OS for a free port, which is only useful in tests).
  */
 export const DEFAULT_ARTIFACT_PORT = 47831;

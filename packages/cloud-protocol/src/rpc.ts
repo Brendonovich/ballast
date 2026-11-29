@@ -6,8 +6,6 @@ import {
   HelixRequest,
   HelixResponse,
   ListConnectionsResponse,
-  PairingClaimRequest,
-  PairingClaimResponse,
   ReconcileSubscriptionsRequest,
   ReconcileSubscriptionsResponse,
   TwitchTokenRequest,
@@ -35,12 +33,6 @@ export type RpcFailure = typeof RpcFailure.Type;
  * `RpcServer.layerProtocolWebsocket` / `layerProtocolHttp` and consumed with
  * `RpcClient`, without changing payloads.
  */
-export const ClaimPairing = Rpc.make("ClaimPairing", {
-  payload: PairingClaimRequest,
-  success: PairingClaimResponse,
-  error: RpcFailure,
-});
-
 export const GetToken = Rpc.make("GetToken", {
   payload: TwitchTokenRequest,
   success: TwitchTokenResponse,
@@ -66,7 +58,6 @@ export const ListConnections = Rpc.make("ListConnections", {
 });
 
 export const CloudRpcs = RpcGroup.make(
-  ClaimPairing,
   GetToken,
   CallHelix,
   ReconcileSubscriptions,

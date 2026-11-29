@@ -22,16 +22,16 @@ const storeReadInInit = Effect.gen(function* () {
 // @ts-expect-error a store read requires Ballast.Runtime, which Project excludes
 const project: Ballast.Project = Effect.asVoid(storeReadInInit);
 
-const HistoryTopic = Ballast.Topic<{ n: number }, "fake">({
-  integration: "fake",
-  topic: "fake/history",
+const HistoryTopic = Ballast.Topic<{ n: number }, "example">({
+  integration: "example",
+  topic: "example/history",
   schema: Schema.Struct({ n: Schema.Number }),
 });
 
 const historyQueryInInit = Effect.gen(function* () {
   const subscription = yield* HistoryTopic.subscribe(
     "history",
-    { integration: "fake", slot: "main", location: "local" },
+    { integration: "example", slot: "main", location: "local" },
     () => Effect.void,
   );
   yield* subscription.query({ limit: 1 });

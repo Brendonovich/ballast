@@ -1,54 +1,56 @@
+import {
+  AGENT_CLIENT_ID,
+  MACHINE_SCOPE,
+  OFFLINE_SCOPE,
+  REFRESH_TOKEN_TTL_SECONDS,
+} from "@ballast/cloud-protocol";
+import { agentError } from "@ballast/agent-protocol";
+import type { AgentError, CloudLoginSession, CloudStatus } from "@ballast/agent-protocol";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Scope from "effect/Scope";
 import * as Ref from "effect/Ref";
-import { PAIRING_LOGIN_PATH } from "@ballast/cloud-protocol";
-import { agentError } from "@ballast/agent-protocol";
-import type { AgentError, CloudStatus } from "@ballast/agent-protocol";
+import * as Semaphore from "effect/Semaphore";
+import * as Scope from "effect/Scope";
 import {
-  claimPairing,
-  makeCloudApi,
-  startCloudRelay,
-} from "../twitch/cloud.ts";
-import type { CloudApi, CloudRelay } from "../twitch/cloud.ts";
-import {
+  beginDeviceAuthorization,
   cloudPairingPath,
-  readCloudPairing,
-  writeCloudPairing,
-} from "../twitch/config.ts";
-import type { CloudPairing } from "../twitch/config.ts";
-import { defaultCloudUrl, machineName as hostMachineName } from "./config.ts";
+  fetchCloudAccount,
+  makeCloudApi,
+  pollDeviceToken,
+  readCloudSession,
+  refreshCloudTokens,
+  revokeCloudToken,
+  startCloudRelay,
+  writeCloudSession,
+} from "@ballast/cloud-client";
+import type {
+  CloudApi,
+  CloudRelay,
+  CloudSession,
+  CloudTokenSource,
+} from "@ballast/cloud-client";
+import { defaultCloudUrl } from "./config.ts";
 import { removeFile } from "./fs.ts";
 import { EventRouter, Logs, ServiceHub } from "./telemetry.ts";
 
-/** Where the cloud sends the browser back to this service. */
-export const PAIRING_CALLBACK_ROUTE = "/pair-auth/callback";
+const ACCESS_MARGIN_MS = 60_000;
+const REFRESH_TICK_MS = 30_000;
 
 export interface CloudLinkService {
   readonly status: Effect.Effect<CloudStatus>;
   readonly api: Effect.Effect<CloudApi | undefined>;
   readonly relay: Effect.Effect<CloudRelay | undefined>;
-  /** Start signing in to the cloud in the browser (decision 0015). */
-  readonly beginPairing: (
-    machineName: string,
-  ) => Effect.Effect<{ url: string; expiresAt: number; instructions: string }, AgentError>;
-  /** The loopback callback: redeems the code and stores the machine. */
-  readonly completePairing: (
-    query: URLSearchParams,
-  ) => Effect.Effect<{ readonly ok: boolean; readonly message: string }>;
-  /** Set once the HTTP server is listening, e.g. `http://127.0.0.1:47830`. */
-  readonly setCallbackBase: (base: string) => Effect.Effect<void>;
-  readonly unpair: () => Effect.Effect<CloudStatus>;
-  readonly credentials: Effect.Effect<{
-    readonly baseUrl: string;
-    readonly machineToken: string;
-    readonly machineId: string;
-  } | undefined>;
+  /** Start an OAuth device sign-in (decision 0017). */
+  readonly beginLogin: (machineName: string) => Effect.Effect<CloudLoginSession, AgentError>;
+  readonly signOut: () => Effect.Effect<CloudStatus>;
+  readonly accessToken: Effect.Effect<string | undefined>;
+  readonly baseUrl: Effect.Effect<string | undefined>;
   readonly noteEvent: (at: number) => Effect.Effect<void>;
   readonly fail: (message: string) => Effect.Effect<void>;
   readonly close: () => Effect.Effect<void>;
@@ -61,24 +63,13 @@ export class CloudLink extends Context.Service<CloudLink, CloudLinkService>()(
 const errorMessage = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
-const SIGN_IN_TTL_MS = 15 * 60_000;
+const randomKey = (): string =>
+  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
 
-const base64Url = (bytes: Uint8Array): string =>
-  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-
-const randomUrlToken = (): string => base64Url(crypto.getRandomValues(new Uint8Array(32)));
-
-const s256 = async (verifier: string): Promise<string> =>
-  base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-
-interface PendingPairing {
-  readonly url: string;
-  readonly verifier: string;
-  readonly machineName: string;
-  readonly expiresAt: number;
-}
-
-interface CloudRuntime {
+interface Runtime {
   readonly api: CloudApi;
   readonly relay: CloudRelay;
   readonly scope: Scope.Closeable;
@@ -96,41 +87,32 @@ export const CloudLinkLive = (options: {
       const hub = yield* ServiceHub;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const crypto = yield* SecureRandom.SecureRandom;
-      const loadPairing = (dataDir: string) =>
-        readCloudPairing(dataDir).pipe(
+      const scope = yield* Scope.Scope;
+      const random = yield* SecureRandom.SecureRandom;
+      const save = (value: CloudSession) =>
+        writeCloudSession(value, options.dataDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, path),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.mapError((cause) =>
+            agentError("internal", "Could not store the cloud session: " + errorMessage(cause)),
+          ),
         );
-      const savePairing = (value: CloudPairing, dataDir: string) =>
-        writeCloudPairing(value, dataDir).pipe(
-          Effect.provideService(SecureRandom.SecureRandom, crypto),
+      const load = () =>
+        readCloudSession(options.dataDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, path),
-        );
-      const deletePairing = (dataDir: string) =>
-        removeFile(cloudPairingPath(path, dataDir)).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.mapError((cause) => errorMessage(cause)),
         );
       yield* events.beginWarmup;
-      const status = yield* Ref.make<CloudStatus>({ state: "unlinked" });
-      const current = yield* Ref.make<CloudRuntime | undefined>(undefined);
-      const pairing = yield* Ref.make<CloudPairing | undefined>(undefined);
-      const pending = yield* Ref.make(new Map<string, PendingPairing>());
-      const callbackBase = yield* Ref.make<string | undefined>(undefined);
-      const machine = hostMachineName();
+      const status = yield* Ref.make<CloudStatus>({ state: "signed-out" });
+      const current = yield* Ref.make<Runtime | undefined>(undefined);
+      const session = yield* Ref.make<CloudSession | undefined>(undefined);
+      const login = yield* Ref.make<Fiber.Fiber<void, never> | undefined>(undefined);
+      const refreshLock = yield* Semaphore.make(1);
 
       const setStatus = (next: CloudStatus): Effect.Effect<void> =>
-        Ref.set(status, next).pipe(
-          Effect.andThen(hub.publish({ _tag: "cloud", cloud: next })),
-        );
-
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          const runtime = yield* Ref.get(current);
-          if (runtime !== undefined) yield* Scope.close(runtime.scope, Exit.void);
-        }),
-      );
+        Ref.set(status, next).pipe(Effect.andThen(hub.publish({ _tag: "cloud", cloud: next })));
 
       const closeRuntime = (): Effect.Effect<void> =>
         Effect.gen(function* () {
@@ -140,243 +122,278 @@ export const CloudLinkLive = (options: {
           yield* Scope.close(runtime.scope, Exit.void);
         });
 
-      const linkedStatus = (
-        value: CloudPairing,
-        relayConnected: boolean,
-        lastEventAt: number | undefined,
-      ): CloudStatus => ({
-        state: "linked",
+      yield* Effect.addFinalizer(() => closeRuntime());
+
+      const signedInStatus = (value: CloudSession, relayConnected: boolean): CloudStatus => ({
+        state: "signed-in",
         cloudUrl: value.url,
-        account: {
-          id: value.account.id,
-          login: value.account.login,
-          displayName: value.account.displayName,
-        },
-        machine: {
-          id: value.machineId,
-          name: machine,
-        },
-        relay: {
-          connected: relayConnected,
-          ...(lastEventAt === undefined ? {} : { lastEventAt }),
-          pending: 0,
-        },
-        pairedAt: value.pairedAt,
+        account: value.account,
+        machine: { id: value.machineId, name: value.machineName },
+        relay: { connected: relayConnected, pending: 0 },
+        token: { expiresAt: value.accessExpiresAt, scopes: value.scopes },
+        signedInAt: value.signedInAt,
       });
 
-      const startRuntime = (value: CloudPairing): Effect.Effect<void, AgentError> =>
+      const refreshSession = (force: boolean): Effect.Effect<boolean, AgentError> =>
+        refreshLock.withPermits(1)(
+          Effect.gen(function* () {
+            const value = yield* Ref.get(session);
+            if (value === undefined) return false;
+            if (!force && value.accessExpiresAt - Date.now() > ACCESS_MARGIN_MS) return true;
+            const refreshed = yield* Effect.result(
+              refreshCloudTokens({
+                baseUrl: value.url,
+                clientId: AGENT_CLIENT_ID,
+                refreshToken: value.refreshToken,
+              }),
+            );
+            if (refreshed._tag === "Failure" || refreshed.success === undefined) {
+              yield* setStatus({
+                state: "error",
+                cloudUrl: value.url,
+                error: "The cloud sign-in expired; sign in again",
+              });
+              yield* closeRuntime();
+              yield* logs.write({
+                level: "warn",
+                source: "cloud",
+                message: "cloud refresh failed: " +
+                  (refreshed._tag === "Failure" ? refreshed.failure.reason : "invalid refresh token"),
+              });
+              return false;
+            }
+            const now = Date.now();
+            const next: CloudSession = {
+              ...value,
+              accessToken: refreshed.success.access_token,
+              refreshToken: refreshed.success.refresh_token,
+              accessExpiresAt: now + refreshed.success.expires_in * 1000,
+              refreshExpiresAt: now + REFRESH_TOKEN_TTL_SECONDS * 1000,
+              scopes: refreshed.success.scope.split(/\s+/).filter((entry) => entry !== ""),
+            };
+            yield* save(next);
+            yield* Ref.set(session, next);
+            const existing = yield* Ref.get(status);
+            if (existing.state === "signed-in") yield* setStatus(signedInStatus(next, existing.relay?.connected ?? false));
+            return true;
+          }),
+        );
+
+      const tokens: CloudTokenSource = {
+        accessToken: Effect.map(Ref.get(session), (value) => value?.accessToken),
+        refresh: refreshSession(true).pipe(Effect.catch(() => Effect.succeed(false))),
+      };
+
+      const startRuntime = (value: CloudSession): Effect.Effect<void, AgentError> =>
         Effect.gen(function* () {
           yield* closeRuntime();
-          const scope = yield* Scope.make();
-          const api = makeCloudApi({ baseUrl: value.url, machineToken: value.machineToken });
+          const runtimeScope = yield* Scope.make();
+          const api = makeCloudApi({ baseUrl: value.url, tokens });
           const relay = yield* startCloudRelay({
             baseUrl: value.url,
             machineId: value.machineId,
-            machineToken: value.machineToken,
+            tokens,
           }).pipe(
-            Scope.provide(scope),
-            Effect.onError(() => Scope.close(scope, Exit.void)),
+            Scope.provide(runtimeScope),
+            Effect.onError(() => Scope.close(runtimeScope, Exit.void)),
           );
-          yield* Ref.set(current, { api, relay, scope });
-          yield* setStatus(linkedStatus(value, false, undefined));
+          yield* Ref.set(current, { api, relay, scope: runtimeScope });
+          yield* setStatus(signedInStatus(value, false));
           yield* Effect.gen(function* () {
             yield* relay.ready;
             const runtime = yield* Ref.get(current);
             if (runtime === undefined) return;
             const existing = yield* Ref.get(status);
-            if (existing.state !== "linked") return;
-            yield* setStatus({
-              ...existing,
-              relay: { ...(existing.relay ?? { connected: false }), connected: true },
-            });
-          }).pipe(Effect.forkIn(scope));
+            if (existing.state !== "signed-in") return;
+            yield* setStatus({ ...existing, relay: { ...(existing.relay ?? { connected: false }), connected: true } });
+          }).pipe(Effect.forkIn(runtimeScope));
+          yield* Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep(REFRESH_TICK_MS);
+              const stored = yield* Ref.get(session);
+              if (stored === undefined) return;
+              if (stored.refreshExpiresAt <= Date.now()) {
+                yield* setStatus({ state: "error", cloudUrl: stored.url, error: "The cloud sign-in expired; sign in again" });
+                yield* closeRuntime();
+                return;
+              }
+              if (stored.accessExpiresAt - Date.now() <= ACCESS_MARGIN_MS) {
+                if (!(yield* refreshSession(true))) return;
+              }
+            }
+          }).pipe(Effect.forkIn(runtimeScope));
           yield* logs.write({
             level: "info",
             source: "cloud",
-            message: `cloud relay connected to ${value.url}`,
+            message: "signed in to " + value.url + " as " + value.account.login,
           });
         });
 
-      yield* Effect.gen(function* () {
-        const stored = yield* loadPairing(options.dataDir).pipe(
-          Effect.mapError((cause) => errorMessage(cause)),
-        ).pipe(
-          Effect.catch((reason) => {
-            return Effect.gen(function* () {
-              yield* setStatus({ state: "error", error: reason });
-              yield* logs.write({
-                level: "error",
-                source: "cloud",
-                message: `could not read cloud pairing: ${reason}`,
-              });
-              return undefined;
-            });
-          }),
-        );
-        if (stored === undefined) return;
-        yield* Ref.set(pairing, stored);
-        yield* startRuntime(stored).pipe(
-          Effect.catch((error) => {
-            return Effect.gen(function* () {
-              yield* setStatus({ state: "error", error: error.message });
-              yield* logs.write({
-                level: "error",
-                source: "cloud",
-                message: `cloud link failed: ${error.message}`,
-              });
-            });
-          }),
-        );
-      });
-
-      const beginPairing = (name: string) =>
+      const pollLogin = (input: {
+        readonly url: string;
+        readonly deviceCode: string;
+        readonly intervalMs: number;
+        readonly expiresAt: number;
+        readonly machineName: string;
+        readonly machineKey: string;
+      }): Effect.Effect<void> =>
         Effect.gen(function* () {
-          const stored = yield* Ref.get(pairing);
-          const url = (options.cloudUrl ?? stored?.url ?? defaultCloudUrl).replace(/\/$/, "");
-          const base = yield* Ref.get(callbackBase);
-          if (base === undefined)
-            return yield* Effect.fail(agentError("internal", "The service is not listening for pairing callbacks yet"));
-          const state = randomUrlToken();
-          const verifier = randomUrlToken();
-          const now = Date.now();
-          const expiresAt = now + SIGN_IN_TTL_MS;
-          yield* Ref.update(pending, (current) => {
-            const next = new Map([...current].filter(([, entry]) => entry.expiresAt > now));
-            next.set(state, { url, verifier, machineName: name, expiresAt });
-            return next;
-          });
-          const query = new URLSearchParams({
-            redirect_uri: base + PAIRING_CALLBACK_ROUTE,
-            state,
-            code_challenge: yield* Effect.promise(() => s256(verifier)),
-            code_challenge_method: "S256",
-            machine_name: name,
-            platform: process.platform,
-          });
-          yield* setStatus({
-            state: "linking",
-            cloudUrl: url,
-            machine: { id: "", name },
-            relay: { connected: false },
-          });
-          return {
-            url: url + PAIRING_LOGIN_PATH + "?" + query.toString(),
-            expiresAt,
-            instructions: "Sign in with Anomaly in the browser to pair this machine.",
-          };
-        });
-
-      const completePairing = (query: URLSearchParams) =>
-        Effect.gen(function* () {
-          const state = query.get("state") ?? "";
-          const entry = (yield* Ref.get(pending)).get(state);
-          if (entry === undefined || entry.expiresAt <= Date.now())
-            return { ok: false, message: "This pairing has expired or was already used. Start again from Ballast." };
-          yield* Ref.update(pending, (current) => {
-            const next = new Map(current);
-            next.delete(state);
-            return next;
-          });
-          const failed = (message: string) =>
-            Effect.gen(function* () {
-              yield* setStatus({ state: "error", cloudUrl: entry.url, error: message });
-              yield* logs.write({ level: "warn", source: "cloud", message: "cloud pairing failed: " + message });
-              return { ok: false, message };
-            });
-          const error = query.get("error");
-          if (error !== null)
-            return yield* failed(
-              error === "access_denied" ? "Sign-in was cancelled" : query.get("error_description") ?? error,
+          let intervalMs = input.intervalMs;
+          while (Date.now() < input.expiresAt) {
+            yield* Effect.sleep(intervalMs);
+            const polled = yield* Effect.result(
+              pollDeviceToken({
+                baseUrl: input.url,
+                clientId: AGENT_CLIENT_ID,
+                deviceCode: input.deviceCode,
+              }),
             );
-          const code = query.get("code");
-          if (code === null) return yield* failed("The cloud sent no pairing code");
-          const claimed = yield* Effect.result(
-            claimPairing({
-              url: entry.url,
-              code,
-              codeVerifier: entry.verifier,
-              machineName: entry.machineName,
-              platform: process.platform,
-            }),
-          );
-          if (claimed._tag === "Failure") return yield* failed(claimed.failure.message);
-          const value: CloudPairing = {
-            version: 1,
-            url: entry.url,
-            machineId: claimed.success.machineId,
-            machineToken: claimed.success.machineToken,
-            account: claimed.success.account,
-            pairedAt: Date.now(),
-            bindings: {},
-          };
-          const saved = yield* Effect.result(
-            savePairing(value, options.dataDir).pipe(
-              Effect.mapError((cause) =>
-                agentError("internal", "Could not store the cloud pairing: " + errorMessage(cause)),
-              ),
-            ),
-          );
-          if (saved._tag === "Failure") return yield* failed(saved.failure.message);
-          yield* Ref.set(pairing, value);
-          const started = yield* Effect.result(startRuntime(value));
-          if (started._tag === "Failure") return yield* failed(started.failure.message);
-          yield* logs.write({
-            level: "info",
-            source: "cloud",
-            message: `paired as ${value.account.login} (machine ${value.machineId})`,
+            if (polled._tag === "Failure") {
+              yield* setStatus({ state: "error", cloudUrl: input.url, error: polled.failure.reason });
+              return;
+            }
+            const result = polled.success;
+            if (result._tag === "pending") continue;
+            if (result._tag === "slow_down") {
+              intervalMs += 5_000;
+              continue;
+            }
+            if (result._tag === "failed") {
+              yield* setStatus({ state: "error", cloudUrl: input.url, error: result.message });
+              return;
+            }
+            const account = yield* Effect.result(
+              fetchCloudAccount({ baseUrl: input.url, accessToken: result.tokens.access_token }),
+            );
+            if (account._tag === "Failure") {
+              yield* setStatus({ state: "error", cloudUrl: input.url, error: account.failure.reason });
+              return;
+            }
+            const now = Date.now();
+            const value: CloudSession = {
+              version: 2,
+              url: input.url,
+              machineId: result.tokens.machine_id ?? "",
+              machineName: input.machineName,
+              machineKey: input.machineKey,
+              account: account.success,
+              accessToken: result.tokens.access_token,
+              refreshToken: result.tokens.refresh_token,
+              accessExpiresAt: now + result.tokens.expires_in * 1000,
+              refreshExpiresAt: now + REFRESH_TOKEN_TTL_SECONDS * 1000,
+              scopes: result.tokens.scope.split(/\s+/).filter((entry) => entry !== ""),
+              signedInAt: now,
+            };
+            const saved = yield* Effect.result(save(value));
+            if (saved._tag === "Failure") {
+              yield* setStatus({ state: "error", cloudUrl: input.url, error: saved.failure.message });
+              return;
+            }
+            yield* Ref.set(session, value);
+            const started = yield* Effect.result(startRuntime(value));
+            if (started._tag === "Failure") {
+              yield* setStatus({ state: "error", cloudUrl: input.url, error: started.failure.message });
+            }
+            return;
+          }
+          yield* setStatus({
+            state: "error",
+            cloudUrl: input.url,
+            error: "The sign-in code expired; start again",
           });
-          return { ok: true, message: `Paired this machine as ${value.account.displayName}. You can close this tab.` };
         });
 
-      const unpair = (): Effect.Effect<CloudStatus> =>
-        Effect.gen(function* () {
-          yield* closeRuntime();
-          yield* Ref.set(pairing, undefined);
-          yield* deletePairing(options.dataDir).pipe(Effect.ignore);
-          yield* setStatus({ state: "unlinked" });
-          yield* logs.write({
-            level: "info",
-            source: "cloud",
-            message: "cloud pairing removed",
-          });
-          return { state: "unlinked" };
-        });
-
-      const noteEvent = (at: number): Effect.Effect<void> =>
-        Effect.gen(function* () {
-          const existing = yield* Ref.get(status);
-          if (existing.state !== "linked") return;
-          const relay = {
-            ...(existing.relay ?? { connected: false }),
-            lastEventAt: at,
-          };
-          yield* setStatus({ ...existing, relay });
-        });
-
-      return {
-        status: Ref.get(status),
-        credentials: Effect.map(Ref.get(pairing), (value) =>
-          value === undefined
-            ? undefined
-            : {
-                baseUrl: value.url,
-                machineToken: value.machineToken,
-                machineId: value.machineId,
-              },
+      // Resume a stored session after a restart.
+      const stored = yield* load().pipe(
+        Effect.catch((reason) =>
+          logs
+            .write({ level: "warn", source: "cloud", message: "ignoring unreadable cloud session: " + reason })
+            .pipe(Effect.as(undefined)),
         ),
-        close: closeRuntime,
+      );
+      if (stored !== undefined) {
+        yield* Ref.set(session, stored);
+        yield* startRuntime(stored).pipe(
+          Effect.catch((error) =>
+            setStatus({ state: "error", cloudUrl: stored.url, error: error.message }),
+          ),
+        );
+      }
+
+      return CloudLink.of({
+        status: Ref.get(status),
         api: Effect.map(Ref.get(current), (runtime) => runtime?.api),
         relay: Effect.map(Ref.get(current), (runtime) => runtime?.relay),
-        beginPairing,
-        completePairing,
-        setCallbackBase: (base) => Ref.set(callbackBase, base),
-        unpair,
-        noteEvent,
-        fail: (message) =>
+        accessToken: tokens.accessToken,
+        baseUrl: Effect.map(Ref.get(session), (value) => value?.url),
+        beginLogin: (machineName) =>
+          Effect.gen(function* () {
+            const url = (options.cloudUrl ?? (yield* Ref.get(session))?.url ?? defaultCloudUrl).replace(/\/$/, "");
+            const previous = yield* Ref.get(login);
+            if (previous !== undefined) yield* Fiber.interrupt(previous);
+            const machineKey = (yield* Ref.get(session))?.machineKey ?? randomKey();
+            const started = yield* beginDeviceAuthorization({
+              baseUrl: url,
+              clientId: AGENT_CLIENT_ID,
+              scope: MACHINE_SCOPE + " " + OFFLINE_SCOPE,
+              machineName,
+              platform: process.platform,
+              machineKey,
+            }).pipe(Effect.mapError((error) => agentError("upstream", error.reason)));
+            yield* setStatus({
+              state: "signing-in",
+              cloudUrl: url,
+              machine: { id: "", name: machineName },
+              relay: { connected: false },
+            });
+            const expiresAt = Date.now() + started.expires_in * 1000;
+            const fiber = yield* pollLogin({
+              url,
+              deviceCode: started.device_code,
+              intervalMs: started.interval * 1000,
+              expiresAt,
+              machineName,
+              machineKey,
+            }).pipe(Effect.forkIn(scope));
+            yield* Ref.set(login, fiber);
+            return {
+              userCode: started.user_code,
+              verificationUri: started.verification_uri,
+              verificationUriComplete: started.verification_uri_complete,
+              expiresAt,
+              interval: started.interval,
+            };
+          }),
+        signOut: () =>
+          Effect.gen(function* () {
+            const value = yield* Ref.get(session);
+            if (value !== undefined)
+              yield* revokeCloudToken({ baseUrl: value.url, token: value.refreshToken }).pipe(Effect.ignore);
+            yield* closeRuntime();
+            yield* removeFile(cloudPairingPath(path, options.dataDir)).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.ignore,
+            );
+            yield* Ref.set(session, undefined);
+            yield* setStatus({ state: "signed-out" });
+            return yield* Ref.get(status);
+          }),
+        noteEvent: (at) =>
           Effect.gen(function* () {
             const existing = yield* Ref.get(status);
-            yield* setStatus({ ...existing, state: "error", error: message });
+            if (existing.state !== "signed-in" || existing.relay === undefined) return;
+            yield* setStatus({ ...existing, relay: { ...existing.relay, lastEventAt: at } });
           }),
-      };
+        fail: (message) =>
+          Effect.gen(function* () {
+            const value = yield* Ref.get(session);
+            yield* setStatus({
+              state: "error",
+              ...(value === undefined ? {} : { cloudUrl: value.url }),
+              error: message,
+            });
+          }),
+        close: closeRuntime,
+      });
     }),
   );

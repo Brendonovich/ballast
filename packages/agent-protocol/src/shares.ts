@@ -47,11 +47,14 @@ export const ShareServerRequest = Schema.Struct({
 });
 export type ShareServerRequest = typeof ShareServerRequest.Type;
 
-/** A browser sign-in in progress; open `url`, then wait for `share-servers-changed`. */
+/** A device sign-in in progress; show the code, then wait for `share-servers-changed`. */
 export const ShareSignIn = Schema.Struct({
   server: Schema.String,
-  url: Schema.String,
+  userCode: Schema.String,
+  verificationUri: Schema.String,
+  verificationUriComplete: Schema.optionalKey(Schema.String),
   expiresAt: Schema.Number,
+  interval: Schema.Number,
 });
 export type ShareSignIn = typeof ShareSignIn.Type;
 

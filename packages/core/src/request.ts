@@ -12,7 +12,7 @@ import type { ManifestRecorderService, RequestClientsService } from "./services.
 export interface RequestRef<A, B> {
   readonly integration: string;
   readonly slot: string;
-  /** The request name, e.g. `fake/echo`. */
+  /** The request name, e.g. `example/echo`. */
   readonly request: string;
   readonly scopes: ReadonlyArray<string>;
   /** Client key: `integration/slot/request`. */
@@ -42,11 +42,11 @@ export const toRequestManifest = (request: RequestRef<unknown, unknown>): Reques
 });
 
 export interface RequestHostService {
-  /** Declare a request and acquire its client (Fake's one-declaration-per-request style). */
+  /** Declare a request and acquire its client (the one-declaration-per-request style). */
   readonly client: <A, B>(request: RequestRef<A, B>) => Effect.Effect<RequestClient<A, B>>;
   /**
    * Acquire a client for a request already granted by the connection (for
-   * example `obs/*`). Plan mode records nothing and returns a client that dies
+   * example `example/*`). Plan mode records nothing and returns a client that dies
    * if called; runtime mode returns the real client.
    */
   readonly granted: <A, B>(request: RequestRef<A, B>) => RequestClient<A, B>;

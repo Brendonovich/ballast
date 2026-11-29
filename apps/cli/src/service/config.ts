@@ -164,8 +164,23 @@ export const resolveWebDir = (
     return candidates[0];
   });
 
-export const parseServeOptions = (
-  args: ReadonlyArray<string>,
+export interface ServeOptionsInput {
+  /** Explicit --port, already parsed as an integer. */
+  readonly port?: number | undefined;
+  readonly dev?: boolean | undefined;
+  readonly supervised?: boolean | undefined;
+  readonly stateDir?: string | undefined;
+  readonly dataDir?: string | undefined;
+  readonly webDir?: string | undefined;
+  readonly logDir?: string | undefined;
+  readonly cloudUrl?: string | undefined;
+  readonly shareServer?: string | undefined;
+  readonly trustedOrigins?: ReadonlyArray<string> | undefined;
+}
+
+/** Combine explicit CLI flags with the environment and defaults into serve options. */
+export const resolveServeOptions = (
+  input: ServeOptionsInput,
 ): Effect.Effect<
   ServeOptions,
   ServeConfigError,
@@ -190,120 +205,38 @@ export const parseServeOptions = (
       "HOME",
     ]);
 
-    let port = env["BALLAST_SERVICE_PORT"] === undefined
-      ? 0
-      : parsePort(env["BALLAST_SERVICE_PORT"]);
-    let dev = false;
-    let supervised = false;
-    let stateDir: string | undefined;
-    let dataDir: string | undefined;
-    let webDir: string | undefined;
-    let logDir = env["BALLAST_LOG_DIR"];
-    let cloudUrl = env["BALLAST_CLOUD_URL"];
-    let shareServer = env["BALLAST_SHARE_SERVER"];
+    const port =
+      input.port === undefined
+        ? env["BALLAST_SERVICE_PORT"] === undefined
+          ? 0
+          : parsePort(env["BALLAST_SERVICE_PORT"])
+        : parsePort(String(input.port));
     const trustedOrigins = (env["BALLAST_TRUSTED_ORIGINS"] ?? "")
       .split(",")
       .map((value) => value.trim())
       .filter((value) => value !== "")
       .map((value) => parseTrustedOrigin(value, "BALLAST_TRUSTED_ORIGINS"));
-
-    for (let index = 0; index < args.length; index++) {
-      const arg = args[index];
-      const value = (name: string): string => {
-        const next = args[index + 1];
-        if (next === undefined) {
-          throw new ServeConfigError({ message: `${name} requires a value` });
-        }
-        index++;
-        return next;
-      };
-      if (arg === "--port") {
-        port = parsePort(value("--port"));
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--port=")) {
-        port = parsePort(arg.slice("--port=".length));
-        continue;
-      }
-      if (arg === "--dev") {
-        dev = true;
-        continue;
-      }
-      if (arg === "--supervised") {
-        supervised = true;
-        continue;
-      }
-      if (arg === "--state-dir") {
-        stateDir = path.resolve(value("--state-dir"));
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--state-dir=")) {
-        stateDir = path.resolve(arg.slice("--state-dir=".length));
-        continue;
-      }
-      if (arg === "--data-dir") {
-        dataDir = path.resolve(value("--data-dir"));
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--data-dir=")) {
-        dataDir = path.resolve(arg.slice("--data-dir=".length));
-        continue;
-      }
-      if (arg === "--web-dir") {
-        webDir = path.resolve(value("--web-dir"));
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--web-dir=")) {
-        webDir = path.resolve(arg.slice("--web-dir=".length));
-        continue;
-      }
-      if (arg === "--log-dir") {
-        logDir = path.resolve(value("--log-dir"));
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--log-dir=")) {
-        logDir = path.resolve(arg.slice("--log-dir=".length));
-        continue;
-      }
-      if (arg === "--share-server") {
-        shareServer = value("--share-server");
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--share-server=")) {
-        shareServer = arg.slice("--share-server=".length);
-        continue;
-      }
-      if (arg === "--trusted-origin") {
-        trustedOrigins.push(parseTrustedOrigin(value("--trusted-origin"), "--trusted-origin"));
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--trusted-origin=")) {
-        trustedOrigins.push(parseTrustedOrigin(arg.slice("--trusted-origin=".length), "--trusted-origin"));
-        continue;
-      }
-      if (arg === "--cloud") {
-        cloudUrl = value("--cloud");
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--cloud=")) {
-        cloudUrl = arg.slice("--cloud=".length);
-        continue;
-      }
-      if (arg !== undefined && arg.startsWith("--")) {
-        throw new ServeConfigError({ message: `Unknown serve option "${arg}"` });
-      }
-      if (arg !== undefined) {
-        throw new ServeConfigError({ message: `Unexpected argument "${arg}"` });
-      }
+    for (const origin of input.trustedOrigins ?? []) {
+      trustedOrigins.push(parseTrustedOrigin(origin, "--trusted-origin"));
     }
+
+    const logDir = input.logDir ?? env["BALLAST_LOG_DIR"];
+    const cloudUrl = input.cloudUrl ?? env["BALLAST_CLOUD_URL"];
+    const shareServer = input.shareServer ?? env["BALLAST_SHARE_SERVER"];
 
     return {
       port,
-      dev,
-      supervised,
-      stateDir: stateDir ?? resolveStateDir(path, env),
-      dataDir: dataDir ?? resolveDataDir(path, env),
-      webDir: yield* resolveWebDir(webDir, env, cwd),
+      dev: input.dev ?? false,
+      supervised: input.supervised ?? false,
+      stateDir:
+        input.stateDir === undefined
+          ? resolveStateDir(path, env)
+          : path.resolve(input.stateDir),
+      dataDir:
+        input.dataDir === undefined
+          ? resolveDataDir(path, env)
+          : path.resolve(input.dataDir),
+      webDir: yield* resolveWebDir(input.webDir, env, cwd),
       logDir: logDir === undefined || logDir === "" ? undefined : path.resolve(logDir),
       cloudUrl: cloudUrl === undefined || cloudUrl === "" ? undefined : cloudUrl,
       shareServer: shareServer === undefined || shareServer === "" ? undefined : shareServer,

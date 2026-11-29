@@ -1,6 +1,6 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
-import type { CloudPairingSession } from "@ballast/agent-protocol";
+import type { CloudLoginSession } from "@ballast/agent-protocol";
 
 import { useAgent } from "../state/context.tsx";
 import { getDesktopBridge } from "../bridge.ts";
@@ -55,7 +55,7 @@ export const SettingsScreen = (): JSX.Element => {
   const [stopOpen, setStopOpen] = createSignal(false);
   const [unpairOpen, setUnpairOpen] = createSignal(false);
   const [machineName, setMachineName] = createSignal(readMachineName());
-  const [session, setSession] = createSignal<CloudPairingSession>();
+  const [session, setSession] = createSignal<CloudLoginSession>();
 
   onMount(() => {
     if (bridge === undefined) return;
@@ -109,7 +109,7 @@ export const SettingsScreen = (): JSX.Element => {
     const machine = machineName().trim();
     if (machine === "") return;
     rememberMachineName(machine);
-    const created = await store.beginCloudPairing(machine);
+    const created = await store.beginCloudLogin(machine);
     if (created !== undefined) setSession(created);
   };
 
@@ -215,10 +215,13 @@ export const SettingsScreen = (): JSX.Element => {
 
       <SharingSection />
 
-      <Section title="Cloud" description="One pairing per machine; every project shares it.">
+      <Section
+        title="Cloud"
+        description="Sign in to use Ballast's Twitch app, cloud webhooks and the event relay."
+      >
         <div class="border-t border-edge">
           <SettingRow label="State">
-            <Status tone={cloud()?.state === "linked" ? "success" : "neutral"}>
+            <Status tone={cloud()?.state === "signed-in" ? "success" : "neutral"}>
               {cloud()?.state ?? "unknown"}
             </Status>
           </SettingRow>
@@ -234,15 +237,22 @@ export const SettingsScreen = (): JSX.Element => {
               <SettingRow label="Machine">{machine().name}</SettingRow>
             )}
           </Show>
-          <Show when={cloud()?.pairedAt}>
-            {(pairedAt) => (
-              <SettingRow label="Paired">{formatDateTime(pairedAt())}</SettingRow>
+          <Show when={cloud()?.signedInAt}>
+            {(signedInAt) => (
+              <SettingRow label="Signed in">{formatDateTime(signedInAt())}</SettingRow>
+            )}
+          </Show>
+          <Show when={cloud()?.token}>
+            {(token) => (
+              <SettingRow label="Token expires">
+                {formatDateTime(token().expiresAt)}
+              </SettingRow>
             )}
           </Show>
         </div>
 
         <Show
-          when={cloud()?.state === "linked"}
+          when={cloud()?.state === "signed-in"}
           fallback={
             <div class="mt-3 space-y-2">
               <div class="flex flex-wrap items-end gap-2">
@@ -260,16 +270,19 @@ export const SettingsScreen = (): JSX.Element => {
                   loading={store.isPending("cloud:begin")}
                   onClick={() => void beginPairing()}
                 >
-                  Pair
+                  Sign in
                 </Button>
               </div>
               <Show when={session()}>
-                {(pairing) => (
+                {(login) => (
                   <div class="rounded-md border border-edge bg-layer px-3 py-2.5">
                     <div class="flex items-center gap-2 text-[12px]">
-                      <span class="text-muted">Waiting for sign-in</span>
+                      <span class="text-muted">Enter this code:</span>
+                      <span class="font-mono text-[14px] tracking-widest text-strong">
+                        {login().userCode}
+                      </span>
                       <a
-                        href={pairing().url}
+                        href={login().verificationUriComplete ?? login().verificationUri}
                         target="_blank"
                         rel="noreferrer"
                         class="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
@@ -277,7 +290,9 @@ export const SettingsScreen = (): JSX.Element => {
                         Open page <ExternalLinkIcon size={11} />
                       </a>
                     </div>
-                    <p class="mt-1 text-[11px] text-muted">{pairing().instructions}</p>
+                    <p class="mt-1 text-[11px] text-muted">
+                      Open the page on any device, sign in with Anomaly and approve this machine.
+                    </p>
                   </div>
                 )}
               </Show>
@@ -290,7 +305,7 @@ export const SettingsScreen = (): JSX.Element => {
               data-testid="cloud-unpair"
               onClick={() => setUnpairOpen(true)}
             >
-              Unpair machine
+              Sign out
             </Button>
           </div>
         </Show>
@@ -331,13 +346,13 @@ export const SettingsScreen = (): JSX.Element => {
 
       <Show when={unpairOpen()}>
         <ConfirmDialog
-          title="Unpair this machine?"
+          title="Sign out of the cloud?"
           description="The machine token is removed and cloud mode stops. Local connections keep working."
-          confirmLabel="Unpair"
-          pending={store.isPending("cloud:unpair")}
+          confirmLabel="Sign out"
+          pending={store.isPending("cloud:sign-out")}
           onCancel={() => setUnpairOpen(false)}
           onConfirm={() => {
-            void store.unpairCloud().then((result) => {
+            void store.signOutCloud().then((result) => {
               if (result !== undefined) setUnpairOpen(false);
             });
           }}

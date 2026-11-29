@@ -19,7 +19,7 @@ import { Clock, Effect } from "effect";
 import { HttpError, forbidden, notFound, upstreamError } from "../errors.ts";
 import { clientIp, decodeJson, json } from "../http.ts";
 import type { HttpRequest, HttpResponse } from "../http.ts";
-import type { AuthPrincipal } from "./auth.ts";
+import type { AuthPrincipal } from "./principal.ts";
 
 export const SHARE_WINDOW_MS = 15 * 60_000;
 export const SHARES_PER_WINDOW = 20;

@@ -1,12 +1,9 @@
-import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
+import {
+  CLI_CLIENT_ID,
+  OFFLINE_SCOPE,
+  REFRESH_TOKEN_TTL_SECONDS,
+  SHARES_SCOPE,
+} from "@ballast/cloud-protocol";
 import {
   ShareServerUser,
   agentError,
@@ -15,42 +12,49 @@ import {
   type ShareServersStatus,
   type ShareSignIn,
 } from "@ballast/agent-protocol";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import {
-  ApiErrorBody,
-  SHARE_AUTH_LOGIN_PATH,
-  SHARE_AUTH_LOGOUT_PATH,
-  SHARE_AUTH_TOKEN_PATH,
-  ShareAuthTokenResponse,
-} from "@ballast/cloud-protocol";
-
+  beginDeviceAuthorization,
+  fetchCloudAccount,
+  pollDeviceToken,
+  refreshCloudTokens,
+  revokeCloudToken,
+} from "@ballast/cloud-client";
 import { CloudLink } from "./cloud-link.ts";
 import { defaultCloudUrl, machineName } from "./config.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
 import { ProjectManager } from "./projects.ts";
 import { Logs, ServiceHub } from "./telemetry.ts";
 
-/** Where the share server sends the browser back to this service. */
-export const SHARE_AUTH_CALLBACK_ROUTE = "/share-auth/callback";
+const ACCESS_MARGIN_MS = 60_000;
 
 /**
- * Share servers (decision 0014): which server new shares use, and this
- * machine's session with each. A session comes from a browser sign-in the
- * server runs against its identity provider ("Sign in with Anomaly" for the
- * hosted cloud); the service only sees the server's bearer token.
+ * Share servers (decisions 0014, 0017): which server new shares use, and
+ * this machine device sign-in with each. A session is an OAuth access and
+ * refresh token pair from that server; the service never sees the person
+ * Anomaly credentials.
  */
 export interface ShareServersService {
   readonly status: Effect.Effect<ShareServersStatus>;
   /** A normalized server URL: the one given, or the default. */
   readonly resolve: (server?: string) => Effect.Effect<string, AgentError>;
   readonly beginSignIn: (server?: string) => Effect.Effect<ShareSignIn, AgentError>;
-  /** The loopback callback; answers with the page the browser shows. */
-  readonly completeSignIn: (query: URLSearchParams) => Effect.Effect<{ readonly ok: boolean; readonly message: string }>;
   readonly signOut: (server: string) => Effect.Effect<ShareServersStatus, AgentError>;
   readonly setDefault: (server?: string) => Effect.Effect<ShareServersStatus, AgentError>;
   readonly isSignedIn: (server: string) => Effect.Effect<boolean>;
   /** An unauthenticated share-server call (share-code reads). */
   readonly fetchPublic: <A>(server: string, schema: Schema.Codec<A, unknown>, route: string) => Effect.Effect<A, AgentError>;
-  /** A share-server API call with this machine's session; a 401 signs the server out. */
+  /** A share-server API call with this machine session; a 401 refreshes or signs out. */
   readonly call: <A>(
     server: string,
     schema: Schema.Codec<A, unknown>,
@@ -58,8 +62,6 @@ export interface ShareServersService {
     route: string,
     body?: unknown,
   ) => Effect.Effect<A, AgentError>;
-  /** Set once the HTTP server is listening, e.g. `http://127.0.0.1:47830`. */
-  readonly setCallbackBase: (base: string) => Effect.Effect<void>;
 }
 
 export class ShareServers extends Context.Service<ShareServers, ShareServersService>()(
@@ -67,24 +69,27 @@ export class ShareServers extends Context.Service<ShareServers, ShareServersServ
 ) {}
 
 const Session = Schema.Struct({
-  token: Schema.String,
+  accessToken: Schema.String,
+  refreshToken: Schema.String,
+  accessExpiresAt: Schema.Number,
+  refreshExpiresAt: Schema.Number,
+  scopes: Schema.Array(Schema.String),
   user: ShareServerUser,
   signedInAt: Schema.Number,
 });
 type Session = typeof Session.Type;
 
 const StoredServers = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(2),
   defaultServer: Schema.optionalKey(Schema.String),
   sessions: Schema.Record(Schema.String, Session),
 });
 type StoredServers = typeof StoredServers.Type;
 
-const SIGN_IN_TTL_MS = 15 * 60_000;
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
- * A share server's base URL without a trailing slash. Tokens never travel
+ * A share server base URL without a trailing slash. Tokens never travel
  * over plain http except to this machine (local development).
  */
 export const normalizeShareServer = (value: string): string | undefined => {
@@ -102,14 +107,6 @@ const errorText = (cause: unknown): string =>
   typeof cause === "object" && cause !== null && "message" in cause && typeof cause.message === "string"
     ? cause.message
     : String(cause);
-
-const base64Url = (bytes: Uint8Array): string =>
-  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-
-const randomUrlToken = (): string => base64Url(crypto.getRandomValues(new Uint8Array(32)));
-
-const s256 = async (verifier: string): Promise<string> =>
-  base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 
 const tagOf = (status: number, tag: string | undefined): AgentError["tag"] =>
   tag === "not_found"
@@ -154,10 +151,10 @@ const request = <A>(
       catch: () => agentError("upstream", "The share server returned invalid JSON (" + response.status + ")"),
     });
     if (!response.ok) {
-      const parsed = Schema.decodeUnknownOption(ApiErrorBody)(json);
-      const message = Option.isSome(parsed)
-        ? parsed.value.error.message
-        : "Share server request failed (" + response.status + ")";
+      const parsed = Schema.decodeUnknownOption(
+        Schema.Struct({ error: Schema.Struct({ tag: Schema.String, message: Schema.String }) }),
+      )(json);
+      const message = Option.isSome(parsed) ? parsed.value.error.message : "Share server request failed (" + response.status + ")";
       const tag = Option.isSome(parsed) ? parsed.value.error.tag : undefined;
       return yield* Effect.fail({ ...agentError(tagOf(response.status, tag), message), status: response.status });
     }
@@ -187,7 +184,10 @@ export const ShareServersLive = (options: {
       const hub = yield* ServiceHub;
       const logs = yield* Logs;
       const path = yield* Path.Path;
-      const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>();
+      const scope = yield* Scope.Scope;
+      const platform = yield* Effect.context<
+        FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
+      >();
       const file = path.join(options.dataDir, "share-servers.json");
 
       const loaded = yield* readJson(file).pipe(
@@ -201,11 +201,8 @@ export const ShareServersLive = (options: {
             .pipe(Effect.as(undefined)),
         ),
       );
-      const stored = yield* Ref.make<StoredServers>(loaded ?? { version: 1, sessions: {} });
-      const pending = yield* Ref.make(
-        new Map<string, { readonly server: string; readonly verifier: string; readonly expiresAt: number }>(),
-      );
-      const callbackBase = yield* Ref.make<string | undefined>(undefined);
+      const stored = yield* Ref.make<StoredServers>(loaded ?? { version: 2, sessions: {} });
+      const signInFibers = yield* Ref.make(new Map<string, Fiber.Fiber<void, never>>());
 
       const save = (next: StoredServers) =>
         Effect.gen(function* () {
@@ -273,17 +270,11 @@ export const ShareServersLive = (options: {
             return yield* Effect.fail(
               agentError(
                 "invalid",
-                "No share server is configured. Set one in Settings → Sharing, pass --server, or set BALLAST_SHARE_SERVER.",
+                "No share server is configured. Set one in Settings, pass --server, or set BALLAST_SHARE_SERVER.",
               ),
             );
           return fallback;
         });
-
-      const outdated = (server: string) =>
-        agentError(
-          "upstream",
-          `${server} does not support share links or Sign in with Anomaly yet; it needs to be updated to the current Ballast cloud`,
-        );
 
       const forget = (server: string) =>
         Effect.gen(function* () {
@@ -294,79 +285,118 @@ export const ShareServersLive = (options: {
           yield* publish();
         });
 
+      const storeSession = (server: string, session: Session) =>
+        Effect.gen(function* () {
+          const current = yield* Ref.get(stored);
+          yield* save({ ...current, sessions: { ...current.sessions, [server]: session } });
+        });
+
+      const refresh = (server: string, session: Session): Effect.Effect<Session | undefined, AgentError> =>
+        Effect.gen(function* () {
+          const tokens = yield* refreshCloudTokens({
+            baseUrl: server,
+            clientId: CLI_CLIENT_ID,
+            refreshToken: session.refreshToken,
+          }).pipe(Effect.mapError((error) => agentError("upstream", error.reason)));
+          if (tokens === undefined) {
+            yield* forget(server);
+            return undefined;
+          }
+          const now = Date.now();
+          const next: Session = {
+            ...session,
+            accessToken: tokens.access_token,
+            refreshToken: tokens.refresh_token,
+            accessExpiresAt: now + tokens.expires_in * 1000,
+            refreshExpiresAt: now + REFRESH_TOKEN_TTL_SECONDS * 1000,
+            scopes: tokens.scope.split(/\s+/).filter((entry) => entry !== ""),
+          };
+          yield* storeSession(server, next);
+          return next;
+        });
+
+      const pollSignIn = (input: {
+        readonly server: string;
+        readonly deviceCode: string;
+        readonly intervalMs: number;
+        readonly expiresAt: number;
+      }): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const failed = (message: string) =>
+            Effect.gen(function* () {
+              yield* logs.write({ level: "warn", source: "agent", message: `sign-in to ${input.server} failed: ${message}` });
+              yield* publish({ server: input.server, ok: false, error: message });
+            });
+          let intervalMs = input.intervalMs;
+          while (Date.now() < input.expiresAt) {
+            yield* Effect.sleep(intervalMs);
+            const polled = yield* Effect.result(
+              pollDeviceToken({ baseUrl: input.server, clientId: CLI_CLIENT_ID, deviceCode: input.deviceCode }),
+            );
+            if (polled._tag === "Failure") return yield* failed(polled.failure.reason);
+            const result = polled.success;
+            if (result._tag === "pending") continue;
+            if (result._tag === "slow_down") {
+              intervalMs += 5_000;
+              continue;
+            }
+            if (result._tag === "failed") return yield* failed(result.message);
+            const account = yield* Effect.result(
+              fetchCloudAccount({ baseUrl: input.server, accessToken: result.tokens.access_token }),
+            );
+            if (account._tag === "Failure") return yield* failed(account.failure.reason);
+            const now = Date.now();
+            const stored = yield* Effect.result(storeSession(input.server, {
+              accessToken: result.tokens.access_token,
+              refreshToken: result.tokens.refresh_token,
+              accessExpiresAt: now + result.tokens.expires_in * 1000,
+              refreshExpiresAt: now + REFRESH_TOKEN_TTL_SECONDS * 1000,
+              scopes: result.tokens.scope.split(/\s+/).filter((entry) => entry !== ""),
+              user: {
+                id: account.success.id,
+                issuer: input.server,
+                name: account.success.displayName,
+                username: account.success.login,
+              },
+              signedInAt: now,
+            }));
+            if (stored._tag === "Failure") return yield* failed(stored.failure.message);
+            const who = account.success.login || account.success.displayName || account.success.id;
+            yield* logs.write({ level: "info", source: "agent", message: `signed in to ${input.server} as ${who}` });
+            yield* publish({ server: input.server, ok: true });
+            return;
+          }
+          yield* failed("The sign-in code expired; start again");
+        });
+
       const beginSignIn = (server?: string) =>
         Effect.gen(function* () {
           const target = yield* resolve(server);
-          const base = yield* Ref.get(callbackBase);
-          if (base === undefined)
-            return yield* Effect.fail(agentError("internal", "The service is not listening for sign-in callbacks yet"));
-          // A server without sign-in answers its old machine-token 401; say so before opening a browser.
-          const probe = yield* Effect.tryPromise({
-            try: () => fetch(target + SHARE_AUTH_LOGIN_PATH, { redirect: "manual", signal: AbortSignal.timeout(10_000) }),
-            catch: (cause) => agentError("upstream", "Could not reach the share server " + target + ": " + errorText(cause)),
-          });
-          if (probe.status === 401) return yield* Effect.fail(outdated(target));
-          const state = randomUrlToken();
-          const verifier = randomUrlToken();
-          const now = Date.now();
-          const expiresAt = now + SIGN_IN_TTL_MS;
-          yield* Ref.update(pending, (current) => {
-            const next = new Map([...current].filter(([, entry]) => entry.expiresAt > now));
-            next.set(state, { server: target, verifier, expiresAt });
-            return next;
-          });
-          const query = new URLSearchParams({
-            redirect_uri: base + SHARE_AUTH_CALLBACK_ROUTE,
-            state,
-            code_challenge: yield* Effect.promise(() => s256(verifier)),
-            code_challenge_method: "S256",
-          });
-          return { server: target, url: target + SHARE_AUTH_LOGIN_PATH + "?" + query.toString(), expiresAt };
-        });
-
-      const completeSignIn = (query: URLSearchParams) =>
-        Effect.gen(function* () {
-          const state = query.get("state") ?? "";
-          const entry = (yield* Ref.get(pending)).get(state);
-          if (entry === undefined || entry.expiresAt <= Date.now())
-            return { ok: false, message: "This sign-in has expired or was already used. Start again from Ballast." };
-          yield* Ref.update(pending, (current) => {
-            const next = new Map(current);
-            next.delete(state);
-            return next;
-          });
-          const failed = (message: string) =>
-            Effect.gen(function* () {
-              yield* logs.write({ level: "warn", source: "agent", message: `sign-in to ${entry.server} failed: ${message}` });
-              yield* publish({ server: entry.server, ok: false, error: message });
-              return { ok: false, message };
-            });
-          const error = query.get("error");
-          if (error !== null)
-            return yield* failed(error === "access_denied" ? "Sign-in was cancelled" : query.get("error_description") ?? error);
-          const code = query.get("code");
-          if (code === null) return yield* failed("The share server sent no sign-in code");
-          const exchanged = yield* Effect.result(
-            request(entry.server, ShareAuthTokenResponse, "POST", SHARE_AUTH_TOKEN_PATH, {
-              code,
-              codeVerifier: entry.verifier,
-              deviceName: machineName(),
-            }, undefined),
-          );
-          if (exchanged._tag === "Failure")
-            return yield* failed(
-              exchanged.failure.status === 401 ? outdated(entry.server).message : exchanged.failure.message,
-            );
-          const { token, user } = exchanged.success.value;
-          const current = yield* Ref.get(stored);
-          const saved = yield* Effect.result(
-            save({ ...current, sessions: { ...current.sessions, [entry.server]: { token, user, signedInAt: Date.now() } } }),
-          );
-          if (saved._tag === "Failure") return yield* failed(saved.failure.message);
-          const who = user.username ?? user.name ?? user.id;
-          yield* logs.write({ level: "info", source: "agent", message: `signed in to ${entry.server} as ${who}` });
-          yield* publish({ server: entry.server, ok: true });
-          return { ok: true, message: `Signed in to Ballast sharing as ${who}. You can close this tab.` };
+          const previous = (yield* Ref.get(signInFibers)).get(target);
+          if (previous !== undefined) yield* Fiber.interrupt(previous);
+          const started = yield* beginDeviceAuthorization({
+            baseUrl: target,
+            clientId: CLI_CLIENT_ID,
+            scope: SHARES_SCOPE + " " + OFFLINE_SCOPE,
+            machineName: machineName(),
+            platform: process.platform,
+          }).pipe(Effect.mapError((error) => agentError("upstream", error.reason)));
+          const expiresAt = Date.now() + started.expires_in * 1000;
+          const fiber = yield* pollSignIn({
+            server: target,
+            deviceCode: started.device_code,
+            intervalMs: started.interval * 1000,
+            expiresAt,
+          }).pipe(Effect.forkIn(scope));
+          yield* Ref.update(signInFibers, (current) => new Map(current).set(target, fiber));
+          return {
+            server: target,
+            userCode: started.user_code,
+            verificationUri: started.verification_uri,
+            verificationUriComplete: started.verification_uri_complete,
+            expiresAt,
+            interval: started.interval,
+          };
         });
 
       const signOut = (server: string) =>
@@ -374,9 +404,7 @@ export const ShareServersLive = (options: {
           const target = yield* resolve(server);
           const session = (yield* Ref.get(stored)).sessions[target];
           if (session !== undefined)
-            yield* request(target, Schema.Unknown, "POST", SHARE_AUTH_LOGOUT_PATH, undefined, session.token).pipe(
-              Effect.ignore,
-            );
+            yield* revokeCloudToken({ baseUrl: target, token: session.refreshToken }).pipe(Effect.ignore);
           yield* forget(target);
           return yield* status;
         });
@@ -402,21 +430,26 @@ export const ShareServersLive = (options: {
         body?: unknown,
       ): Effect.Effect<A, AgentError> =>
         Effect.gen(function* () {
-          const session = (yield* Ref.get(stored)).sessions[server];
+          let session = (yield* Ref.get(stored)).sessions[server];
           if (session === undefined)
             return yield* Effect.fail(
               agentError("unauthorized", `Sign in to ${server} to publish projects (ballast shares login --server ${server})`),
             );
-          return yield* request(server, schema, method, route, body, session.token).pipe(
+          if (session.accessExpiresAt - Date.now() <= ACCESS_MARGIN_MS) {
+            const refreshed = yield* refresh(server, session);
+            if (refreshed === undefined)
+              return yield* Effect.fail(agentError("unauthorized", `Your session with ${server} ended; sign in again`));
+            session = refreshed;
+          }
+          const first = yield* Effect.result(request(server, schema, method, route, body, session.accessToken));
+          if (first._tag === "Success") return first.success.value;
+          if (first.failure.status !== 401) return yield* Effect.fail(withoutStatus(first.failure));
+          const refreshed = yield* refresh(server, session);
+          if (refreshed === undefined)
+            return yield* Effect.fail(agentError("unauthorized", `Your session with ${server} ended; sign in again`));
+          return yield* request(server, schema, method, route, body, refreshed.accessToken).pipe(
             Effect.map((response) => response.value),
-            Effect.catch((error) =>
-              error.status === 401
-                ? Effect.andThen(
-                    forget(server),
-                    Effect.fail(agentError("unauthorized", `Your session with ${server} ended; sign in again`)),
-                  )
-                : Effect.fail(withoutStatus(error)),
-            ),
+            Effect.mapError(withoutStatus),
           );
         });
 
@@ -424,20 +457,15 @@ export const ShareServersLive = (options: {
         status,
         resolve,
         beginSignIn,
-        completeSignIn,
         signOut,
         setDefault,
         fetchPublic: (server, schema, route) =>
           request(server, schema, "GET", route, undefined, undefined).pipe(
             Effect.map((response) => response.value),
-            // These routes take no credentials; a 401 means the server predates them.
-            Effect.mapError((error) =>
-              error.status === 401 ? outdated(server) : withoutStatus(error),
-            ),
+            Effect.mapError(withoutStatus),
           ),
         isSignedIn: (server) => Effect.map(Ref.get(stored), (current) => current.sessions[server] !== undefined),
         call,
-        setCallbackBase: (base) => Ref.set(callbackBase, base),
       });
     }),
   );

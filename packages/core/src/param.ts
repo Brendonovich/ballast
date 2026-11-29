@@ -34,7 +34,7 @@ export interface ParamOptions<A extends ParamDefault> {
   readonly title?: string;
   /** Help text shown by the UI. */
   readonly description?: string;
-  /** Source of dynamic options, e.g. the live OBS scene list. */
+  /** Source of dynamic options, for example live choices from a connection. */
   readonly options?: ParamOptionSource;
   readonly default?: A;
 }
@@ -179,7 +179,7 @@ export const boolean = (
 
 /**
  * A multi-select list of strings. `options` uses the same dynamic source as
- * `Param.string` (for example `OBS.scenes(obs)`); the UI renders a
+ * `Param.string` (for example `Integration.options(connection)`); the UI renders a
  * multi-picker and the value remains schema-typed as `readonly string[]`.
  */
 export const strings = (

@@ -92,27 +92,29 @@ then the same test) → `sign-windows-setup`. Then `publish` (both platforms in 
 
 The `ballast` CLI is a self-contained service distribution: the bundled CLI (`main.mjs`), the
 planner worker, the web UI, runtime dependencies and `tsgo` for project typechecking. There is no
-npm publish. `.github/workflows/cli.yml` packages it for **Linux x64** and **macOS arm64** and
-publishes it to the same release service, as artifact `cli` (separate from `desktop`, so the two
-release on their own schedules).
+npm publish. `.github/workflows/cli.yml` packages it for **Linux x64**, **macOS arm64** and
+**Windows x64** and publishes it to the same release service, as artifact `cli` (separate from
+`desktop`, so the two release on their own schedules).
 
 | Trigger | Channel | Version | Published |
 | --- | --- | --- | --- |
-| Pull request | none | `0.0.0-pr-<run>` | no. Builds both targets. |
+| Pull request | none | `0.0.0-pr-<run>` | no. Builds all three targets. |
 | Push to `dev` | `dev` | `0.0.0-dev-<run>` | `ballast/cli/dev` |
 | Dispatch on `dev` with `version: X.Y.Z` | `stable` | `X.Y.Z` | `ballast/cli/stable` |
 | Dispatch on `dev` without a version | `dev` | `0.0.0-dev-<run>` | `ballast/cli/dev` |
 
 `pnpm --filter @ballast/cli build:cli` (or
 `node apps/cli/scripts/build-cli.mjs --out <dir>`) builds one archive locally:
-`ballast-cli-<version>-<target>.tar.gz` (currently about 35 MiB). `BALLAST_VERSION` stamps the
-version; without it the build hashes the service stage.
+`ballast-cli-<version>-<target>.tar.gz` on Linux and macOS, `ballast-cli-<version>-windows-x64.zip`
+on Windows (currently about 35 MiB). `BALLAST_VERSION` stamps the version; without it the build
+hashes the service stage.
 
 Download links that always point at a channel's current build:
 
 ```sh
 curl -fL "$RELEASE/ballast/cli/dev/linux-x64"          -o ballast-cli.tar.gz
 curl -fL "$RELEASE/ballast/cli/stable/macos-arm64"     -o ballast-cli.tar.gz
+curl -fL "$RELEASE/ballast/cli/dev/windows-x64"        -o ballast-cli.zip
 ```
 
 They redirect to the current archive; `$RELEASE/ballast/cli/<channel>.json` is its manifest. To
@@ -125,9 +127,38 @@ ballast-cli/install.sh
 # BALLAST_PREFIX=/opt/ballast ./install.sh changes the prefix
 ```
 
+On Windows (`tar` is Windows' bsdtar; it extracts the paths past MAX_PATH that the stage contains,
+where Explorer and Expand-Archive may not):
+
+```powershell
+$RELEASE = "https://ballast-release.brendonovich.workers.dev/release"
+curl.exe -fL "$RELEASE/ballast/cli/dev/windows-x64" -o ballast-cli.zip
+New-Item -ItemType Directory -Force ballast-cli | Out-Null
+tar -xf ballast-cli.zip -C ballast-cli --strip-components=1
+ballast-cli\install.cmd
+# installs %LOCALAPPDATA%\ballast-cli\<version>, writes %LOCALAPPDATA%\ballast-cli\bin\ballast.cmd
+# and adds that bin directory to the user PATH (open a new terminal afterwards)
+# -Prefix <dir> or BALLAST_PREFIX changes the prefix
+```
+
 Then `ballast service start`, `ballast projects create <name>` and `ballast projects start <id>`;
-the web UI is at the `http://127.0.0.1:<port>` in `ballast status`. Releases are downloaded
-whole: there is no CLI self-updater yet, so install a new build to update.
+the web UI is at the `http://127.0.0.1:<port>` in `ballast status`.
+
+Release builds stamp `release.json` (`{ app: "ballast", artifact: "cli", channel, origin }`)
+from `BALLAST_CHANNEL` and `BALLAST_RELEASE_ORIGIN`. `ballast upgrade` reads it, downloads the
+current release for this channel and target, checks its size and SHA-256 against the manifest,
+runs the archive's `install.sh` (on Windows, its `install.ps1`) into the same prefix, and stops
+the running service so the next command starts the new build. Local builds have no stamp and refuse to upgrade themselves.
+
+```sh
+ballast upgrade                      # current release on this build's channel
+ballast upgrade --channel dev        # override the channel
+ballast upgrade --release <url>      # override the release service (rehearsals)
+```
+
+`BALLAST_PREFIX` overrides the install prefix detected from the installation layout. The command
+does not install the CLI on a machine without a release layout; use the archive's `install.sh`
+(`install.cmd` on Windows) first.
 
 The release service registry (`apps/release/registry/ballast.json`) allows
 `.github/workflows/cli.yml` and the `cli` artifact; changing either needs a

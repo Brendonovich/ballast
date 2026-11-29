@@ -186,7 +186,7 @@ export {
 } from "./request.ts";
 export type { RequestRef, RequestSpec, RequestClient, RequestHostService } from "./request.ts";
 export { Connection, toConnectionManifest } from "./connection.ts";
-export type { ConnectionRef, ConnectionSpec } from "./connection.ts";
+export type { ConnectionOptions, ConnectionRef, ConnectionSpec } from "./connection.ts";
 export * as Param from "./param.ts";
 export { ParamReadDuringInitError } from "./param.ts";
 export * as Timer from "./timer.ts";

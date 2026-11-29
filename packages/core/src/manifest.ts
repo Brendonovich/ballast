@@ -60,10 +60,10 @@ export type OnStale = Schema.Schema.Type<typeof OnStaleSchema>;
 /**
  * A transport-specific subscription condition value.
  *
- * A literal string is sent to the provider as-is (for example an EventSub
- * `reward_id`). `{ slot }` refers to the identity of another connection slot
- * from the same integration; the agent resolves it (for Twitch, to the
- * account's user id) when it creates the subscription.
+ * A literal string is sent to the provider as-is (for example a provider
+ * reward id). `{ slot }` refers to the identity of another connection slot
+ * from the same integration; the agent resolves it to the account's provider
+ * identity when it creates the subscription.
  */
 export const TopicConditionValueSchema = Schema.Union([
   Schema.String,
@@ -88,8 +88,8 @@ export const TopicManifestSchema = Schema.Struct({
   onStale: OnStaleSchema,
   maxAgeMs: Schema.Number,
   /**
-   * Extra parameters the transport needs to create the subscription, such as
-   * Twitch EventSub conditions. Values that depend on the account identity use
+   * Extra parameters the transport needs to create the subscription. Values that
+   * depend on the account identity use
    * `{ slot }` instead of a user id, so planning never needs a live account.
    */
   condition: Schema.optional(TopicConditionSchema),

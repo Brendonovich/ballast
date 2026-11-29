@@ -12,13 +12,14 @@
   },
   "dependencies": {
     "@babel/core": "7.29.13",
-    "solid-js": "2.0.3",
     "@ballast/core": "workspace:*",
+    "@ballast/integration-sdk": "workspace:*",
+    "@solidjs/babel-plugin": "2.0.2",
+    "@solidjs/web": "2.0.3",
     "effect": "catalog:",
     "rolldown": "catalog:",
-    "source-map-js": "1.2.4",
-    "@solidjs/web": "2.0.3",
-    "@solidjs/babel-plugin": "2.0.2"
+    "solid-js": "2.0.3",
+    "source-map-js": "1.2.4"
   },
   "devDependencies": {
     "@ballast/workflow": "workspace:*",

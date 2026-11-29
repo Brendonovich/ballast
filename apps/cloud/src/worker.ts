@@ -130,8 +130,8 @@ export default BallastCloudWorker.make(
           );
           if (Result.isFailure(machine))
             return textResponse(machine.failure.status, machine.failure.message);
-          if (machine.success.id !== machineId)
-            return textResponse(403, "Machine token does not match this relay");
+          if (machine.success.machineId !== machineId)
+            return textResponse(403, "Access token does not match this relay");
           return yield* relay.getByName(machineId).fetch(request);
         }
 

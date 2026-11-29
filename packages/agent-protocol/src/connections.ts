@@ -64,6 +64,8 @@ export type ConnectionAccount = typeof ConnectionAccount.Type;
 export const ConnectionSummary = Schema.Struct({
   id: Schema.String,
   integration: Schema.String,
+  /** The connection slot this instance serves, for example "main". */
+  slot: Schema.optionalKey(Schema.String),
   /** The integration's display name, for example "OBS Studio". */
   title: Schema.String,
   /** The user-facing name of this connection, for example "Main OBS". */
@@ -162,148 +164,6 @@ export const ListConnectionsResponse = Schema.Struct({
 });
 export type ListConnectionsResponse = typeof ListConnectionsResponse.Type;
 
-/** Field values shared by the mock and, later, integration descriptors. */
-export const obsFields: ReadonlyArray<ConnectionField> = [
-  {
-    key: "url",
-    label: "WebSocket URL",
-    kind: "url",
-    required: true,
-    placeholder: "ws://127.0.0.1:4455",
-  },
-  {
-    key: "password",
-    label: "Password",
-    kind: "secret",
-    required: false,
-    description: "Stored in Ballast's data directory with 0600 file permissions.",
-  },
-];
-
-const textField = (
-  key: string,
-  label: string,
-  description?: string,
-): ConnectionField => ({
-  key,
-  label,
-  kind: "text",
-  required: false,
-  ...(description === undefined ? {} : { description }),
-});
-
-const secretField = (
-  key: string,
-  label: string,
-  description?: string,
-): ConnectionField => ({
-  key,
-  label,
-  kind: "secret",
-  required: false,
-  ...(description === undefined ? {} : { description }),
-});
-
-const selectField = (
-  key: string,
-  label: string,
-  options: ReadonlyArray<string>,
-  description?: string,
-): ConnectionField => ({
-  key,
-  label,
-  kind: "select",
-  required: false,
-  options: [...options],
-  ...(description === undefined ? {} : { description }),
-});
-
-export const twitchFields: ReadonlyArray<ConnectionField> = [
-  {
-    key: "clientId",
-    label: "Client ID",
-    kind: "text",
-    required: false,
-    description: "From your Twitch application; used in local-app mode.",
-  },
-  {
-    key: "clientSecret",
-    label: "Client secret",
-    kind: "secret",
-    required: false,
-    description: "Only used in local-app mode. Never leaves this machine.",
-  },
-  textField(
-    "connection",
-    "Cloud connection",
-    "Cloud Twitch connection id or login, for cloud mode.",
-  ),
-];
-
-export const vtsFields: ReadonlyArray<ConnectionField> = [
-  textField("url", "WebSocket URL", "Defaults to ws://127.0.0.1:8001."),
-  textField("pluginName", "Plugin name", "Shown in the VTube Studio approval dialog."),
-  textField("pluginDeveloper", "Plugin developer"),
-  textField("pluginIcon", "Plugin icon (base64, 128x128)"),
-];
-
-export const keyboardFields: ReadonlyArray<ConnectionField> = [
-  selectField(
-    "permission",
-    "macOS permission",
-    ["unknown", "granted", "denied"],
-    "Provided by the shell where it can query Accessibility.",
-  ),
-];
-
-export const midiFields: ReadonlyArray<ConnectionField> = [
-  textField("input", "Input port", "Leave empty when the script only sends MIDI."),
-  textField("output", "Output port", "Default output for send requests."),
-];
-
-export const websocketClientFields: ReadonlyArray<ConnectionField> = [
-  {
-    key: "url",
-    label: "URL",
-    kind: "url",
-    required: true,
-    placeholder: "ws://127.0.0.1:8080",
-  },
-];
-
-export const websocketServerFields: ReadonlyArray<ConnectionField> = [
-  {
-    key: "port",
-    label: "Port",
-    kind: "text",
-    required: false,
-    placeholder: "8080",
-    description:
-      "Used by scripts that do not declare a port; a script's declared port wins.",
-  },
-];
-
-export const httpFields: ReadonlyArray<ConnectionField> = [
-  selectField("webhookTransport", "Webhook transport", ["local", "cloud"]),
-  textField("webhookHookId", "Cloud hook id", "Optional stable id; generated from the slot otherwise."),
-  textField("webhookHost", "Webhook host", "Defaults to 127.0.0.1."),
-  textField("webhookPort", "Webhook port", "Defaults to 8787."),
-  textField("webhookPath", "Webhook path", "Defaults to /hooks/<slot>."),
-  selectField("webhookVerification", "Webhook verification", [
-    "none",
-    "shared-secret",
-    "hmac-sha256",
-  ]),
-  textField("webhookHeader", "Verification header"),
-  secretField("webhookSecret", "Verification secret"),
-  textField("webhookTimestampHeader", "Timestamp header"),
-  textField("webhookTolerance", "Timestamp tolerance (seconds)"),
-  textField("webhookResponseStatus", "Static response status"),
-  textField("webhookResponseBody", "Static response body"),
-  textField("webhookMaxAgeMs", "Max event age (ms)"),
-  selectField("webhookOnStale", "Stale events", ["drop", "deliver"]),
-];
-
 /** One integration kind available to the Add connection dialog. */
 export const ConnectionIntegration = Schema.Struct({
   integration: Schema.String,
@@ -318,112 +178,16 @@ export const ConnectionIntegration = Schema.Struct({
 });
 export type ConnectionIntegration = typeof ConnectionIntegration.Type;
 
-
-
-export const fakeFields: ReadonlyArray<ConnectionField> = [
-  {
-    key: "prefix",
-    label: "Prefix",
-    kind: "text",
-    required: false,
-    placeholder: ">",
-  },
-];
-
 /**
- * The port Ballast tells users to register in the Twitch developer console.
- * Twitch requires an exact redirect URI match, so this must stay stable unless
- * BALLAST_TWITCH_CALLBACK_PORT overrides it.
+ * Host environment a descriptor may read, for example to derive an OAuth
+ * redirect URL from a port override. Descriptors stay pure data otherwise.
  */
-export const DEFAULT_TWITCH_CALLBACK_PORT = 17345;
+export type IntegrationEnvironment = Readonly<Record<string, string | undefined>>;
 
-/** The source of truth for connection form fields and supported modes. */
-export const connectionIntegrations: ReadonlyArray<ConnectionIntegration> = [
-  {
-    integration: "obs",
-    title: "OBS Studio",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: obsFields,
-    description:
-      "OBS WebSocket 5.x: scenes, sources, filters, transitions, recording and streaming.",
-  },
-  {
-    integration: "twitch",
-    title: "Twitch",
-    location: "either",
-    modes: ["auto", "local-app", "cloud"],
-    requiresAuth: true,
-    fields: twitchFields,
-    description:
-      "A Twitch account through the Ballast cloud relay or your own Twitch application.",
-    redirectUrl: `http://localhost:${DEFAULT_TWITCH_CALLBACK_PORT}/callback`,
-  },
-  {
-    integration: "fake",
-    title: "Fake",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: fakeFields,
-    description: "Deterministic in-process test integration.",
-  },
-  {
-    integration: "vts",
-    title: "VTube Studio",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: vtsFields,
-    description: "VTube Studio plugin approval, hotkeys and model parameters.",
-  },
-  {
-    integration: "keyboard",
-    title: "Keyboard",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: keyboardFields,
-    description: "Global macOS keyboard input through Accessibility.",
-  },
-  {
-    integration: "midi",
-    title: "MIDI",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: midiFields,
-    description: "MIDI input/output ports for note, control and program messages.",
-  },
-  {
-    integration: "websocket-client",
-    title: "WebSocket client",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: websocketClientFields,
-    description: "Connects out to a WebSocket server.",
-  },
-  {
-    integration: "websocket-server",
-    title: "WebSocket server",
-    location: "local",
-    modes: ["local-app"],
-    requiresAuth: false,
-    fields: websocketServerFields,
-    description: "Accepts local WebSocket clients on a port.",
-  },
-  {
-    integration: "http",
-    title: "HTTP webhooks",
-    location: "either",
-    modes: ["auto", "local-app", "cloud"],
-    requiresAuth: false,
-    fields: httpFields,
-    description: "Verified local or cloud webhooks; outbound HTTP uses Effect's HttpClient.",
-  },
-];
+/** One integration package's contribution to the connection catalog. */
+export type ConnectionIntegrationFactory = (
+  env: IntegrationEnvironment,
+) => ReadonlyArray<ConnectionIntegration>;
 
 export const ListIntegrationsResponse = Schema.Struct({
   integrations: Schema.Array(ConnectionIntegration),

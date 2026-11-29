@@ -16,6 +16,24 @@ pnpm --filter @ballast/cli serve --port 0 --dev
 `service.json`. When none is running, those commands start one in the background first (except
 `ballast status`, and not when `BALLAST_SERVICE_URL` is set).
 
+## Upgrades
+
+Release builds stamp `release.json` with their channel and release service. `ballast upgrade`
+downloads the current build for this platform and channel, verifies the archive against the
+release manifest, runs its installer (`install.sh`, or `install.ps1` on Windows) into the same
+prefix, and stops the running service so the next command starts the new build. Local builds
+have no stamp and refuse to update themselves.
+
+```bash
+ballast upgrade                    # current release on this build's channel
+ballast upgrade --channel dev      # override the channel
+ballast upgrade --release <url>    # override the release service
+ballast upgrade --force            # reinstall the current version
+```
+
+For a build without a stamp, pass `--release <url>` and set `BALLAST_PREFIX` to the prefix to
+install into.
+
 ## Background service
 
 ```bash
@@ -90,9 +108,9 @@ main.mjs           bundled `ballast` CLI (`main.mjs serve` runs the service)
 plan-worker.mjs    bundled planner worker (main.mjs points at it)
 web/               copy of apps/web/dist, or a placeholder page
 version.json       { "version": "..." }
-node_modules/      effect, ws, rolldown + native binding, uiohook-napi and
-                   @julusian/midi (with prebuilds), and @ballast/* source used
-                   by runtime script bundling and the plan worker
+node_modules/      service dependencies, each discovered integration's npm
+                   dependency closure, and @ballast/* source used by runtime
+                   script bundling and the plan worker
 ```
 
 ### CLI package for releases
@@ -118,10 +136,10 @@ The native `rolldown` package is deliberately external to the bundle and copied 
 ## Shell permissions and approvals
 
 The desktop shell owns macOS Accessibility (`systemPreferences.isTrustedAccessibilityClient`) and
-reports it with `ReportShellPermission`; `GetHealth.permissions.accessibility` and the keyboard
-connection's `approval` reflect it. VTube Studio's Allow dialog uses the same
-`ConnectionSummary.approval` flag with `kind: "vtuber-studio"` and leaves the status `connecting`
-rather than `reauth-required`.
+reports it with `ReportShellPermission`; `GetHealth.permissions.accessibility` and each affected
+connection's `approval` reflect it. Integrations with their own approval prompts use the same
+`ConnectionSummary.approval` flag and can leave the status `connecting` rather than
+`reauth-required`.
 
 The desktop main process uses Node's global WebSocket, so it authenticates the RPC upgrade with
 `/rpc?token=...`; the CLI continues to use `Authorization: Bearer`. `/health` stays

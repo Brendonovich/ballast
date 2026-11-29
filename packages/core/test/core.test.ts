@@ -68,24 +68,24 @@ describe("@ballast/core plan phase", () => {
 
       const script = Effect.gen(function* () {
           yield* Ballast.Param.string("prefix", { title: "Prefix", default: ">" });
-          const connection = yield* Ballast.Connection<"fake">({
-            integration: "fake",
+          const connection = yield* Ballast.Connection<"example">({
+            integration: "example",
             slot: "main",
             location: "local",
           });
           yield* Ballast.Request<{ text: string }, { text: string }>({
-            integration: "fake",
+            integration: "example",
             slot: connection.slot,
-            request: "fake/echo",
-            scopes: ["fake:write"],
+            request: "example/echo",
+            scopes: ["example:write"],
           });
-          const tick = Ballast.Topic<{ n: number }, "fake">({
-            integration: "fake",
-            topic: "fake/tick",
-            scopes: ["fake:read"],
+          const tick = Ballast.Topic<{ n: number }, "example">({
+            integration: "example",
+            topic: "example/tick",
+            scopes: ["example:read"],
           });
           yield* tick.subscribe("tick", connection, () => Effect.void);
-          expect(tick.key(connection)).toBe("fake/main/fake/tick");
+          expect(tick.key(connection)).toBe("example/main/example/tick");
         });
 
       yield* Ballast.providePlan(Ballast.evaluateScript(script, "plan"), recorder);
@@ -94,15 +94,15 @@ describe("@ballast/core plan phase", () => {
       expect(manifest.project).toEqual({ id: "records", entry: "ballast.ts" });
       expect(manifest.params.map((param) => param.key)).toEqual(["prefix"]);
       expect(manifest.connections).toEqual([
-        { integration: "fake", slot: "main", location: "local" },
+        { integration: "example", slot: "main", location: "local" },
       ]);
       expect(manifest.topics).toEqual([
         expect.objectContaining({
-          integration: "fake",
+          integration: "example",
           slot: "main",
-          topic: "fake/tick",
+          topic: "example/tick",
           name: "tick",
-          scopes: ["fake:read"],
+          scopes: ["example:read"],
           onStale: "drop",
           maxAgeMs: 60_000,
         }),
@@ -110,10 +110,10 @@ describe("@ballast/core plan phase", () => {
       expect(manifest.topics[0]?.source).toBeDefined();
       expect(manifest.requests).toEqual([
         {
-          integration: "fake",
+          integration: "example",
           slot: "main",
-          request: "fake/echo",
-          scopes: ["fake:write"],
+          request: "example/echo",
+          scopes: ["example:write"],
         },
       ]);
     }),
@@ -126,7 +126,7 @@ describe("@ballast/core plan phase", () => {
 
       const script = Effect.gen(function* () {
           yield* Ballast.Connection({
-            integration: "obs",
+            integration: "example",
             slot: "main",
             location: "local",
             requests: ["*"],
@@ -137,7 +137,7 @@ describe("@ballast/core plan phase", () => {
 
       const manifest = yield* Ref.get(ref);
       expect(manifest.requests).toEqual([
-        { integration: "obs", slot: "main", request: "obs/*", scopes: [] },
+        { integration: "example", slot: "main", request: "example/*", scopes: [] },
       ]);
     }),
   );
@@ -150,11 +150,11 @@ describe("@ballast/core plan phase", () => {
       const script = Effect.gen(function* () {
           const host = yield* Ballast.RequestHost;
           const call = host.granted<{ text: string }, { text: string }>({
-            integration: "obs",
+            integration: "example",
             slot: "main",
-            request: "SetCurrentProgramScene",
+            request: "ExampleRequest",
             scopes: [],
-            key: "obs/main/SetCurrentProgramScene",
+            key: "example/main/ExampleRequest",
           });
           yield* call({ text: "no" });
         });
@@ -176,10 +176,10 @@ describe("@ballast/core plan phase", () => {
 
       const script = Effect.gen(function* () {
           const echo = yield* Ballast.Request<{ text: string }, { text: string }>({
-            integration: "fake",
+            integration: "example",
             slot: "main",
-            request: "fake/echo",
-            scopes: ["fake:write"],
+            request: "example/echo",
+            scopes: ["example:write"],
           });
           yield* echo({ text: "no" });
         });

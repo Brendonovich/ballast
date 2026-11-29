@@ -3,10 +3,17 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "dist/types",
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
-    "types": ["node", "vite/client"]
+    "types": [
+      "node",
+      "vite/client"
+    ]
   },
   "include": [
     "src",
@@ -18,6 +25,30 @@
   "references": [
     {
       "path": "../../packages/agent-protocol"
+    },
+    {
+      "path": "../../packages/integrations/fake"
+    },
+    {
+      "path": "../../packages/integrations/obs"
+    },
+    {
+      "path": "../../packages/integrations/twitch"
+    },
+    {
+      "path": "../../packages/integrations/vtube-studio"
+    },
+    {
+      "path": "../../packages/integrations/keyboard"
+    },
+    {
+      "path": "../../packages/integrations/midi"
+    },
+    {
+      "path": "../../packages/integrations/websocket"
+    },
+    {
+      "path": "../../packages/integrations/http"
     }
   ]
 }

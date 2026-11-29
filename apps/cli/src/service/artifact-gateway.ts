@@ -288,7 +288,7 @@ export const ArtifactGatewayLive = Layer.effect(
     let nextWorkerRequest = 1;
     const server = createServer();
     const wss = new WebSocketServer({ noServer: true });
-    // Fixed by default so a copied OBS URL survives service restarts. Tests
+    // Fixed by default so a copied browser-source URL survives service restarts. Tests
     // set BALLAST_ARTIFACT_PORT=0 for an ephemeral port.
     const configured = artifactOriginFromEnv();
     const listening = yield* Effect.callback<number>((resume) => {

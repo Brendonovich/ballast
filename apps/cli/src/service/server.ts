@@ -37,14 +37,13 @@ import { ArtifactTokensLive } from "./artifact-tokens.ts";
 import { CloudLink, CloudLinkLive } from "./cloud-link.ts";
 import { EventHistoryLive } from "./event-history.ts";
 import { ConnectionManager, ConnectionManagerLive } from "./connections.ts";
-import { devKeyboardLayer, devMidiLayer } from "./dev-input.ts";
 import { registerHttpRoutes } from "./http.ts";
 import { Lifecycle, LifecycleLive } from "./lifecycle.ts";
 import { ProjectManager, ProjectManagerLive } from "./projects.ts";
 import { ProjectRuntime, ProjectRuntimeLive } from "./project-runtime.ts";
 import { ProjectSharesLive } from "./shares.ts";
 import { ProjectDependenciesLive } from "./dependencies.ts";
-import { ShareServers, ShareServersLive } from "./share-servers.ts";
+import { ShareServersLive } from "./share-servers.ts";
 import { AgentRpcsLive } from "./rpc.ts";
 import { ensureProjectTypes } from "./scaffold.ts";
 import { ensureMcpLauncher } from "./agent-configs.ts";
@@ -134,7 +133,6 @@ const makeLayers = (
   options: ServeOptions,
   startedAt: number,
   version: string,
-  devFakeInput: boolean,
 ) => {
   const base = Layer.mergeAll(
     LogsLive,
@@ -153,9 +151,6 @@ const makeLayers = (
   }).pipe(Layer.provideMerge(events), Layer.provideMerge(base));
   const connections = ConnectionManagerLive({
     dataDir: options.dataDir,
-    ...(options.dev && devFakeInput
-      ? { keyboardLayer: devKeyboardLayer, midiLayer: devMidiLayer }
-      : {}),
   }).pipe(Layer.provideMerge(events), Layer.provideMerge(cloud));
   const stores = ProjectStoresLive;
   const projects = ProjectRuntimeLive({
@@ -225,14 +220,9 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
     const version = yield* resolveServiceVersion().pipe(
       Effect.catch(() => Effect.succeed(AGENT_VERSION)),
     );
-    const devFakeInput = yield* Config.String("BALLAST_DEV_FAKE_INPUT").pipe(
-      Config.option,
-      Effect.map((value) => Option.contains(value, "1")),
-      Effect.catch(() => Effect.succeed(false)),
-    );
     const stopLogging = yield* installLogDir(options.logDir, stdoutIsTerminal);
     yield* Effect.addFinalizer(() => stopLogging);
-    const layer = makeLayers(options, startedAt, version, devFakeInput);
+    const layer = makeLayers(options, startedAt, version);
 
     const program = Effect.gen(function* () {
       const server = yield* HttpServer.HttpServer;
@@ -253,9 +243,6 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
       const lifecycle = yield* Lifecycle;
       const router = yield* HttpRouter.HttpRouter;
       const eventRouter = yield* EventRouter;
-      const shareServers = yield* ShareServers;
-      yield* shareServers.setCallbackBase(url);
-      yield* cloud.setCallbackBase(url);
 
       // Create/repoint <dataDir>/types/current before any project is planned,
       // including projects that outlived an app update.
@@ -318,8 +305,6 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
         version,
         pid: process.pid,
         health,
-        shareSignIn: shareServers.completeSignIn,
-        pairSignIn: cloud.completePairing,
       }, lifecycle);
 
       const protocol = yield* RpcServer.makeProtocolWebsocket({ path: "/rpc" });

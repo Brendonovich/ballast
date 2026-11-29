@@ -9,14 +9,9 @@ import type { CodingAgent, ProjectAgentSetup, ProjectOpenerInfo } from "./agents
 import { CODING_AGENTS, CODING_AGENT_CONFIG_FILES } from "./agents.ts";
 import type { ArtifactUrlSummary } from "./artifacts.ts";
 import type { CloudStatus } from "./cloud.ts";
-import { cloudUnlinked } from "./cloud.ts";
+import { cloudSignedOut } from "./cloud.ts";
 import type { ConnectionSummary } from "./connections.ts";
-import {
-  connectionIntegrations,
-  fakeFields,
-  obsFields,
-  twitchFields,
-} from "./connections.ts";
+import type { ConnectionIntegration } from "./connections.ts";
 import type { AgentError, ParamValue } from "./common.ts";
 import { agentError } from "./common.ts";
 import type {
@@ -100,6 +95,8 @@ interface MockState {
 
 interface MockStoreService {
   readonly state: Ref.Ref<MockState>;
+  /** Catalog reported by ListIntegrations; injected, the protocol owns no data. */
+  readonly integrations: ReadonlyArray<ConnectionIntegration>;
   readonly changes: PubSub.PubSub<ServiceEvent>;
   readonly logEntries: PubSub.PubSub<LogEntry>;
   readonly eventRecords: PubSub.PubSub<EventRecord>;
@@ -648,7 +645,14 @@ const initialScripts = (): ReadonlyMap<string, ScriptDetail> => {
   );
 };
 
-const obsConnection = (input: {
+/** Demo field descriptors come from the injected catalog, never from the mock. */
+const demoFields = (
+  catalog: ReadonlyArray<ConnectionIntegration>,
+  integration: string,
+): ConnectionSummary["fields"] =>
+  catalog.find((entry) => entry.integration === integration)?.fields ?? [];
+
+const obsConnection = (catalog: ReadonlyArray<ConnectionIntegration>, input: {
   readonly slot: string;
   readonly label: string;
   readonly status: ConnectionSummary["status"];
@@ -663,7 +667,7 @@ const obsConnection = (input: {
   location: "local",
   mode: "auto",
   status: input.status,
-  fields: obsFields,
+  fields: demoFields(catalog, "obs"),
   values: [
     {
       key: "url",
@@ -685,7 +689,7 @@ const obsConnection = (input: {
   requiresAuth: false,
 });
 
-const twitchConnection = (input: {
+const twitchConnection = (catalog: ReadonlyArray<ConnectionIntegration>, input: {
   readonly slot: string;
   readonly label: string;
   readonly mode: ConnectionSummary["mode"];
@@ -705,7 +709,7 @@ const twitchConnection = (input: {
     location: "either",
     mode: input.mode,
     status: input.status,
-    fields: twitchFields,
+    fields: demoFields(catalog, "twitch"),
     values: [
       { key: "clientId", isSecret: false, isSet: input.mode === "local-app" },
       { key: "clientSecret", isSecret: true, isSet: input.mode === "local-app" },
@@ -737,9 +741,11 @@ const twitchConnection = (input: {
   };
 };
 
-const initialConnections = (): ReadonlyMap<string, ConnectionSummary> => {
+const initialConnections = (
+  catalog: ReadonlyArray<ConnectionIntegration> = [],
+): ReadonlyMap<string, ConnectionSummary> => {
   const entries: ReadonlyArray<ConnectionSummary> = [
-    obsConnection({
+    obsConnection(catalog, {
       slot: "main",
       label: "Main OBS",
       status: "connected",
@@ -747,13 +753,13 @@ const initialConnections = (): ReadonlyMap<string, ConnectionSummary> => {
       passwordSet: true,
       detail: "OBS 31.0.2 · 4 scenes",
     }),
-    obsConnection({
+    obsConnection(catalog, {
       slot: "secondary",
       label: "Second PC",
       status: "unconfigured",
       passwordSet: false,
     }),
-    twitchConnection({
+    twitchConnection(catalog, {
       slot: "broadcaster",
       label: "Broadcaster",
       mode: "cloud",
@@ -763,7 +769,7 @@ const initialConnections = (): ReadonlyMap<string, ConnectionSummary> => {
       granted: ["channel:read:redemptions", "user:write:chat"],
       required: ["channel:read:redemptions", "user:write:chat"],
     }),
-    twitchConnection({
+    twitchConnection(catalog, {
       slot: "bot",
       label: "Chat bot",
       mode: "local-app",
@@ -781,7 +787,7 @@ const initialConnections = (): ReadonlyMap<string, ConnectionSummary> => {
       location: "local",
       mode: "auto",
       status: "connected",
-      fields: fakeFields,
+      fields: demoFields(catalog, "fake"),
       values: [],
       scopes: { granted: ["fake:read", "fake:write"], required: [], missing: [] },
       boundBy: [{ projectId: altProject.id, slot: "main" }],
@@ -794,7 +800,7 @@ const initialConnections = (): ReadonlyMap<string, ConnectionSummary> => {
 };
 
 const linkedCloud: CloudStatus = {
-  state: "linked",
+  state: "signed-in",
   cloudUrl: "https://cloud.ballast.stream",
   account: {
     id: "44322889",
@@ -808,7 +814,8 @@ const linkedCloud: CloudStatus = {
     platform: "darwin",
   },
   relay: { connected: true, lastEventAt: base + 2 * HOUR + 5 * MINUTE, pending: 0 },
-  pairedAt: base - 20 * HOUR,
+  token: { expiresAt: base + 2 * HOUR + 10 * MINUTE, scopes: ["machine", "offline_access"] },
+  signedInAt: base - 20 * HOUR,
 };
 
 const initialLogs = (): ReadonlyArray<LogEntry> => [
@@ -1072,7 +1079,7 @@ const mainArtifactUrl: ArtifactUrlSummary = {
   url: "http://127.0.0.1:49490/a/mock-read-token/dashboard/index.html",
 };
 
-const initialState = (): MockState => ({
+const initialState = (catalog: ReadonlyArray<ConnectionIntegration> = []): MockState => ({
   info: {
     name: "ballast-agent",
     version: "0.1.0-mock",
@@ -1110,7 +1117,7 @@ const initialState = (): MockState => ({
     scriptKey(altProject.id, "scripts/tick-echo.ts"),
     scriptKey(altProject.id, "scripts/scene-rotation.ts"),
   ],
-  connections: initialConnections(),
+  connections: initialConnections(catalog),
   connectionOrder: ["obs/main", "obs/secondary", "twitch/broadcaster", "twitch/bot", "fake/main"],
   consents: new Map([[cheerConsent.id, cheerConsent]]),
   consentOrder: [cheerConsent.id],
@@ -1392,6 +1399,8 @@ export interface MockAgentOptions {
    * and no cloud link (`BALLAST_TEST_ONBOARDING` in the web dev server).
    */
   readonly fresh?: boolean;
+  /** Integration descriptors for the demo catalog and demo connection fields. */
+  readonly integrations?: ReadonlyArray<ConnectionIntegration>;
 }
 
 /** `initialState` with nothing a new install would not have yet. */
@@ -1405,7 +1414,7 @@ const freshState = (): MockState => ({
   connectionOrder: [],
   consents: new Map(),
   consentOrder: [],
-  cloud: cloudUnlinked(),
+  cloud: cloudSignedOut(),
   logs: [],
   events: [],
   artifactUrls: new Map(),
@@ -1416,11 +1425,14 @@ export const makeMockAgentStoreLive = (options: MockAgentOptions = {}) =>
   Layer.effect(
     MockStore,
     Effect.gen(function* () {
-      const state = yield* Ref.make(options.fresh === true ? freshState() : initialState());
+      const integrations = options.integrations ?? [];
+      const state = yield* Ref.make(
+        options.fresh === true ? freshState() : initialState(integrations),
+      );
       const changes = yield* PubSub.unbounded<ServiceEvent>();
       const logEntries = yield* PubSub.unbounded<LogEntry>();
       const eventRecords = yield* PubSub.unbounded<EventRecord>();
-      return MockStore.of({ state, changes, logEntries, eventRecords });
+      return MockStore.of({ state, changes, logEntries, eventRecords, integrations });
     }),
   );
 
@@ -1679,7 +1691,14 @@ const handlers = Effect.gen(function* () {
           ],
         }));
         yield* publish(store, [{ _tag: "share-servers", status, signIn: { server, ok: true } }]);
-        return { server, url: server + "/api/shares/auth/login", expiresAt: Date.now() + 10 * MINUTE };
+        return {
+          server,
+          userCode: "ABCD-EFGH",
+          verificationUri: server + "/oauth2/device",
+          verificationUriComplete: server + "/oauth2/device?user_code=ABCD-EFGH",
+          expiresAt: Date.now() + 10 * MINUTE,
+          interval: 2,
+        };
       }),
 
     SignOutShareServer: ({ server }: { readonly server: string }) =>
@@ -2372,7 +2391,7 @@ const handlers = Effect.gen(function* () {
     CancelTimer: () => Effect.succeed({ cancelled: false }),
 
     ListIntegrations: () =>
-      Effect.succeed({ integrations: connectionIntegrations }),
+      Effect.succeed({ integrations: store.integrations }),
 
     ListConnections: () =>
       Effect.map(Ref.get(store.state), (state) => ({
@@ -2651,13 +2670,13 @@ const handlers = Effect.gen(function* () {
         }),
       })),
 
-    BeginCloudPairing: ({ machineName }: { readonly machineName: string }) =>
+    BeginCloudLogin: ({ machineName }: { readonly machineName: string }) =>
       Effect.gen(function* () {
         const state = yield* Ref.get(store.state);
-        // The real service finishes on its loopback callback; the mock links
-        // immediately so the web UI has something to show.
+        // The real service polls the cloud; the mock signs in immediately so
+        // the web UI has something to show.
         const cloud: CloudStatus = {
-          state: "linked",
+          state: "signed-in",
           cloudUrl: "https://cloud.ballast.stream",
           account: {
             id: "usr_mock",
@@ -2671,7 +2690,8 @@ const handlers = Effect.gen(function* () {
             platform: "darwin",
           },
           relay: { connected: true, pending: 0 },
-          pairedAt: Date.now(),
+          token: { expiresAt: Date.now() + 15 * 60_000, scopes: ["machine", "offline_access"] },
+          signedInAt: Date.now(),
         };
         yield* Ref.set(store.state, { ...state, cloud });
         yield* appendLog(store, {
@@ -2681,21 +2701,23 @@ const handlers = Effect.gen(function* () {
         });
         yield* publish(store, [{ _tag: "cloud", cloud }]);
         return {
-          url: "https://cloud.ballast.stream/api/pairing/login",
+          userCode: "ABCD-EFGH",
+          verificationUri: "https://cloud.ballast.stream/oauth2/device",
+          verificationUriComplete: "https://cloud.ballast.stream/oauth2/device?user_code=ABCD-EFGH",
           expiresAt: Date.now() + 10 * MINUTE,
-          instructions: "Sign in with Anomaly in your browser to pair this machine.",
+          interval: 2,
         };
       }),
 
-    UnpairCloud: () =>
+    SignOutCloud: () =>
       Effect.gen(function* () {
         const state = yield* Ref.get(store.state);
-        const cloud = cloudUnlinked();
+        const cloud = cloudSignedOut();
         yield* Ref.set(store.state, { ...state, cloud });
         yield* appendLog(store, {
           level: "info",
           source: "cloud",
-          message: "cloud pairing removed",
+          message: "signed out of the cloud",
         });
         yield* publish(store, [{ _tag: "cloud", cloud }]);
         return cloud;

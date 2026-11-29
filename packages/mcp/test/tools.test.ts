@@ -62,7 +62,7 @@ const health: HealthStatus = {
     error: 0,
   },
   connections: { total: 0, connected: 0, error: 0 },
-  cloud: "unlinked",
+  cloud: "signed-out",
   lastLogSeq: 0,
   lastEventSeq: 0,
 };

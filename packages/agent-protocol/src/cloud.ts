@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const CloudState = Schema.Literals(["unlinked", "linking", "linked", "error"]);
+export const CloudState = Schema.Literals(["signed-out", "signing-in", "signed-in", "error"]);
 export type CloudState = typeof CloudState.Type;
 
 export const CloudAccount = Schema.Struct({
@@ -28,13 +28,20 @@ export const CloudRelay = Schema.Struct({
 });
 export type CloudRelay = typeof CloudRelay.Type;
 
+export const CloudToken = Schema.Struct({
+  expiresAt: Schema.Number,
+  scopes: Schema.Array(Schema.String),
+});
+export type CloudToken = typeof CloudToken.Type;
+
 export const CloudStatus = Schema.Struct({
   state: CloudState,
   cloudUrl: Schema.optionalKey(Schema.String),
   account: Schema.optionalKey(CloudAccount),
   machine: Schema.optionalKey(CloudMachine),
   relay: Schema.optionalKey(CloudRelay),
-  pairedAt: Schema.optionalKey(Schema.Number),
+  token: Schema.optionalKey(CloudToken),
+  signedInAt: Schema.optionalKey(Schema.Number),
   error: Schema.optionalKey(Schema.String),
 });
 export type CloudStatus = typeof CloudStatus.Type;
@@ -55,21 +62,22 @@ export const ListCloudAccountsResponse = Schema.Struct({
 });
 export type ListCloudAccountsResponse = typeof ListCloudAccountsResponse.Type;
 
-export const BeginCloudPairingRequest = Schema.Struct({
+export const BeginCloudLoginRequest = Schema.Struct({
   machineName: Schema.String,
 });
-export type BeginCloudPairingRequest = typeof BeginCloudPairingRequest.Type;
+export type BeginCloudLoginRequest = typeof BeginCloudLoginRequest.Type;
 
 /**
- * The result of asking the cloud to pair this machine. The UI opens `url` in
- * the browser, where the user signs in with Anomaly; the service receives the
- * one-time code on its loopback callback and finishes the pairing itself.
+ * A device sign-in (decision 0017): show the user code, open the verification
+ * URL on any browser, and the service polls until the cloud issues tokens.
  */
-export const CloudPairingSession = Schema.Struct({
-  url: Schema.String,
+export const CloudLoginSession = Schema.Struct({
+  userCode: Schema.String,
+  verificationUri: Schema.String,
+  verificationUriComplete: Schema.optionalKey(Schema.String),
   expiresAt: Schema.Number,
-  instructions: Schema.String,
+  interval: Schema.Number,
 });
-export type CloudPairingSession = typeof CloudPairingSession.Type;
+export type CloudLoginSession = typeof CloudLoginSession.Type;
 
-export const cloudUnlinked = (): CloudStatus => ({ state: "unlinked" });
+export const cloudSignedOut = (): CloudStatus => ({ state: "signed-out" });

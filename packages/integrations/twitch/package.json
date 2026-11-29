@@ -5,15 +5,22 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./oauth/callback-server": "./src/oauth/callback-server.ts"
+    "./oauth/callback-server": "./src/oauth/callback-server.ts",
+    "./manifest": "./src/manifest.ts",
+    "./driver": "./src/driver/index.ts"
   },
   "scripts": {
     "typecheck": "tsgo -b",
     "test": "vitest run"
   },
   "dependencies": {
+    "@ballast/agent-protocol": "workspace:*",
+    "@ballast/cloud-client": "workspace:*",
+    "@ballast/cloud-protocol": "workspace:*",
     "@ballast/core": "workspace:*",
-    "effect": "catalog:"
+    "@ballast/integration-sdk": "workspace:*",
+    "effect": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@ballast/module-obs": "workspace:*",
@@ -21,7 +28,9 @@
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
-    "vitest": "catalog:",
-    "ws": "catalog:"
+    "vitest": "catalog:"
+  },
+  "ballast": {
+    "integration": "./src/integration.ts"
   }
 }

@@ -1,9 +1,12 @@
 # Twitch integration
 
 `@ballast/module-twitch` (at `packages/integrations/twitch`) gives scripts
-Twitch accounts, typed EventSub topics and typed Helix requests. The agent owns
-the transport: the user's own Twitch app (local) or the Ballast cloud gateway.
-The script API is identical in both modes.
+Twitch accounts, typed EventSub topics and typed Helix requests. The transport
+ships in `@ballast/module-twitch/driver`: the user's own Twitch app (local) or
+the Ballast cloud gateway, plus the OAuth flow, token storage, scope
+conditions and the `ballast run` runtime. The agent loads that driver;
+`@ballast/module-twitch/manifest` holds the connection descriptor. The script
+API is identical in both modes.
 
 ```ts
 import * as Ballast from "@ballast/core";
@@ -17,7 +20,7 @@ export default Effect.gen(function* () {
     const obs = yield* OBS.Connection("main");
     const scene = yield* Ballast.Param.string("scene", { options: OBS.scenes(obs) });
 
-    yield* Twitch.ChannelPointsRedemption.subscribe(broadcaster, (event) =>
+    yield* Twitch.ChannelPointsRedemption.subscribe("reward", broadcaster, (event) =>
       Effect.gen(function* () {
         if (event.reward.title !== (yield* rewardTitle)) return;
         yield* obs.SetCurrentProgramScene({ sceneName: yield* scene });
@@ -176,7 +179,7 @@ directly.
 ### 1. Authorize
 
 ```sh
-ballast auth twitch broadcaster \
+ballast auth connection twitch broadcaster \
   --entry examples/redeem-to-scene.ts \
   --connection twitch/broadcaster=<client id> \
   --connection-secret twitch/broadcaster=<client secret>
@@ -209,7 +212,7 @@ is never written to this file.
 ballast run examples/redeem-to-scene.ts \
   --param rewardTitle=Hydrate --param scene="Scene 2" \
   --connection obs/main=ws://127.0.0.1:4455 \
-  --twitch-mode local
+  --connection-mode local
 ```
 
 The client id comes from the token file if it was stored by `ballast auth`;
@@ -230,7 +233,7 @@ slot with the stored token's scopes. When scopes are missing:
 
 - with a TTY, `ballast run` offers to re-authorize in place;
 - otherwise it exits with the missing scope list and the
-  `ballast auth twitch <slot>` command to run.
+  `ballast auth connection twitch <slot>` command to run.
 
 ### Local configuration
 
@@ -238,7 +241,7 @@ slot with the stored token's scopes. When scopes are missing:
 | --- | --- |
 | Client id | `--connection twitch/<slot>=<id>`, `BALLAST_TWITCH_<SLOT>_CLIENT_ID`, `BALLAST_TWITCH_CLIENT_ID`, token file |
 | Client secret | `--connection-secret twitch/<slot>=<secret>`, `BALLAST_TWITCH_<SLOT>_CLIENT_SECRET`, `BALLAST_TWITCH_CLIENT_SECRET` |
-| Mode | `--twitch-mode local`, `BALLAST_TWITCH_MODE`, `BALLAST_TWITCH_<SLOT>_MODE` |
+| Mode | `--connection-mode local`, `BALLAST_TWITCH_MODE`, `BALLAST_TWITCH_<SLOT>_MODE` |
 | Data dir | `BALLAST_DATA_DIR` |
 | Callback port | `--callback-port`, `BALLAST_TWITCH_CALLBACK_PORT` (default 17345) |
 | OAuth endpoints | `BALLAST_TWITCH_AUTHORIZATION_URL`, `BALLAST_TWITCH_TOKEN_URL`, `BALLAST_TWITCH_VALIDATE_URL`, `BALLAST_TWITCH_DEVICE_URL`, `BALLAST_TWITCH_REVOKE_URL` |
@@ -257,7 +260,7 @@ machine gets short-lived access tokens and relayed events.
 ballast pair --cloud https://cloud.example.com
 ballast run examples/redeem-to-scene.ts \
   --param rewardTitle=Hydrate --param scene="Scene 2" \
-  --twitch-mode cloud
+  --connection-mode cloud
 ```
 
 `ballast pair` opens Sign in with Anomaly in the browser with a loopback
@@ -289,7 +292,7 @@ One Twitch login usually has one connection, which the agent picks
 automatically. With several, bind explicitly:
 
 ```sh
-ballast run ... --twitch-mode cloud \
+ballast run ... --connection-mode cloud \
   --connection twitch/broadcaster=streamer_login
 ```
 
@@ -299,8 +302,8 @@ The value can be a cloud connection id or a login. The binding is saved in
 ### Mode selection
 
 Twitch manifests use `location: "either"`. `auto` (the default) uses the cloud
-when the machine is paired and local otherwise. `--twitch-mode local|cloud`
-forces one mode globally; `--twitch-mode twitch/broadcaster=local` forces one
+when the machine is paired and local otherwise. `--connection-mode local|cloud`
+forces one mode globally; `--connection-mode twitch/broadcaster=local` forces one
 slot. Forcing cloud without a pairing is an error; forcing local never uses the
 cloud.
 

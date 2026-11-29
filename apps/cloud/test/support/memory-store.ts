@@ -3,12 +3,12 @@ import { Effect, Option } from "effect";
 import type {
   AccountIdentityRow,
   AccountRow,
-  AccountSessionRow,
-  AuthCodeRow,
   AuthSignInRow,
   CloudStoreService,
+  DeviceAuthorizationRow,
   MachineRow,
   OAuthStateRow,
+  OAuthTokenRow,
   SubscriptionOwnerRow,
   SubscriptionRow,
   TwitchAccountRow,
@@ -26,8 +26,8 @@ export const makeMemoryStore = (): CloudStoreService => {
   const connections = new Map<string, TwitchAccountRow>();
   const machines = new Map<string, MachineRow>();
   const authSignIns = new Map<string, AuthSignInRow>();
-  const authCodes = new Map<string, AuthCodeRow>();
-  const sessions = new Map<string, AccountSessionRow>();
+  const devices = new Map<string, DeviceAuthorizationRow>();
+  const tokens = new Map<string, OAuthTokenRow>();
   const takeLive = <A extends { readonly expiresAt: number }>(map: Map<string, A>, key: string, now: number) => {
     const row = map.get(key);
     map.delete(key);
@@ -49,24 +49,73 @@ export const makeMemoryStore = (): CloudStoreService => {
   return {
     insertAuthSignIn: (row) => Effect.sync(() => void authSignIns.set(row.state, { ...row })),
     takeAuthSignIn: (state, now) => Effect.sync(() => takeLive(authSignIns, state, now)),
-    insertAuthCode: (row) => Effect.sync(() => void authCodes.set(row.codeHash, { ...row })),
-    takeAuthCode: (codeHash, now) => Effect.sync(() => takeLive(authCodes, codeHash, now)),
-    insertAccountSession: (row) => Effect.sync(() => void sessions.set(row.id, { ...row })),
-    findAccountSessionByTokenHash: (tokenHash) =>
-      Effect.sync(() =>
-        Option.fromNullishOr([...sessions.values()].find((row) => row.tokenHash === tokenHash)),
-      ),
-    touchAccountSession: (id, now) =>
+
+    insertDeviceAuthorization: (row) =>
+      Effect.sync(() => void devices.set(row.deviceCodeHash, structuredClone(row))),
+    findDeviceAuthorizationByUserCodeHash: (userCodeHash) =>
       Effect.sync(() => {
-        const row = sessions.get(id);
-        if (row !== undefined) sessions.set(id, { ...row, lastUsedAt: now });
+        const row = [...devices.values()].find((entry) => entry.userCodeHash === userCodeHash);
+        return row === undefined ? Option.none<DeviceAuthorizationRow>() : Option.some(structuredClone(row));
       }),
-    deleteAccountSession: (id) => Effect.sync(() => void sessions.delete(id)),
-    pruneAuth: (now, staleBefore) =>
+    findDeviceAuthorizationByDeviceCodeHash: (deviceCodeHash) =>
       Effect.sync(() => {
-        for (const [key, row] of authSignIns) if (row.expiresAt <= now) authSignIns.delete(key);
-        for (const [key, row] of authCodes) if (row.expiresAt <= now) authCodes.delete(key);
-        for (const [key, row] of sessions) if (row.lastUsedAt < staleBefore) sessions.delete(key);
+        const row = devices.get(deviceCodeHash);
+        return row === undefined ? Option.none<DeviceAuthorizationRow>() : Option.some(structuredClone(row));
+      }),
+    markDeviceAuthorizationPolled: (deviceCodeHash, now) =>
+      Effect.sync(() => {
+        const row = devices.get(deviceCodeHash);
+        if (row !== undefined) devices.set(deviceCodeHash, { ...row, lastPolledAt: now });
+      }),
+    approveDeviceAuthorization: (deviceCodeHash, accountId, machineId, now) =>
+      Effect.sync(() => {
+        const row = devices.get(deviceCodeHash);
+        if (row !== undefined && row.status === "pending")
+          devices.set(deviceCodeHash, {
+            ...row,
+            status: "approved",
+            accountId,
+            machineId,
+            approvedAt: now,
+          });
+      }),
+    consumeDeviceAuthorization: (deviceCodeHash) =>
+      Effect.sync(() => {
+        const row = devices.get(deviceCodeHash);
+        if (row === undefined || row.status !== "approved") return false;
+        devices.set(deviceCodeHash, { ...row, status: "consumed" });
+        return true;
+      }),
+    pruneDeviceAuthorizations: (now) =>
+      Effect.sync(() => {
+        for (const [key, row] of devices) if (row.expiresAt < now) devices.delete(key);
+      }),
+
+    insertOAuthToken: (row) => Effect.sync(() => void tokens.set(row.tokenHash, structuredClone(row))),
+    findOAuthTokenByHash: (tokenHash) =>
+      Effect.sync(() => {
+        const row = tokens.get(tokenHash);
+        return row === undefined ? Option.none<OAuthTokenRow>() : Option.some(structuredClone(row));
+      }),
+    touchOAuthToken: (id, now) =>
+      Effect.sync(() => {
+        for (const [hash, row] of tokens)
+          if (row.id === id) tokens.set(hash, { ...row, lastUsedAt: now });
+      }),
+    revokeOAuthToken: (id, now) =>
+      Effect.sync(() => {
+        for (const [hash, row] of tokens)
+          if (row.id === id && row.revokedAt === null) tokens.set(hash, { ...row, revokedAt: now });
+      }),
+    revokeOAuthTokenFamily: (familyId, now) =>
+      Effect.sync(() => {
+        for (const [hash, row] of tokens)
+          if (row.familyId === familyId && row.revokedAt === null)
+            tokens.set(hash, { ...row, revokedAt: now });
+      }),
+    pruneOAuthTokens: (now) =>
+      Effect.sync(() => {
+        for (const [hash, row] of tokens) if (row.expiresAt < now) tokens.delete(hash);
       }),
     insertOAuthState: (row) => Effect.sync(() => void oauthStates.set(row.state, { ...row })),
     takeOAuthState: (state, now) =>
@@ -211,14 +260,28 @@ export const makeMemoryStore = (): CloudStoreService => {
         }
       }),
 
-    insertMachine: (row) => Effect.sync(() => void machines.set(row.id, { ...row })),
+    upsertMachine: ({ id, accountId, name, machineKey, now }) =>
+      Effect.sync(() => {
+        const existing = [...machines.values()].find(
+          (machine) => machine.accountId === accountId && machine.machineKey === machineKey,
+        );
+        if (existing !== undefined) {
+          const updated = { ...existing, name, lastSeenAt: now };
+          machines.set(existing.id, updated);
+          return updated;
+        }
+        const row: MachineRow = {
+          id,
+          accountId,
+          name,
+          machineKey,
+          createdAt: now,
+          lastSeenAt: now,
+        };
+        machines.set(id, row);
+        return row;
+      }),
     findMachine: (id) => Effect.sync(() => Option.fromNullishOr(machines.get(id))),
-    findMachineByTokenHash: (tokenHash) =>
-      Effect.sync(() =>
-        Option.fromNullishOr(
-          [...machines.values()].find((machine) => machine.tokenHash === tokenHash),
-        ),
-      ),
     touchMachine: (id, now) =>
       Effect.sync(() => {
         const current = machines.get(id);

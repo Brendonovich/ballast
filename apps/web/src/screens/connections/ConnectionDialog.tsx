@@ -133,7 +133,7 @@ export const ConnectionDialog = (props: {
 
   createEffect(() => {
     if (activeIntegration() !== "twitch" || mode() !== "cloud") return;
-    if (store.cloud()?.state !== "linked") return;
+    if (store.cloud()?.state !== "signed-in") return;
     void store.loadCloudAccounts();
   });
 
@@ -191,7 +191,7 @@ export const ConnectionDialog = (props: {
 
   const cloudSelectionReady = (): boolean => {
     if (activeIntegration() !== "twitch" || mode() !== "cloud") return true;
-    if (store.cloud()?.state !== "linked") return false;
+    if (store.cloud()?.state !== "signed-in") return false;
     return selectedCloudAccount() !== undefined;
   };
 
@@ -575,10 +575,10 @@ export const ConnectionDialog = (props: {
         <Show when={activeIntegration() === "twitch" && mode() === "cloud"}>
           <Field label="Cloud account">
             <Show
-              when={store.cloud()?.state === "linked"}
+              when={store.cloud()?.state === "signed-in"}
               fallback={
                 <p class="text-[11px] text-warning">
-                  This machine is not linked to the Ballast cloud. Pair it under Settings → Cloud.
+                  This machine is not signed in to the Ballast cloud. Sign in under Settings → Cloud.
                 </p>
               }
             >

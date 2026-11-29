@@ -9,13 +9,31 @@
   },
   "dependencies": {
     "@ballast/agent-protocol": "workspace:*",
+    "@ballast/cli": "workspace:*",
+    "@ballast/cloud-client": "workspace:*",
     "@ballast/cloud-protocol": "workspace:*",
+    "@ballast/core": "workspace:*",
+    "@ballast/fake": "workspace:*",
+    "@ballast/integration-sdk": "workspace:*",
+    "@ballast/module-http": "workspace:*",
+    "@ballast/module-keyboard": "workspace:*",
+    "@ballast/module-midi": "workspace:*",
+    "@ballast/module-obs": "workspace:*",
+    "@ballast/module-sceneify": "workspace:*",
+    "@ballast/module-twitch": "workspace:*",
+    "@ballast/module-vtube-studio": "workspace:*",
+    "@ballast/module-websocket": "workspace:*",
+    "@ballast/planner": "workspace:*",
     "@effect/platform-node": "catalog:",
-    "effect": "catalog:"
+    "@effect/vitest": "catalog:",
+    "effect": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@sceneify/core-rewrite": "file:../../vendor/sceneify-core-rewrite",
+    "@types/ws": "catalog:"
   }
 }

@@ -53,7 +53,7 @@ export const HealthStatus = Schema.Struct({
     connected: Schema.Number,
     error: Schema.Number,
   }),
-  cloud: Schema.Literals(["unlinked", "linking", "linked", "error"]),
+  cloud: Schema.Literals(["signed-out", "signing-in", "signed-in", "error"]),
   /**
    * Shell-owned permissions. A service started by the desktop app learns these
    * through `ReportShellPermission`; a standalone `ballast serve` reports

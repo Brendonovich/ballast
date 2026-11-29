@@ -5,6 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { ArtifactHost } from "@ballast/core";
 import { rolldown } from "rolldown";
+import { discoverIntegrationsCached, resolvePackageImport } from "@ballast/integration-sdk";
+import { integrationRoots } from "./service/integrations.ts";
 import type { Plugin } from "rolldown";
 
 export class BundleError extends Data.TaggedError("BundleError")<{
@@ -28,7 +30,7 @@ const requireFromHere = createRequire(import.meta.url);
  */
 const nodeResolvePlugin: Plugin = {
   name: "ballast-node-resolve",
-  resolveId(source, importer) {
+  async resolveId(source, importer) {
     if (source.startsWith("node:") || isBuiltin(source)) {
       return { id: source, external: true };
     }
@@ -45,7 +47,10 @@ const nodeResolvePlugin: Plugin = {
     try {
       return requireFromHere.resolve(source);
     } catch {
-      return null;
+      // A project without node_modules still resolves an integration from
+      // the packages the service discovered, not from the CLI's dependencies.
+      const loaded = await discoverIntegrationsCached(integrationRoots());
+      return resolvePackageImport(loaded, source) ?? null;
     }
   },
 };

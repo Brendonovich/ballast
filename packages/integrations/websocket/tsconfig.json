@@ -17,6 +17,12 @@
     },
     {
       "path": "../../planner"
+    },
+    {
+      "path": "../../agent-protocol"
+    },
+    {
+      "path": "../../integration-sdk"
     }
   ]
 }

@@ -5,14 +5,17 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./driver": "./src/driver/index.ts"
+    "./driver": "./src/driver/index.ts",
+    "./manifest": "./src/manifest.ts"
   },
   "scripts": {
     "typecheck": "tsgo -b",
     "test": "vitest run"
   },
   "dependencies": {
+    "@ballast/agent-protocol": "workspace:*",
     "@ballast/core": "workspace:*",
+    "@ballast/integration-sdk": "workspace:*",
     "effect": "catalog:",
     "uiohook-napi": "catalog:"
   },
@@ -21,5 +24,8 @@
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vitest": "catalog:"
+  },
+  "ballast": {
+    "integration": "./src/integration.ts"
   }
 }

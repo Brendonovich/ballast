@@ -2,19 +2,10 @@ import { describe, expect, it } from "vitest";
 import { Effect } from "effect";
 import type { ShareRow, SharesApiRpc } from "@ballast/shares-api";
 
-import type { AuthPrincipal } from "../src/shares/auth.ts";
+import type { AuthPrincipal } from "../src/shares/principal.ts";
 import { makeShareRoutes } from "../src/shares/routes.ts";
 
-const signedIn = (sessionId: string, accountId: string): AuthPrincipal => ({
-  session: {
-    id: sessionId,
-    accountId,
-    issuer: "https://account.anoma.ly",
-    tokenHash: "hash-" + sessionId,
-    deviceName: sessionId,
-    createdAt: 0,
-    lastUsedAt: 0,
-  },
+const signedIn = (accountId: string): AuthPrincipal => ({
   account: {
     id: accountId,
     username: "ada",
@@ -85,9 +76,9 @@ describe("share routes", () => {
         ? { status: result.success.status, body: JSON.parse(String(result.success.body)) }
         : { status: result.failure.status };
     };
-    const owner = signedIn("ses_a", "user_a");
-    const ownersOtherMachine = signedIn("ses_a2", "user_a");
-    const stranger = signedIn("ses_b", "user_b");
+    const owner = signedIn("user_a");
+    const ownersOtherMachine = signedIn("user_a");
+    const stranger = signedIn("user_b");
 
     const created = await call(owner, "POST", "/api/shares", { name: "Demo" });
     expect(created).toMatchObject({ status: 201, body: { shareCode: "ABCD-EFGH-JKLM", share: { owner: true } } });

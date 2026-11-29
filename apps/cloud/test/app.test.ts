@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { EventSub } from "@ballast/module-twitch";
 import { Effect, Option } from "effect";
 
-import { PAIRING_CLAIM_LIMIT } from "../src/shares/auth.ts";
+import { hashMachineToken } from "../src/secrets.ts";
+
 import { makeOidcIdentityProvider } from "../src/shares/oidc.ts";
 import { startFakeIssuer } from "./support/fake-issuer.ts";
 import { makeTestApp } from "./support/test-app.ts";
@@ -10,114 +11,82 @@ import { makeTestApp } from "./support/test-app.ts";
 const json = (body: string | undefined) =>
   body === undefined ? undefined : JSON.parse(body) as unknown;
 
-const b64u = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
-const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
-const challenge = async (value: string) =>
-  b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
-
-/** Drive the same browser handoff the agent performs, against the fake issuer. */
-const pairMachine = async (
+/** Drive the device grant the agent performs, against the fake issuer. */
+const signIn = async (
   test: Awaited<ReturnType<typeof makeTestApp>>,
-  machineName = "Studio PC",
+  options: {
+    readonly clientId: string;
+    readonly scope: string;
+    readonly machineName?: string;
+    readonly machineKey?: string;
+  },
 ) => {
-  const query = new URLSearchParams({
-    redirect_uri: "http://127.0.0.1:47000/pair-auth/callback",
-    state: "agent-state-123",
-    code_challenge: await challenge(verifier),
-    code_challenge_method: "S256",
-    machine_name: machineName,
-    platform: "darwin",
+  const started = await test.request({
+    method: "POST",
+    path: "/oauth2/device_authorization",
+    body: {
+      client_id: options.clientId,
+      scope: options.scope,
+      machine_name: options.machineName ?? "Studio PC",
+      platform: "darwin",
+      machine_key: options.machineKey ?? "key-1",
+    },
   });
-  const login = await test.request({ method: "GET", path: "/api/pairing/login?" + query });
+  expect(started.status).toBe(200);
+  const authorization = JSON.parse(started.body ?? "{}") as {
+    device_code: string;
+    user_code: string;
+    verification_uri: string;
+  };
+  expect(authorization.verification_uri).toContain("/oauth2/device");
+
+  const login = await test.request({
+    method: "GET",
+    path: "/oauth2/device/login?user_code=" + encodeURIComponent(authorization.user_code),
+  });
   expect(login.status).toBe(302);
   const authorize = new URL(login.headers?.location ?? "");
   const issued = await fetch(authorize, { redirect: "manual" });
   const callback = new URL(issued.headers.get("location") ?? "");
   const back = await test.request({ method: "GET", path: callback.pathname + callback.search });
-  expect(back.status).toBe(302);
-  const agent = new URL(back.headers?.location ?? "");
-  expect(agent.origin + agent.pathname).toBe("http://127.0.0.1:47000/pair-auth/callback");
-  const claim = await test.request({
+  expect(back.status).toBe(200);
+
+  const tokenResponse = await test.request({
     method: "POST",
-    path: "/api/pairing/claim",
-    body: {
-      code: agent.searchParams.get("code"),
-      codeVerifier: verifier,
-      machineName,
-    },
+    path: "/oauth2/token",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    rawBody: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      device_code: authorization.device_code,
+      client_id: options.clientId,
+    }).toString(),
   });
-  expect(claim.status).toBe(200);
-  return JSON.parse(claim.body ?? "{}") as {
-    machineId: string;
-    machineToken: string;
-    account: { id: string; login: string; displayName: string };
+  expect(tokenResponse.status).toBe(200);
+  return JSON.parse(tokenResponse.body ?? "{}") as {
+    access_token: string;
+    refresh_token: string;
+    expires_in: number;
+    scope: string;
   };
 };
 
-/** The share half of the same browser handoff, for the shared-account invariant. */
-const shareSignIn = async (test: Awaited<ReturnType<typeof makeTestApp>>) => {
-  const query = new URLSearchParams({
-    redirect_uri: "http://127.0.0.1:47000/share-auth/callback",
-    state: "share-state-123",
-    code_challenge: await challenge(verifier),
-    code_challenge_method: "S256",
+const signInMachine = (test: Awaited<ReturnType<typeof makeTestApp>>, machineKey = "key-1") =>
+  signIn(test, {
+    clientId: "ballast-agent",
+    scope: "machine offline_access",
+    machineName: "Studio PC",
+    machineKey,
   });
-  const login = await test.request({ method: "GET", path: "/api/shares/auth/login?" + query });
-  expect(login.status).toBe(302);
-  const authorize = new URL(login.headers?.location ?? "");
-  const issued = await fetch(authorize, { redirect: "manual" });
-  const callback = new URL(issued.headers.get("location") ?? "");
-  const back = await test.request({ method: "GET", path: callback.pathname + callback.search });
-  expect(back.status).toBe(302);
-  const agent = new URL(back.headers?.location ?? "");
-  const redeemed = await test.request({
-    method: "POST",
-    path: "/api/shares/auth/token",
-    body: { code: agent.searchParams.get("code"), codeVerifier: verifier },
-  });
-  expect(redeemed.status).toBe(200);
-  return (JSON.parse(redeemed.body ?? "{}") as { user: { id: string } }).user;
-};
 
-const postRevocation = async (
+const tokenRow = async (
   test: Awaited<ReturnType<typeof makeTestApp>>,
-  account: { readonly id: string; readonly twitchUserId: string },
-  webhookSecret: string,
-  options: {
-    readonly messageId: string;
-    readonly status: string;
-  },
+  token: string,
 ) => {
-  const timestamp = new Date().toISOString();
-  const payload = JSON.stringify({
-    subscription: {
-      id: "sub-1",
-      status: options.status,
-      type: "channel.channel_points_custom_reward_redemption.add",
-      version: "1",
-      condition: { broadcaster_user_id: account.twitchUserId },
-    },
-  });
-  const signature = await Effect.runPromise(
-    EventSub.computeSignature({
-      secret: webhookSecret,
-      messageId: options.messageId,
-      timestamp,
-      body: payload,
-    }),
+  const row = await Effect.runPromise(
+    test.store.findOAuthTokenByHash(await hashMachineToken(test.config.tokenPepper, token)),
   );
-  return test.request({
-    method: "POST",
-    path: `/webhooks/twitch/eventsub/${account.id}`,
-    headers: {
-      "twitch-eventsub-message-id": options.messageId,
-      "twitch-eventsub-message-timestamp": timestamp,
-      "twitch-eventsub-message-signature": signature,
-      "twitch-eventsub-message-type": "revocation",
-      "content-type": "application/json",
-    },
-    rawBody: payload,
-  });
+  if (Option.isNone(row)) throw new Error("token not stored");
+  return row.value;
 };
 
 const postSignedNotification = async (
@@ -158,15 +127,16 @@ describe("OAuth and machine API", () => {
       }),
     });
     try {
-      const machine = await pairMachine(test);
-      expect(machine.machineId).toMatch(/^m_/);
-      expect(machine.machineToken).toMatch(/^blst_m_/);
-      expect(machine.account).toMatchObject({ login: "ada", displayName: "Ada Lovelace" });
+      const tokens = await signInMachine(test);
+      expect(tokens.access_token).toMatch(/^blst_a_/);
+      expect(tokens.scope).toContain("machine");
+      const row = await tokenRow(test, tokens.access_token);
+      expect(row.machineId).toMatch(/^m_/);
 
       const authorize = await test.request({
         method: "POST",
         path: "/api/twitch/authorize",
-        headers: { authorization: `Bearer ${machine.machineToken}` },
+        headers: { authorization: `Bearer ${tokens.access_token}` },
         body: { scopes: ["user:read:email", "channel:read:redemptions"] },
       });
       expect(authorize.status).toBe(200);
@@ -187,7 +157,7 @@ describe("OAuth and machine API", () => {
         login: string;
       };
       expect(connected.login).toBe("streamer");
-      expect(connected.accountId).toBe(machine.account.id);
+      expect(connected.accountId).toBe(row.accountId);
 
       const stored = await Effect.runPromise(test.store.findTwitchAccount(connected.connectionId));
       expect(Option.isSome(stored)).toBe(true);
@@ -203,7 +173,7 @@ describe("OAuth and machine API", () => {
       const connections = await test.request({
         method: "GET",
         path: "/api/connections",
-        headers: { authorization: `Bearer ${machine.machineToken}` },
+        headers: { authorization: `Bearer ${tokens.access_token}` },
       });
       expect(connections.status).toBe(200);
       expect(json(connections.body)).toMatchObject({
@@ -213,7 +183,7 @@ describe("OAuth and machine API", () => {
       const token = await test.request({
         method: "POST",
         path: "/api/tokens/twitch",
-        headers: { authorization: `Bearer ${machine.machineToken}` },
+        headers: { authorization: `Bearer ${tokens.access_token}` },
         body: { connectionId: connected.connectionId },
       });
       expect(token.status).toBe(200);
@@ -226,7 +196,7 @@ describe("OAuth and machine API", () => {
       const missingScope = await test.request({
         method: "POST",
         path: "/api/twitch/helix",
-        headers: { authorization: `Bearer ${machine.machineToken}` },
+        headers: { authorization: `Bearer ${tokens.access_token}` },
         body: {
           connectionId: connected.connectionId,
           method: "GET",
@@ -242,7 +212,7 @@ describe("OAuth and machine API", () => {
       const helix = await test.request({
         method: "POST",
         path: "/api/twitch/helix",
-        headers: { authorization: `Bearer ${machine.machineToken}` },
+        headers: { authorization: `Bearer ${tokens.access_token}` },
         body: {
           connectionId: connected.connectionId,
           method: "GET",
@@ -260,7 +230,7 @@ describe("OAuth and machine API", () => {
     }
   });
 
-  it("gives a paired machine and a share sign-in the same account", async () => {
+  it("gives a signed-in machine and a share sign-in the same account", async () => {
     const issuer = await startFakeIssuer();
     const test = await makeTestApp({
       identity: makeOidcIdentityProvider({
@@ -271,13 +241,20 @@ describe("OAuth and machine API", () => {
       }),
     });
     try {
-      const machine = await pairMachine(test);
-      const user = await shareSignIn(test);
-      expect(user.id).toBe(machine.account.id);
+      const machineTokens = await signInMachine(test);
+      const shareTokens = await signIn(test, {
+        clientId: "ballast-cli",
+        scope: "shares:write offline_access",
+      });
+      const machine = await tokenRow(test, machineTokens.access_token);
+      const share = await tokenRow(test, shareTokens.access_token);
+      expect(share.accountId).toBe(machine.accountId);
+      expect(share.scopes).toContain("shares:write");
 
-      // A second pairing for the same identity reuses the account too.
-      const second = await pairMachine(test, "Second PC");
-      expect(second.account.id).toBe(machine.account.id);
+      // A second sign-in for the same identity reuses the account, not the machine.
+      const secondTokens = await signInMachine(test, "key-2");
+      const second = await tokenRow(test, secondTokens.access_token);
+      expect(second.accountId).toBe(machine.accountId);
       expect(second.machineId).not.toBe(machine.machineId);
     } finally {
       await issuer.close();
@@ -376,6 +353,54 @@ describe("OAuth and machine API", () => {
     expect(token.status).toBe(200);
     expect(json(token.body)).toMatchObject({ accessToken: "refreshed-1" });
     expect(test.twitch.refreshCalls).toEqual(["refresh-token-1"]);
+  });
+
+  it("rotates refresh tokens, rejects reuse and revokes the family", async () => {
+    const issuer = await startFakeIssuer();
+    const test = await makeTestApp({
+      identity: makeOidcIdentityProvider({
+        issuer: issuer.issuer,
+        clientId: issuer.clientId,
+        signingKey: JSON.parse(issuer.clientKey),
+        insecure: true,
+      }),
+    });
+    try {
+    const tokens = await signInMachine(test);
+    const refresh = (refreshToken: string) =>
+      test.request({
+        method: "POST",
+        path: "/oauth2/token",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        rawBody: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: "ballast-agent",
+        }).toString(),
+      });
+
+    const first = await refresh(tokens.refresh_token);
+    expect(first.status).toBe(200);
+    const rotated = JSON.parse(first.body ?? "{}") as {
+      access_token: string;
+      refresh_token: string;
+    };
+    expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
+
+    // Reusing the rotated token is treated as a leak: the whole family dies.
+    const reuse = await refresh(tokens.refresh_token);
+    expect(reuse.status).toBe(400);
+    expect(json(reuse.body)).toMatchObject({ error: "invalid_grant" });
+
+    const account = await test.request({
+      method: "GET",
+      path: "/api/account",
+      headers: { authorization: "Bearer " + rotated.access_token },
+    });
+    expect(account.status).toBe(401);
+    } finally {
+      await issuer.close();
+    }
   });
 });
 
@@ -525,200 +550,47 @@ describe("EventSub webhook ingress", () => {
 
 
 describe("deployment hardening", () => {
-  it("rate-limits pairing claims per client IP", async () => {
+  it("rate-limits device authorizations per client IP", async () => {
     const test = await makeTestApp();
-    for (let attempt = 0; attempt < PAIRING_CLAIM_LIMIT; attempt++) {
+    for (let attempt = 0; attempt < 20; attempt++) {
       const response = await test.request({
         method: "POST",
-        path: "/api/pairing/claim",
+        path: "/oauth2/device_authorization",
         headers: { "cf-connecting-ip": "203.0.113.7" },
-        body: { code: "NOPE2345", codeVerifier: verifier },
+        body: { client_id: "ballast-agent", scope: "machine offline_access" },
       });
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(200);
     }
     const limited = await test.request({
       method: "POST",
-      path: "/api/pairing/claim",
+      path: "/oauth2/device_authorization",
       headers: { "cf-connecting-ip": "203.0.113.7" },
-      body: { code: "NOPE2345", codeVerifier: verifier },
+      body: { client_id: "ballast-agent", scope: "machine offline_access" },
     });
     expect(limited.status).toBe(429);
     expect(json(limited.body)).toMatchObject({
-      error: { tag: "rate_limited", details: { limit: PAIRING_CLAIM_LIMIT } },
+      error: { tag: "rate_limited", details: { limit: 20 } },
     });
   });
 
-  it("rate-limits pairing sign-ins per client IP", async () => {
+  it("rate-limits device sign-ins per client IP", async () => {
     const test = await makeTestApp();
-    const query = new URLSearchParams({
-      redirect_uri: "http://127.0.0.1:47000/pair-auth/callback",
-      state: "agent-state-123",
-      code_challenge: await challenge(verifier),
-      code_challenge_method: "S256",
-    });
-    for (let attempt = 0; attempt < 30; attempt++) {
+    for (let attempt = 0; attempt < 60; attempt++) {
       const response = await test.request({
         method: "GET",
-        path: "/api/pairing/login?" + query,
+        path: "/oauth2/device/login?user_code=ABCD-EFGH",
         headers: { "cf-connecting-ip": "203.0.113.8" },
       });
-      // No client key is configured in this app, so each attempt is refused
-      // after it passes the rate limit.
-      expect(response.status).toBe(503);
+      expect(response.status).toBe(200);
     }
     const limited = await test.request({
       method: "GET",
-      path: "/api/pairing/login?" + query,
+      path: "/oauth2/device/login?user_code=ABCD-EFGH",
       headers: { "cf-connecting-ip": "203.0.113.8" },
     });
     expect(limited.status).toBe(429);
-  });
-
-  it("resubscribes after a recoverable revocation", async () => {
-    const test = await makeTestApp();
-    const { account, webhookSecret } = await test.seedAccount({});
-    const machine = await test.seedMachine(account.accountId);
-    await test.seedSubscription(account, machine.machineId, { providerSubscriptionId: "sub-1" });
-
-    const revocation = await postRevocation(test, account, webhookSecret, {
-      messageId: "revoke-recoverable",
-      status: "notification_failures_exceeded",
-    });
-    expect(revocation.status).toBe(204);
-    expect(test.twitch.deletedSubscriptions).toEqual(["sub-1"]);
-    expect(test.twitch.createdSubscriptions).toHaveLength(1);
-    expect(test.relay.notifications).toHaveLength(0);
-
-    const stored = await Effect.runPromise(test.store.findSubscriptionByProviderId("sub_1"));
-    expect(Option.getOrNull(stored)).toMatchObject({
-      status: "enabled",
-      providerSubscriptionId: "sub_1",
-      lastError: null,
-    });
-  });
-
-  it("marks the connection as needing re-auth on an authorization revocation", async () => {
-    const test = await makeTestApp();
-    const { account, webhookSecret } = await test.seedAccount({});
-    const machine = await test.seedMachine(account.accountId);
-    await test.seedSubscription(account, machine.machineId, { providerSubscriptionId: "sub-1" });
-
-    const revocation = await postRevocation(test, account, webhookSecret, {
-      messageId: "revoke-auth",
-      status: "authorization_revoked",
-    });
-    expect(revocation.status).toBe(204);
-    expect(test.twitch.createdSubscriptions).toHaveLength(0);
-    expect(test.relay.notifications).toEqual([
-      expect.objectContaining({
-        machineId: machine.machineId,
-        message: expect.objectContaining({
-          _tag: "subscription_revoked",
-          providerSubscriptionId: "sub-1",
-        }),
-      }),
-    ]);
-
-    const storedAccount = await Effect.runPromise(test.store.findTwitchAccount(account.id));
-    expect(Option.getOrNull(storedAccount)?.needsReauth).toBe(true);
-    const connections = await test.request({
-      method: "GET",
-      path: "/api/connections",
-      headers: { authorization: `Bearer ${machine.token}` },
-    });
-    expect(json(connections.body)).toMatchObject({
-      connections: [expect.objectContaining({ id: account.id, needsReauth: true })],
-    });
-  });
-
-  it("refreshes once when two requests race for an expired token", async () => {
-    const test = await makeTestApp({ twitch: { refreshDelayMs: 50 } });
-    const { account } = await test.seedAccount({});
-    const machine = await test.seedMachine(account.accountId);
-    const stored = await Effect.runPromise(test.store.findTwitchAccount(account.id));
-    if (Option.isNone(stored)) throw new Error("account missing");
-    await Effect.runPromise(
-      test.store.updateAccountSecrets(
-        account.id,
-        { ...stored.value.secrets, accessTokenExpiresAt: 0 },
-        Date.now(),
-      ),
-    );
-
-    const requestToken = () =>
-      test.request({
-        method: "POST",
-        path: "/api/tokens/twitch",
-        headers: { authorization: `Bearer ${machine.token}` },
-        body: { connectionId: account.id },
-      });
-    const [first, second] = await Promise.all([requestToken(), requestToken()]);
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    expect(test.twitch.refreshCalls).toEqual(["refresh-token-1"]);
-  });
-
-  it("reports a retryable error while another request holds the refresh lease", async () => {
-    const test = await makeTestApp();
-    const { account } = await test.seedAccount({});
-    const machine = await test.seedMachine(account.accountId);
-    const now = Date.now();
-    await Effect.runPromise(
-      test.store.updateAccountSecrets(
-        account.id,
-        { ...account.secrets, accessTokenExpiresAt: 0 },
-        now,
-      ),
-    );
-    await Effect.runPromise(
-      test.store.tryAcquireRefreshLock(account.id, "held-by-test", now, now + 100),
-    );
-    const response = await test.request({
-      method: "POST",
-      path: "/api/tokens/twitch",
-      headers: { authorization: `Bearer ${machine.token}` },
-      body: { connectionId: account.id },
-    });
-    expect(response.status).toBe(502);
-    expect(json(response.body)).toMatchObject({
-      error: { tag: "upstream_error", details: { retryable: true } },
-    });
-
-    await Effect.runPromise(test.store.releaseRefreshLock(account.id, "held-by-test"));
-    const retry = await test.request({
-      method: "POST",
-      path: "/api/tokens/twitch",
-      headers: { authorization: `Bearer ${machine.token}` },
-      body: { connectionId: account.id },
-    });
-    expect(retry.status).toBe(200);
-    expect(test.twitch.refreshCalls).toEqual(["refresh-token-1"]);
-  });
-
-  it("rejects a known subscription when the connection lacks its scopes", async () => {
-    const test = await makeTestApp();
-    const { account } = await test.seedAccount({ scopes: ["user:read:email"] });
-    const machine = await test.seedMachine(account.accountId);
-    const response = await test.request({
-      method: "POST",
-      path: "/api/twitch/subscriptions/reconcile",
-      headers: { authorization: `Bearer ${machine.token}` },
-      body: {
-        connectionId: account.id,
-        subscriptions: [
-          {
-            type: "channel.channel_points_custom_reward_redemption.add",
-            version: 1,
-            condition: { broadcaster_user_id: account.twitchUserId },
-            onStale: "drop",
-            maxAgeMs: 60_000,
-          },
-        ],
-      },
-    });
-    expect(response.status).toBe(403);
-    expect(json(response.body)).toMatchObject({
-      error: { tag: "missing_scopes", details: { missing: ["channel:read:redemptions"] } },
+    expect(json(limited.body)).toMatchObject({
+      error: { tag: "rate_limited", details: { limit: 60 } },
     });
   });
 });

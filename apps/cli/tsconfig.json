@@ -23,31 +23,13 @@
       "path": "../../packages/planner"
     },
     {
-      "path": "../../packages/integrations/fake"
-    },
-    {
-      "path": "../../packages/integrations/obs"
-    },
-    {
-      "path": "../../packages/integrations/twitch"
-    },
-    {
       "path": "../../packages/cloud-protocol"
     },
     {
-      "path": "../../packages/integrations/vtube-studio"
+      "path": "../../packages/cloud-client"
     },
     {
-      "path": "../../packages/integrations/keyboard"
-    },
-    {
-      "path": "../../packages/integrations/midi"
-    },
-    {
-      "path": "../../packages/integrations/websocket"
-    },
-    {
-      "path": "../../packages/integrations/http"
+      "path": "../../packages/integration-sdk"
     }
   ]
 }
