@@ -242,7 +242,6 @@ export interface AgentStore {
   readonly beginCloudPairing: (
     machineName: string,
   ) => Promise<CloudPairingSession | undefined>;
-  readonly pairCloud: (code: string, machineName: string) => Promise<CloudStatus | undefined>;
   readonly unpairCloud: () => Promise<CloudStatus | undefined>;
   /** Share servers and who is signed in to each (decision 0014). */
   readonly shareServers: Accessor<ShareServersStatus | undefined>;
@@ -1325,19 +1324,6 @@ export const createAgentStore = (
     return outcome.ok ? outcome.value : undefined;
   };
 
-  const pairCloud = async (
-    code: string,
-    machineName: string,
-  ): Promise<CloudStatus | undefined> => {
-    const outcome = await execute(
-      "cloud:pair",
-      runtime.client.PairCloud({ code, machineName }),
-    );
-    if (!outcome.ok) return undefined;
-    setCloud(outcome.value);
-    return outcome.value;
-  };
-
   const unpairCloud = async (): Promise<CloudStatus | undefined> => {
     const outcome = await execute("cloud:unpair", runtime.client.UnpairCloud());
     if (!outcome.ok) return undefined;
@@ -1463,7 +1449,6 @@ export const createAgentStore = (
     disconnectConnection,
     startConnectionAuth,
     beginCloudPairing,
-    pairCloud,
     unpairCloud,
     reportShellPermission,
     shutdownService,

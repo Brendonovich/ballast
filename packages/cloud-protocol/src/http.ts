@@ -54,18 +54,30 @@ export const TwitchConnection = Schema.Struct({
 });
 export type TwitchConnection = typeof TwitchConnection.Type;
 
-export const PairedUser = Schema.Struct({
+/** The account a machine or share session belongs to. */
+export const PairedAccount = Schema.Struct({
   id: Schema.String,
+  /** Display handle: the account's username, or its id. */
   login: Schema.String,
   displayName: Schema.String,
 });
-export type PairedUser = typeof PairedUser.Type;
+export type PairedAccount = typeof PairedAccount.Type;
 
 // ---- Pairing ----
 
+/**
+ * Machine pairing uses the same browser handoff as share sign-in (decision
+ * 0015): the agent opens the login URL with a loopback redirect, a state and
+ * an S256 challenge, then redeems the returned code here.
+ */
+export const PAIRING_LOGIN_PATH = "/api/pairing/login";
+export const PAIRING_CLAIM_PATH = "/api/pairing/claim";
+
 export const PairingClaimRequest = Schema.Struct({
   code: Schema.String,
-  machineName: Schema.String,
+  codeVerifier: Schema.String,
+  /** Overrides the name the agent sent to the login URL. */
+  machineName: Schema.optionalKey(Schema.String),
   platform: Schema.optionalKey(Schema.String),
 });
 export type PairingClaimRequest = typeof PairingClaimRequest.Type;
@@ -73,19 +85,9 @@ export type PairingClaimRequest = typeof PairingClaimRequest.Type;
 export const PairingClaimResponse = Schema.Struct({
   machineId: Schema.String,
   machineToken: Schema.String,
-  user: PairedUser,
+  account: PairedAccount,
 });
 export type PairingClaimResponse = typeof PairingClaimResponse.Type;
-
-export const PairingCodeResponse = Schema.Struct({
-  pairingCode: Schema.String,
-  expiresAt: Schema.Number,
-  userId: Schema.String,
-  accountId: Schema.String,
-  login: Schema.String,
-  displayName: Schema.String,
-});
-export type PairingCodeResponse = typeof PairingCodeResponse.Type;
 
 // ---- Tokens ----
 
@@ -184,13 +186,24 @@ export const ErrorTag = Schema.Literals([
 ]);
 export type ErrorTag = typeof ErrorTag.Type;
 
+/** Machine-authenticated start of a Twitch connection (decision 0015). */
+export const TwitchAuthorizeRequest = Schema.Struct({
+  scopes: Schema.Array(Schema.String),
+});
+export type TwitchAuthorizeRequest = typeof TwitchAuthorizeRequest.Type;
+
+export const TwitchAuthorizeResponse = Schema.Struct({
+  url: Schema.String,
+  expiresAt: Schema.Number,
+});
+export type TwitchAuthorizeResponse = typeof TwitchAuthorizeResponse.Type;
+
 export const OAuthCallbackResponse = Schema.Struct({
-  userId: Schema.String,
+  /** The account the connection was attached to. */
   accountId: Schema.String,
+  connectionId: Schema.String,
   login: Schema.String,
   displayName: Schema.String,
-  pairingCode: Schema.String,
-  expiresAt: Schema.Number,
 });
 export type OAuthCallbackResponse = typeof OAuthCallbackResponse.Type;
 

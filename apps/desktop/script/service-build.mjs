@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds the real agent service stage (apps/agent/dist-service) and the web UI
+// Builds the real agent service stage (apps/cli/dist-service) and the web UI
 // it serves. Desktop dev/pack both call this; only the unit tests point at
 // dev/stub-service.
 import { spawn } from "node:child_process";

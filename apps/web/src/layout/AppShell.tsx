@@ -15,7 +15,7 @@ import { TRAFFIC_LIGHT_INSET, insetTitleBar } from "../lib/titlebar.ts";
 import { ConnectionsIcon, PanelLeftIcon, ProjectsIcon, SettingsIcon } from "../ui/icons.tsx";
 import { isSidebarShortcut } from "../lib/sidebar-layout.ts";
 import { leftSidebarHidden, toggleLeftSidebar } from "../state/left-sidebar.ts";
-import { projectMode } from "../state/project-mode.ts";
+import { projectMode, setProjectMode } from "../state/project-mode.ts";
 import {
   artifactFromPath,
   projectIdFromPath,
@@ -30,7 +30,9 @@ import { NewProjectDialog } from "../screens/ProjectsScreen.tsx";
 import { AgentSetupDialog } from "../screens/project/AgentSetup.tsx";
 import { ONBOARDING_PATH } from "../lib/onboarding.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.tsx";
-import { TopBarCenterContext, TopBarEndContext, TopBarSlotContext } from "./top-bar-slot.tsx";
+import { ProjectModeTabs } from "./ProjectModeTabs.tsx";
+import type { ProjectTab } from "./ProjectModeTabs.tsx";
+import { TopBarEndContext, TopBarSlotContext } from "./top-bar-slot.tsx";
 
 interface NavItem {
   readonly route: HomeRoute;
@@ -64,16 +66,6 @@ const nav: ReadonlyArray<NavItem> = [
   },
 ];
 
-interface SectionItem {
-  readonly section: ProjectSection;
-  readonly label: string;
-  readonly icon: (props: IconProps) => JSX.Element;
-}
-
-const sections: ReadonlyArray<SectionItem> = [
-  { section: "connections", label: "Connections", icon: ConnectionsIcon },
-];
-
 const sectionTitle: Record<ProjectSection, string> = {
   connections: "Connections",
 };
@@ -85,7 +77,6 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
   const bridge = getDesktopBridge();
   const inset = insetTitleBar();
   const [actionSlot, setActionSlot] = createSignal<HTMLElement>();
-  const [centerSlot, setCenterSlot] = createSignal<HTMLElement>();
   const [endSlot, setEndSlot] = createSignal<HTMLElement>();
   const [creating, setCreating] = createSignal(false);
   const [connectingAgent, setConnectingAgent] = createSignal(false);
@@ -112,6 +103,8 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
   };
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const shortcutLabel = mac ? "⌘B" : "Ctrl+B";
+  /** The sidebar toggle stays in place, disabled where the sidebar cannot show. */
+  const sidebarDisabled = (): boolean => !projectView() || viewMode();
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -173,11 +166,21 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
     navigate(route === "projects" ? "/projects" : `/${route}`);
   };
 
-  // Connections replaces the project view in place; the route
-  // keeps the project id, so the window stays scoped to its project.
-  const openSection = (target: ProjectSection): void => {
+  /** The selected top-bar tab: a persisted mode, or the Connections route. */
+  const selectedTab = (): ProjectTab =>
+    section() === "connections" ? "connections" : projectMode(projectId() ?? "");
+
+  // Connections replaces the project view in place; the route keeps the
+  // project id, so the window stays scoped to its project.
+  const selectTab = (tab: ProjectTab): void => {
     const id = projectId();
-    if (id !== undefined) navigate(projectSectionPath(id, target));
+    if (id === undefined) return;
+    if (tab === "connections") {
+      navigate(projectSectionPath(id, "connections"));
+      return;
+    }
+    setProjectMode(id, tab);
+    if (section() !== undefined) navigate(projectPath(id));
   };
 
   /**
@@ -388,16 +391,12 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
                 aria-pressed={!leftSidebarHidden()}
                 aria-keyshortcuts={mac ? "Meta+B" : "Control+B"}
                 title={
-                  viewMode()
+                  sidebarDisabled()
                     ? "The sidebar is available in Develop"
                     : `${leftSidebarHidden() ? "Show sidebar" : "Hide sidebar"} (${shortcutLabel})`
                 }
-                disabled={viewMode()}
-                class={cx(
-                  "grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors enabled:hover:bg-hover enabled:hover:text-body disabled:opacity-40",
-                  !projectView() && "invisible",
-                )}
-                tabIndex={projectView() ? 0 : -1}
+                disabled={sidebarDisabled()}
+                class="grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors enabled:hover:bg-hover enabled:hover:text-body disabled:opacity-40"
                 onClick={toggleLeftSidebar}
               >
                 <PanelLeftIcon size={15} />
@@ -415,54 +414,25 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
               </div>
               <span class="min-w-0 flex-1" />
               <div
-                ref={setCenterSlot}
                 data-testid="top-bar-center"
                 class="absolute inset-y-0 left-1/2 flex -translate-x-1/2 items-center pt-1.5"
-              />
+              >
+                <ProjectModeTabs
+                  selected={selectedTab()}
+                  attention={attention()}
+                  onSelect={selectTab}
+                />
+              </div>
               <div ref={setActionSlot} data-testid="top-bar-actions" class="flex shrink-0 items-center" />
-              <nav class="flex shrink-0 items-center gap-0.5" aria-label="Service">
-                <For each={sections}>
-                  {(item) => {
-                    const active = (): boolean => section() === item.section;
-                    return (
-                      <button
-                        type="button"
-                        data-testid={`project-nav-${item.section}`}
-                        aria-current={active() ? "page" : undefined}
-                        title={item.label}
-                        class={cx(
-                          "relative inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors",
-                          active()
-                            ? "bg-[var(--v2-background-bg-layer-02)] text-strong"
-                            : "text-muted hover:bg-hover hover:text-body",
-                        )}
-                        onClick={() => openSection(item.section)}
-                      >
-                        <item.icon size={14} />
-                        <span class="hidden lg:inline">{item.label}</span>
-                        <Show when={item.section === "connections" && attention() > 0}>
-                          <span
-                            data-testid="connections-attention"
-                            aria-label="Connections need attention"
-                            class="absolute right-1 top-1 size-1.5 rounded-full bg-warning"
-                          />
-                        </Show>
-                      </button>
-                    );
-                  }}
-                </For>
-              </nav>
               <div ref={setEndSlot} data-testid="top-bar-end" class="flex shrink-0 items-center" />
             </header>
           </Show>
           {reconnectBanner()}
           <main class="min-h-0 flex-1 overflow-hidden">
             <TopBarSlotContext.Provider value={actionSlot}>
-              <TopBarCenterContext.Provider value={centerSlot}>
-                <TopBarEndContext.Provider value={endSlot}>
-                  <div class="h-full min-h-0">{content()}</div>
-                </TopBarEndContext.Provider>
-              </TopBarCenterContext.Provider>
+              <TopBarEndContext.Provider value={endSlot}>
+                <div class="h-full min-h-0">{content()}</div>
+              </TopBarEndContext.Provider>
             </TopBarSlotContext.Provider>
           </main>
         </div>

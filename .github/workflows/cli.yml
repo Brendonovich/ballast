@@ -132,7 +132,7 @@ jobs:
         run: pnpm typecheck
       - &build
         name: Build the CLI bundle
-        run: node apps/agent/scripts/build-cli.mjs --out "$RUNNER_TEMP/build"
+        run: node apps/cli/scripts/build-cli.mjs --out "$RUNNER_TEMP/build"
       - &upload
         id: upload
         uses: ./.github/release/upload

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 export const cloudDir = join(repoRoot, "apps/cloud");
-export const agentBin = join(repoRoot, "apps/agent/src/bin.ts");
+export const agentBin = join(repoRoot, "apps/cli/src/bin.ts");
 
 export interface RunningProcess {
   readonly pid: number;
@@ -113,8 +113,15 @@ export interface CloudProcess {
   readonly home: string;
 }
 
+export interface CloudIssuer {
+  readonly issuer: string;
+  readonly clientId: string;
+  readonly clientKey: string;
+}
+
 export const startCloud = async (options: {
   readonly twitchBaseUrl: string;
+  readonly issuer: CloudIssuer;
 }): Promise<CloudProcess> => {
   if (!nodeSupported()) {
     throw new Error(
@@ -135,6 +142,9 @@ export const startCloud = async (options: {
     BALLAST_TOKEN_PEPPER: "e2e-pepper",
     TWITCH_ID_BASE_URL: options.twitchBaseUrl,
     TWITCH_API_BASE_URL: options.twitchBaseUrl,
+    ANOMALY_ISSUER: options.issuer.issuer,
+    ANOMALY_CLIENT_ID: options.issuer.clientId,
+    ANOMALY_CLIENT_KEY: options.issuer.clientKey,
   };
   delete env.CLOUDFLARE_API_TOKEN;
   delete env.CLOUDFLARE_ACCOUNT_ID;

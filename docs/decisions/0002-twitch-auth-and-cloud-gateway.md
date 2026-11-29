@@ -325,6 +325,11 @@ One `Relay` DO per machine (`getByName(machineId)`). It is the only place events
 
 ### 4. Identity and pairing (minimal viable)
 
+> **Amended by 0015.** The user is now an account created by Sign in with Anomaly;
+> a machine is paired with the 0014 loopback handoff, and Twitch is attached to
+> that account separately. The Twitch-based pairing code described below is
+> historical.
+
 - **User:** Twitch login. Our user id is the Twitch user id; the row stores login, display
   name and email. No password, no Ballast-specific session yet.
 - **Machine:** `POST /api/pairing/claim { code, machineName }` consumes the pairing code and

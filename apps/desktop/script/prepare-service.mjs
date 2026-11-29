@@ -4,7 +4,7 @@
 // -> Resources, so Resources/service). It is nested because electron-builder
 // always drops a node_modules directly under an extraResources source.
 //
-// By default this builds apps/web and apps/agent/dist-service first. Point it
+// By default this builds apps/web and apps/cli/dist-service first. Point it
 // at another directory (or set BALLAST_SERVICE_SKIP_BUILD=1) to reuse a build.
 //
 // The source directory must contain main.mjs and should contain
@@ -21,7 +21,7 @@ if (process.env.BALLAST_SERVICE_BUILD_DIR === undefined) {
 }
 const source = path.resolve(
   root,
-  process.env.BALLAST_SERVICE_BUILD_DIR ?? "../agent/dist-service",
+  process.env.BALLAST_SERVICE_BUILD_DIR ?? "../cli/dist-service",
 );
 const destination = path.join(root, "build-service", "service");
 

@@ -58,7 +58,7 @@ const readEnvironment = (): Effect.Effect<Environment> =>
   });
 
 /**
- * Where Ballast keeps local state, matching `apps/agent/src/service/config.ts`.
+ * Where Ballast keeps local state, matching `apps/cli/src/service/config.ts`.
  * The agent passes its own `dataDir`, so this default only serves standalone
  * use and tests.
  */

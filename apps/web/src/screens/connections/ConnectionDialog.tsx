@@ -179,17 +179,14 @@ export const ConnectionDialog = (props: {
       .find((account) => account.id === value || account.login === value);
   };
 
-  const cloudLinkUrl = (): string | undefined => {
-    const url = store.cloud()?.cloudUrl;
-    if (url === undefined) return undefined;
-    const base = `${url.replace(/\/$/, "")}/oauth/twitch/start`;
+  const linkAnotherAccount = async (): Promise<void> => {
     const current = active();
+    if (current === undefined) return;
     const scopes = [
-      ...new Set([...(current?.scopes.granted ?? []), ...(current?.scopes.required ?? [])]),
+      ...new Set([...(current.scopes.granted ?? []), ...(current.scopes.required ?? [])]),
     ];
-    return scopes.length === 0
-      ? base
-      : `${base}?scopes=${encodeURIComponent(scopes.join(","))}`;
+    const result = await store.startConnectionAuth(current.id, "cloud", scopes);
+    if (result?._tag === "browser") window.open(result.url, "_blank", "noreferrer");
   };
 
   const cloudSelectionReady = (): boolean => {
@@ -658,18 +655,13 @@ export const ConnectionDialog = (props: {
                     </For>
                   </div>
                 </Show>
-                <Show when={cloudLinkUrl()}>
-                  {(href) => (
-                    <a
-                      href={href()}
-                      target="_blank"
-                      rel="noreferrer"
-                      class="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
-                    >
-                      Link another account <ExternalLinkIcon size={11} />
-                    </a>
-                  )}
-                </Show>
+                <button
+                  type="button"
+                  onClick={() => void linkAnotherAccount()}
+                  class="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+                >
+                  Link another account <ExternalLinkIcon size={11} />
+                </button>
               </div>
             </Show>
           </Field>
@@ -821,7 +813,7 @@ export const ConnectionDialog = (props: {
                     <Show when={activeIntegration() === "twitch" && mode() === "cloud"}>
                       <div class="flex items-center justify-between gap-3">
                         <span class="text-[11px] text-faint">
-                          Re-authorizing this account does not need a pairing code.
+                          Re-authorizing this account reuses this machine's pairing.
                         </span>
                         <Button
                           size="small"

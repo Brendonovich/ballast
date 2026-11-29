@@ -288,7 +288,7 @@ Project bundles fully replace the per-script service surface. The service no
 longer exposes `ListScripts`, `GetScript`, `GetScriptSource`, `PlanScript`,
 `StartScript`, `StopScript`, `RestartScript`, `SetScriptParam`,
 `SetScriptEnabled`, `ListConsents`, `ApproveConsent` or `RejectConsent`.
-`ScriptManager` and `apps/agent/src/service/scripts.ts` are gone, as are the
+`ScriptManager` and `apps/cli/src/service/scripts.ts` are gone, as are the
 legacy `ProjectSummary.scriptCount` and `ProjectDetail.scripts` fields,
 `ServiceSnapshot.scripts`/`consents`, and `HealthStatus.scripts`. Timers are
 listed and cancelled through project units; integration tests now start project
@@ -325,11 +325,11 @@ This round does not add a compatibility layer.
 
 Covered by:
 
-- `apps/agent/test/connections-instances.test.ts` — instances without
+- `apps/cli/test/connections-instances.test.ts` — instances without
   projects, unbound start rejection, proposal confirmation, per-instance event
   routing, rebinding restart, delete refusal and string-array param options
   against the bound instance;
-- `apps/agent/test/project-create.test.ts` — scaffold, check/plan errors and
+- `apps/cli/test/project-create.test.ts` — scaffold, check/plan errors and
   health consent counts;
 - `packages/agent-protocol/test/rpc.test.ts` — `boundBy` and CRUD surface;
 - `packages/e2e/test/project.test.ts` — real service creates a connection
@@ -337,5 +337,5 @@ Covered by:
   unit-filtered log;
 - `apps/desktop/e2e/desktop.spec.ts` — installs the real service, configures a
   fake instance, starts a scaffolded project and observes a worker tick;
-- `apps/agent/test/mock-sources.test.ts` — plans every mock source and the
+- `apps/cli/test/mock-sources.test.ts` — plans every mock source and the
   scaffold through the same project `tsconfig.json` the editor uses.

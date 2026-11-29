@@ -1,6 +1,7 @@
 # 0014 — Share servers and Sign in with Anomaly
 
-*Status: accepted and implemented (2026-11-27) · amends 0013 · oauth4webapi `3.8.9`*
+*Status: accepted and implemented (2026-11-27) · amends 0013 · oauth4webapi `3.8.9`
+· pairing moved onto this handoff by 0015*
 
 ## Context
 
@@ -74,7 +75,7 @@ publisher cannot see who installed a share, and unsubscribing is local.
 - In-flight sign-ins (`share_sign_ins`) are sealed with the cloud's token key;
   codes and session tokens are stored as peppered hashes.
 
-### Agent (`apps/agent/src/service/share-servers.ts`)
+### Agent (`apps/cli/src/service/share-servers.ts`)
 
 - `<dataDir>/share-servers.json` (0600): optional default server and one session
   per server. The built-in default is `BALLAST_SHARE_SERVER` /

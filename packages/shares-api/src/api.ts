@@ -50,7 +50,7 @@ export interface RecordedDeploy {
 // A type alias (not an interface) so it satisfies Worker's indexed RPC shape.
 export type SharesApiRpc = {
   readonly createShare: (input: {
-    readonly ownerUserId: string;
+    readonly ownerAccountId: string;
     readonly name: string;
   }) => Effect.Effect<ShareRow, SharesApiError>;
   readonly getShare: (id: string) => Effect.Effect<ShareRow | null>;
@@ -135,7 +135,7 @@ export const makeSharesApi = (deps: {
         const suffix = randomHex(8);
         const row: ShareRow = {
           id: "shr_" + suffix,
-          ownerUserId: input.ownerUserId,
+          ownerAccountId: input.ownerAccountId,
           name,
           repo: "ballast-" + suffix,
           shareCode: randomShareCode(),

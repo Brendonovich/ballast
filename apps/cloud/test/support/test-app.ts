@@ -40,7 +40,8 @@ export interface TestApp {
   readonly twitch: FakeTwitch;
   readonly relay: RelaySink;
   readonly seedAccount: (input: {
-    readonly userId?: string;
+    readonly accountId?: string;
+    readonly connectionId?: string;
     readonly twitchUserId?: string;
     readonly login?: string;
     readonly displayName?: string;
@@ -48,8 +49,13 @@ export interface TestApp {
     readonly refreshToken?: string;
     readonly scopes?: ReadonlyArray<string>;
   }) => Promise<{ account: TwitchAccountRow; webhookSecret: string }>;
+  readonly seedPerson: (
+    accountId?: string,
+    username?: string,
+    name?: string,
+  ) => Promise<{ id: string; username: string; name: string }>;
   readonly seedMachine: (
-    userId: string,
+    accountId: string,
     name?: string,
   ) => Promise<{ machineId: string; token: string }>;
   readonly seedSubscription: (
@@ -121,24 +127,41 @@ export const makeTestApp = async (options: {
     }),
   );
 
+  const seedPerson: TestApp["seedPerson"] = async (
+    accountId = "usr_test",
+    username = "ada",
+    name = "Ada Lovelace",
+  ) => {
+    const now = Date.now();
+    await Effect.runPromise(
+      store.upsertAccount({
+        id: accountId,
+        username,
+        name,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    return { id: accountId, username, name };
+  };
+
   const seedAccount: TestApp["seedAccount"] = async (input) => {
-    const userId = input.userId ?? "12345";
+    const accountId = input.accountId ?? "usr_12345";
     const twitchUserId = input.twitchUserId ?? "12345";
     const now = Date.now();
     await Effect.runPromise(
-      store.upsertUser({
-        id: userId,
-        login: input.login ?? "streamer",
-        displayName: input.displayName ?? "Streamer",
-        email: null,
+      store.upsertAccount({
+        id: accountId,
+        username: input.login ?? "streamer",
+        name: input.displayName ?? "Streamer",
         createdAt: now,
         updatedAt: now,
       }),
     );
     const webhookSecret = "event-sub-secret";
     const account: TwitchAccountRow = {
-      id: `account-${userId}-${twitchUserId}`,
-      userId,
+      id: input.connectionId ?? `account-${accountId}-${twitchUserId}`,
+      accountId,
       twitchUserId,
       login: input.login ?? "streamer",
       displayName: input.displayName ?? "Streamer",
@@ -160,14 +183,14 @@ export const makeTestApp = async (options: {
     return { account, webhookSecret };
   };
 
-  const seedMachine: TestApp["seedMachine"] = async (userId, name = "Test machine") => {
+  const seedMachine: TestApp["seedMachine"] = async (accountId, name = "Test machine") => {
     const machineId = `m_${crypto.randomUUID()}`;
     const token = `blst_m_${crypto.randomUUID()}`;
     const now = Date.now();
     await Effect.runPromise(
       store.insertMachine({
         id: machineId,
-        userId,
+        accountId,
         name,
         tokenHash: await hashMachineToken(config.tokenPepper, token),
         createdAt: now,
@@ -242,6 +265,7 @@ export const makeTestApp = async (options: {
     twitch,
     relay,
     seedAccount,
+    seedPerson,
     seedMachine,
     seedSubscription,
     request,

@@ -9,6 +9,7 @@ import type {
   HealthStatus,
   ListProjectFilesResponse,
   ProjectCheckResult,
+  ProjectDependencies,
   ProjectDetail,
   ProjectDiagnostic,
   ProjectIssue,
@@ -68,6 +69,21 @@ export interface ProjectAdapter {
     artifact?: boolean,
   ) => Effect.Effect<ProjectDetail, ToolError>;
   readonly checkProject: (projectId: string) => Effect.Effect<CheckResult, ToolError>;
+  readonly listProjectDependencies: (
+    projectId: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
+  readonly installProjectDependencies: (
+    projectId: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
+  readonly addProjectDependency: (
+    projectId: string,
+    packageName: string,
+    spec?: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
+  readonly removeProjectDependency: (
+    projectId: string,
+    name: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
   readonly listProjectFiles: (
     projectId: string,
   ) => Effect.Effect<ListProjectFilesResponse, ToolError>;
@@ -379,6 +395,10 @@ export const makeProjectAdapter = (gateway: AgentGateway): ProjectAdapter => {
       gateway.createProject(name, directory, artifact).pipe(Effect.map(normalizeDetail)),
     checkProject: (projectId) =>
       gateway.checkProject(projectId).pipe(Effect.map(normalizeCheck)),
+    listProjectDependencies: gateway.listProjectDependencies,
+    installProjectDependencies: gateway.installProjectDependencies,
+    addProjectDependency: gateway.addProjectDependency,
+    removeProjectDependency: gateway.removeProjectDependency,
     listProjectFiles: gateway.listProjectFiles,
     listArtifacts: gateway.listArtifacts,
     restartProject: (projectId) =>
@@ -952,6 +972,13 @@ export const checkText = (
           (extras.declarations.length === 1 ? "" : "s")) +
       (check.pendingConsent === undefined ? "" : " · pending consent " + check.pendingConsent.id),
   );
+  if (check.dependencies !== undefined && check.dependencies.status !== "ready") {
+    lines.push(
+      "dependencies: " +
+        check.dependencies.status +
+        " — run ballast_dependency_install before starting or applying",
+    );
+  }
   if (check.error !== undefined) {
     const artifactError = /artifact/i.test(check.error);
     lines.push((artifactError ? "[artifact] " : "") + "error: " + check.error);

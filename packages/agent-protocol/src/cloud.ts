@@ -61,23 +61,15 @@ export const BeginCloudPairingRequest = Schema.Struct({
 export type BeginCloudPairingRequest = typeof BeginCloudPairingRequest.Type;
 
 /**
- * The result of asking the cloud for a pairing code. The UI opens `url` in the
- * browser, where the user signs in to Twitch; the cloud then shows the same
- * code (or a deep link) back to the app.
+ * The result of asking the cloud to pair this machine. The UI opens `url` in
+ * the browser, where the user signs in with Anomaly; the service receives the
+ * one-time code on its loopback callback and finishes the pairing itself.
  */
 export const CloudPairingSession = Schema.Struct({
   url: Schema.String,
-  /** Present when the cloud can show a ready-made code; otherwise the sign-in page does. */
-  code: Schema.optionalKey(Schema.String),
   expiresAt: Schema.Number,
   instructions: Schema.String,
 });
 export type CloudPairingSession = typeof CloudPairingSession.Type;
-
-export const PairCloudRequest = Schema.Struct({
-  code: Schema.String,
-  machineName: Schema.String,
-});
-export type PairCloudRequest = typeof PairCloudRequest.Type;
 
 export const cloudUnlinked = (): CloudStatus => ({ state: "unlinked" });

@@ -180,12 +180,17 @@ test("navigating within a desktop project window stays in that window and makes 
   await expect(page.getByTestId("project-navigator")).toBeVisible();
   const before = page.context().pages().length;
 
-  await page.getByTestId("project-nav-connections").click();
+  await page.getByTestId("project-mode-connections").click();
   await expect(page).toHaveURL(/#\/projects\/proj_main\/connections$/);
+  await expect(page.getByTestId("project-mode-connections")).toHaveAttribute("aria-pressed", "true");
+  // The sidebar toggle stays in the bar, disabled, rather than disappearing.
+  await expect(page.getByTestId("toggle-left-sidebar")).toBeVisible();
+  await expect(page.getByTestId("toggle-left-sidebar")).toBeDisabled();
   await expect(page.getByTestId("connection-row").first()).toBeVisible();
 
-  await page.getByTestId("project-back").click();
+  await page.getByTestId("project-mode-develop").click();
   await expect(page).toHaveURL(/#\/projects\/proj_main$/);
+  await expect(page.getByTestId("project-mode-develop")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("project-navigator")).toBeVisible();
 
   expect(page.context().pages().length).toBe(before);

@@ -408,7 +408,7 @@ layer(NodePath.layer)("plan", (it) => {
       const source = fileURLToPath(
         new URL("../../../examples/stream-dashboard", import.meta.url),
       );
-      const resolveDir = fileURLToPath(new URL("../../../apps/agent", import.meta.url));
+      const resolveDir = fileURLToPath(new URL("../../../apps/cli", import.meta.url));
       yield* Effect.promise(() => cp(source, root, { recursive: true }));
       try {
         const project = yield* planProject(root, { resolveDir });

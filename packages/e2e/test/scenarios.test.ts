@@ -2,15 +2,14 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Schema } from "effect";
 import { Effect, Fiber, Ref, Stream } from "effect";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { OAuthCallbackResponse } from "@ballast/cloud-protocol";
 import type { AgentClient, LogEntry } from "@ballast/agent-protocol";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 
 import { startFakeTwitch, type FakeTwitch, type FakeTwitchSubscription } from "./support/fake-twitch.ts";
+import { startFakeIssuer, type FakeIssuer } from "./support/fake-issuer.ts";
 import {
   startCloud,
   startService,
@@ -23,20 +22,33 @@ import { withAgentClient } from "./support/rpc.ts";
 type Client = AgentClient<RpcClientError>;
 
 let fake: FakeTwitch | undefined;
+let issuer: FakeIssuer | undefined;
 let cloud: CloudProcess | undefined;
 let skipReason: string | undefined;
 
 beforeAll(async () => {
   try {
     fake = await startFakeTwitch();
-    cloud = await startCloud({ twitchBaseUrl: fake.url });
+    issuer = await startFakeIssuer();
+    cloud = await startCloud({
+      twitchBaseUrl: fake.url,
+      issuer: { issuer: issuer.issuer, clientId: issuer.clientId, clientKey: issuer.clientKey },
+    });
   } catch (cause) {
     skipReason = cause instanceof Error ? cause.message : String(cause);
   }
 }, 120_000);
 
+afterEach((ctx) => {
+  if (ctx.task.result?.state === "fail" && cloud !== undefined) {
+    console.log("--- cloud log ---\n" + cloud.process.log().slice(-8_000));
+    console.log("--- issuer rejected ---\n" + JSON.stringify(issuer?.rejected ?? []));
+  }
+});
+
 afterAll(async () => {
   if (cloud !== undefined) await cloud.process.stop();
+  if (issuer !== undefined) await issuer.close();
   if (fake !== undefined) await fake.close();
 }, 30_000);
 
@@ -92,32 +104,57 @@ const kofiScript = [
   '});',
 ].join("\n");
 
-const pair = (client: Client, cloudUrl: string) =>
+const followRedirect = (url: string) =>
+  Effect.promise(async () => {
+    const response = await fetch(url, { redirect: "manual" });
+    const location = response.headers.get("location");
+    if (location === null)
+      throw new Error(
+        "Expected a redirect from " + url + " (" + response.status + "): " + (await response.text()),
+      );
+    return location;
+  });
+
+/** Anomaly sign-in -> cloud callback -> the service's loopback callback. */
+const pair = (client: Client) =>
   Effect.gen(function* () {
-    const start = yield* Effect.promise(() =>
-      fetch(cloudUrl + "/oauth/twitch/start?scopes=user:read:email,channel:read:redemptions", {
-        redirect: "manual",
-      }),
-    );
-    const location = start.headers.get("location");
-    if (location === null) return yield* Effect.fail(new Error("OAuth start had no redirect"));
-    const state = new URL(location).searchParams.get("state");
-    if (state === null) return yield* Effect.fail(new Error("OAuth start had no state"));
-    const callback = yield* Effect.promise(() =>
-      fetch(cloudUrl + "/oauth/twitch/callback?code=e2e&state=" + state + "&format=json"),
-    );
-    const body: unknown = yield* Effect.promise(() => callback.json());
-    const decoded = yield* Effect.try({
-      try: () => Schema.decodeUnknownSync(OAuthCallbackResponse)(body),
-      catch: (cause) => new Error("Invalid OAuth callback: " + String(cause)),
-    });
-    yield* client.PairCloud({ code: decoded.pairingCode, machineName: "e2e service" });
+    const session = yield* client.BeginCloudPairing({ machineName: "e2e service" });
+    const authorize = yield* followRedirect(session.url);
+    const cloudCallback = yield* followRedirect(authorize);
+    const serviceCallback = yield* followRedirect(cloudCallback);
+    const finished = yield* Effect.promise(() => fetch(serviceCallback));
+    if (!finished.ok)
+      return yield* Effect.fail(new Error("pairing callback failed: " + finished.status));
     for (let attempt = 0; attempt < 150; attempt++) {
       const status = yield* client.GetCloudStatus();
       if (status.state === "linked" && status.relay?.connected === true) return status;
       yield* Effect.sleep("100 millis");
     }
     return yield* Effect.fail(new Error("cloud pairing did not connect the relay"));
+  });
+
+/** Attach a Twitch connection to the paired account through the machine-authenticated route. */
+const connectTwitch = (cloudUrl: string, dataDir: string) =>
+  Effect.gen(function* () {
+    const token = yield* Effect.promise(() => readMachineToken(dataDir));
+    if (token === undefined) return yield* Effect.fail(new Error("no machine token after pairing"));
+    const authorized = yield* Effect.promise(() =>
+      fetch(cloudUrl + "/api/twitch/authorize", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ scopes: ["user:read:email", "channel:read:redemptions"] }),
+      }),
+    );
+    if (!authorized.ok)
+      return yield* Effect.fail(new Error("Twitch authorize failed: " + authorized.status));
+    const body = (yield* Effect.promise(() => authorized.json())) as { url: string };
+    const state = new URL(body.url).searchParams.get("state");
+    if (state === null) return yield* Effect.fail(new Error("Twitch authorize had no state"));
+    const callback = yield* Effect.promise(() =>
+      fetch(cloudUrl + "/oauth/twitch/callback?code=e2e&state=" + state + "&format=json"),
+    );
+    if (!callback.ok)
+      return yield* Effect.fail(new Error("Twitch callback failed: " + callback.status));
   });
 
 interface LogCollector {
@@ -317,7 +354,8 @@ describe("real cloud + real desktop service", () => {
       try {
         const setup = await withAgentClient(service.registration, (client) =>
           Effect.gen(function* () {
-            yield* pair(client, process.url);
+            yield* pair(client);
+            yield* connectTwitch(process.url, service.dataDir);
             const first = yield* client.AddProject({ path: one, name: "E2E One" });
             const second = yield* client.AddProject({ path: two, name: "E2E Two" });
             const connection = yield* client.CreateConnection({
@@ -477,7 +515,7 @@ describe("real cloud + real desktop service", () => {
       try {
         const webhook = await withAgentClient(service.registration, (client) =>
           Effect.gen(function* () {
-            yield* pair(client, process.url);
+            yield* pair(client);
             const detail = yield* client.AddProject({ path: project, name: "E2E Webhook" });
             const connection = yield* client.CreateConnection({
               integration: "http",

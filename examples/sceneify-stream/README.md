@@ -43,5 +43,5 @@ The source kinds are the Windows ones (`text_gdiplus_v3`, `dshow_input`,
 `game_capture`). On macOS use `text_ft2_source_v2`, `av_capture_input_v2` and
 `screen_capture`.
 
-`apps/agent/test/sceneify-stream-e2e.test.ts` runs this project through
+`apps/cli/test/sceneify-stream-e2e.test.ts` runs this project through
 `ballast run` against mock OBS and Twitch servers.

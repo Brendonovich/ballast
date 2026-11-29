@@ -1,15 +1,15 @@
 import { EventSub, Protocol } from "@ballast/module-twitch";
 import {
   HelixRequest,
-  PairingClaimRequest,
   ReconcileSubscriptionsRequest,
   RegisterHooksRequest,
+  TwitchAuthorizeRequest,
   UnregisterHooksRequest,
   conditionKey,
   subscriptionKey,
   twitchSubscriptionCost,
   type EventEnvelope,
-  type PairingClaimResponse,
+  type TwitchAuthorizeResponse,
   type TwitchConnection,
   type TwitchSubscription,
   type WebhookRelayDelivery,
@@ -27,13 +27,11 @@ import {
   html,
   isJsonRequest,
   json,
-  redirect,
   text,
 } from "./http.ts";
 import type { HttpRequest, HttpResponse } from "./http.ts";
 import {
   badRequest,
-  conflict,
   costLimitExceeded,
   forbidden,
   internalError,
@@ -67,7 +65,7 @@ import {
   verifyHook,
 } from "./hooks.ts";
 import { RelayGateway, type RelayGatewayService } from "./relay/gateway.ts";
-import { SHARE_AUTH_CLIENT_METADATA_PATH, makeShareAuth } from "./shares/auth.ts";
+import { SHARE_AUTH_CLIENT_METADATA_PATH, makeBrowserAuth } from "./shares/auth.ts";
 import {
   makeOidcIdentityProvider,
   unconfiguredIdentityProvider,
@@ -77,7 +75,6 @@ import { makeShareRoutes } from "./shares/routes.ts";
 import { shareLinkPage } from "./shares/link-page.ts";
 import {
   hashMachineToken,
-  randomPairingCode,
   randomToken,
   TokenVault,
   type TokenVaultService,
@@ -101,17 +98,9 @@ export interface CloudAppService {
 
 export class CloudApp extends Context.Service<CloudApp, CloudAppService>()("Ballast/CloudApp") {}
 
-const pairingCodeTtlMs = 15 * 60_000;
 const oauthStateTtlMs = 10 * 60_000;
 const accessTokenMarginMs = 60_000;
-const machineNameLimit = 100;
 
-/** Pairing claims allowed per client IP in one window. */
-export const PAIRING_CLAIM_LIMIT = 10;
-/** Pairing codes a user may create in one window (each login creates one). */
-export const PAIRING_CODE_CREATE_LIMIT = 5;
-/** Both limits use Twitch's 15-minute pairing-code lifetime as their window. */
-export const PAIRING_RATE_WINDOW_MS = 15 * 60_000;
 /** How long a Worker holds the per-account token-refresh lease. */
 export const REFRESH_LOCK_MS = 30_000;
 /** How long a second request waits for another Worker's refresh to finish. */
@@ -296,12 +285,12 @@ export const makeCloudApp = (
         return machine.value;
       });
 
-    const accountFor = (machine: MachineRow, connectionId: string) =>
+    const twitchAccountFor = (machine: MachineRow, connectionId: string) =>
       Effect.gen(function* () {
-        const account = yield* store.findAccount(connectionId);
+        const account = yield* store.findTwitchAccount(connectionId);
         if (Option.isNone(account)) return yield* notFound("Unknown Twitch connection");
-        if (account.value.userId !== machine.userId)
-          return yield* forbidden("That Twitch connection belongs to another user");
+        if (account.value.accountId !== machine.accountId)
+          return yield* forbidden("That Twitch connection belongs to another account");
         return account.value;
       });
 
@@ -331,7 +320,7 @@ export const makeCloudApp = (
       deps.shares === undefined
         ? undefined
         : makeShareRoutes({ api: deps.shares, enforceRateLimit });
-    const shareAuth = makeShareAuth({
+    const shareAuth = makeBrowserAuth({
       config,
       store,
       vault,
@@ -389,7 +378,7 @@ export const makeCloudApp = (
 
         if (!acquired) {
           const deadline = now + REFRESH_WAIT_MS;
-          let current = yield* store.findAccount(account.id);
+          let current = yield* store.findTwitchAccount(account.id);
           while (Option.isSome(current) && Date.now() < deadline) {
             const candidate = current.value;
             const stillLocked =
@@ -415,7 +404,7 @@ export const makeCloudApp = (
             }
             if (!stillLocked) break;
             yield* Effect.sleep(Duration.millis(50));
-            current = yield* store.findAccount(account.id);
+            current = yield* store.findTwitchAccount(account.id);
           }
           return yield* upstreamError(
             "Another request is refreshing this connection's token; retry shortly",
@@ -424,7 +413,7 @@ export const makeCloudApp = (
         }
 
         return yield* Effect.gen(function* () {
-          const current = yield* store.findAccount(account.id);
+          const current = yield* store.findTwitchAccount(account.id);
           if (Option.isNone(current)) return yield* notFound("Unknown Twitch connection");
           if (
             !needsFreshToken(current.value, force) &&
@@ -462,7 +451,7 @@ export const makeCloudApp = (
             lockToken,
           );
           if (!committed) {
-            const winner = yield* store.findAccount(current.value.id);
+            const winner = yield* store.findTwitchAccount(current.value.id);
             if (Option.isSome(winner) && winner.value.secrets.accessToken !== null) {
               return {
                 accessToken: yield* openSecret(winner.value.secrets.accessToken),
@@ -508,10 +497,10 @@ export const makeCloudApp = (
       request: ReconcileSubscriptionsRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const account = yield* accountFor(machine, request.connectionId);
+        const account = yield* twitchAccountFor(machine, request.connectionId);
         const now = yield* Clock.currentTimeMillis;
         const owner = (request.owner ?? "default").trim().slice(0, 200) || "default";
-        const linkedAccounts = yield* store.listAccountsByUser(machine.userId);
+        const linkedAccounts = yield* store.listTwitchAccounts(machine.accountId);
         const linkedIds = new Set(linkedAccounts.map((linked) => linked.twitchUserId));
         const desired = new Map<string, ReconcileSubscriptionsRequest["subscriptions"][number]>();
         for (const spec of request.subscriptions) {
@@ -777,10 +766,13 @@ export const makeCloudApp = (
         });
       });
 
-    const handleOAuthStart = (url: URL): Effect.Effect<HttpResponse, HttpError> =>
+    const handleTwitchAuthorize = (
+      machine: MachineRow,
+      request: HttpRequest,
+    ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const requested = (url.searchParams.get("scopes") ?? "")
-          .split(/[,\s]+/)
+        const body = yield* decodeJson(TwitchAuthorizeRequest, request.body);
+        const requested = body.scopes
           .map((scope) => scope.trim())
           .filter((scope) => scope.length > 0);
         const scopes = [...new Set(requested.length > 0 ? requested : config.defaultScopes)];
@@ -793,17 +785,19 @@ export const makeCloudApp = (
           state,
           scopes,
           redirectUri,
+          accountId: machine.accountId,
           createdAt: now,
           expiresAt: now + oauthStateTtlMs,
         });
-        return redirect(
-          twitch.authorizeUrl({
+        return json(200, {
+          url: twitch.authorizeUrl({
             redirectUri,
             scopes,
             state,
             forceVerify: true,
           }),
-        );
+          expiresAt: now + oauthStateTtlMs,
+        } satisfies TwitchAuthorizeResponse);
       });
 
     const handleOAuthCallback = (
@@ -821,8 +815,12 @@ export const makeCloudApp = (
         if (state === null || code === null) return yield* badRequest("Missing OAuth state or code");
         const now = yield* Clock.currentTimeMillis;
         const stored = yield* store.takeOAuthState(state, now);
-        if (Option.isNone(stored))
+        if (Option.isNone(stored) || stored.value.accountId === null)
           return yield* badRequest("OAuth state is invalid or expired; start again");
+        const accountId = stored.value.accountId;
+        const account = yield* store.findAccount(accountId);
+        if (Option.isNone(account))
+          return yield* badRequest("The account for this OAuth state no longer exists");
 
         const tokens = yield* twitch
           .exchangeAuthorizationCode(code, stored.value.redirectUri)
@@ -842,25 +840,34 @@ export const makeCloudApp = (
             upstreamError("Could not read the Twitch user", { status: failure.status }),
           ),
         );
-        const userId = twitchUser.id;
-        yield* store.upsertUser({
-          id: userId,
-          login: twitchUser.login,
-          displayName: twitchUser.displayName,
-          email: twitchUser.email,
-          createdAt: now,
-          updatedAt: now,
+
+        const existing = yield* store.findTwitchAccountByTwitchUser(twitchUser.id);
+        if (Option.isSome(existing) && existing.value.accountId !== accountId)
+          return html(
+            409,
+            `<!doctype html><html><body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 4rem auto">
+<h1>Twitch already connected</h1><p>${escapeHtml(twitchUser.displayName)} is connected to another Ballast account. Disconnect it there first.</p>
+</body></html>`,
+          );
+
+        const linkedAccount = yield* store.upsertIdentityAccount({
+          account: account.value,
+          identity: {
+            accountId,
+            issuer: "https://twitch.tv",
+            subject: twitchUser.id,
+            createdAt: now,
+            updatedAt: now,
+          },
         });
+        if (linkedAccount.id !== accountId)
+          return html(
+            409,
+            `<!doctype html><html><body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 4rem auto">
+<h1>Twitch already connected</h1><p>${escapeHtml(twitchUser.displayName)} is connected to another Ballast account.</p>
+</body></html>`,
+          );
 
-        yield* enforceRateLimit(
-          `pairing-create:${userId}`,
-          PAIRING_CODE_CREATE_LIMIT,
-          PAIRING_RATE_WINDOW_MS,
-          now,
-        );
-
-        const existing = yield* store.findAccountByTwitchUser(userId, twitchUser.id);
-        const accountId = Option.isSome(existing) ? existing.value.id : crypto.randomUUID();
         const webhookSecret = Option.isSome(existing)
           ? existing.value.secrets.webhookSecret
           : yield* sealSecret(randomToken(32));
@@ -870,9 +877,9 @@ export const makeCloudApp = (
           accessTokenExpiresAt: tokens.expiresAt,
           webhookSecret,
         };
-        const account: TwitchAccountRow = {
-          id: accountId,
-          userId,
+        const connection: TwitchAccountRow = {
+          id: Option.isSome(existing) ? existing.value.id : crypto.randomUUID(),
+          accountId,
           twitchUserId: twitchUser.id,
           login: twitchUser.login,
           displayName: twitchUser.displayName,
@@ -885,20 +892,14 @@ export const makeCloudApp = (
           createdAt: Option.isSome(existing) ? existing.value.createdAt : now,
           updatedAt: now,
         };
-        yield* store.upsertTwitchAccount(account);
-
-        const pairingCode = randomPairingCode();
-        const expiresAt = now + pairingCodeTtlMs;
-        yield* store.insertPairingCode({ code: pairingCode, userId, createdAt: now, expiresAt });
+        yield* store.upsertTwitchAccount(connection);
 
         if (isJsonRequest(request, url))
           return json(200, {
-            userId,
             accountId,
+            connectionId: connection.id,
             login: twitchUser.login,
             displayName: twitchUser.displayName,
-            pairingCode,
-            expiresAt,
           });
 
         return html(
@@ -906,61 +907,17 @@ export const makeCloudApp = (
           `<!doctype html><html><head><meta charset="utf-8"><title>Ballast</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 4rem auto; line-height: 1.5">
 <h1>Twitch connected</h1>
-<p>Signed in as <strong>${escapeHtml(twitchUser.displayName)}</strong> (${escapeHtml(twitchUser.login)}).</p>
-<p>Re-authorized the account already linked to your machine? Return to Ballast and choose <strong>Check again</strong>; no pairing code is needed.</p>
-<p>Pairing a machine for the first time? Enter this code under <strong>Settings → Cloud</strong> in Ballast:</p>
-<p style="font-size: 2rem; letter-spacing: 0.2em; font-weight: 700">${escapeHtml(pairingCode)}</p>
-<p>The code expires in 15 minutes.</p>
+<p>Connected <strong>${escapeHtml(twitchUser.displayName)}</strong> (${escapeHtml(twitchUser.login)}) to Ballast.</p>
+<p>You can close this tab and return to Ballast.</p>
 </body></html>`,
         );
-      });
-
-    const handlePairingClaim = (request: HttpRequest): Effect.Effect<HttpResponse, HttpError> =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        yield* enforceRateLimit(
-          `pairing-claim:${clientIp(request)}`,
-          PAIRING_CLAIM_LIMIT,
-          PAIRING_RATE_WINDOW_MS,
-          now,
-        );
-        const body = yield* decodeJson(PairingClaimRequest, request.body);
-        const code = body.code.trim().toUpperCase();
-        const pairing = yield* store.takePairingCode(code, now);
-        if (Option.isNone(pairing))
-          return yield* notFound("Pairing code is invalid or has expired");
-        const user = yield* store.findUser(pairing.value.userId);
-        if (Option.isNone(user)) return yield* conflict("The pairing code's user no longer exists");
-        const machineId = `m_${randomToken(18)}`;
-        const machineToken = `blst_m_${randomToken(32)}`;
-        const tokenHash = yield* Effect.promise(() =>
-          hashMachineToken(config.tokenPepper, machineToken),
-        );
-        const name = body.machineName.trim().slice(0, machineNameLimit) || "Ballast machine";
-        yield* store.insertMachine({
-          id: machineId,
-          userId: pairing.value.userId,
-          name,
-          tokenHash,
-          createdAt: now,
-          lastSeenAt: now,
-        });
-        return json(200, {
-          machineId,
-          machineToken,
-          user: {
-            id: user.value.id,
-            login: user.value.login,
-            displayName: user.value.displayName,
-          },
-        } satisfies PairingClaimResponse);
       });
 
     const handleListConnections = (
       machine: MachineRow,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const accounts = yield* store.listAccountsByUser(machine.userId);
+        const accounts = yield* store.listTwitchAccounts(machine.accountId);
         return json(200, { connections: accounts.map(toConnection) });
       });
 
@@ -1165,7 +1122,7 @@ export const makeCloudApp = (
           Schema.Struct({ connectionId: Schema.String }),
           request.body,
         );
-        const account = yield* accountFor(machine, body.connectionId);
+        const account = yield* twitchAccountFor(machine, body.connectionId);
         const token = yield* accessTokenFor(account, false);
         return json(200, {
           accessToken: token.accessToken,
@@ -1182,7 +1139,7 @@ export const makeCloudApp = (
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const body = yield* decodeJson(HelixRequest, request.body);
-        const account = yield* accountFor(machine, body.connectionId);
+        const account = yield* twitchAccountFor(machine, body.connectionId);
         if (!body.path.startsWith("/helix/") || body.path.startsWith("/helix//"))
           return yield* badRequest("Helix paths must start with /helix/");
         const missing = body.scopes.filter((scope) => !account.scopes.includes(scope));
@@ -1313,7 +1270,7 @@ export const makeCloudApp = (
       accountId: string,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const account = yield* store.findAccount(accountId);
+        const account = yield* store.findTwitchAccount(accountId);
         if (Option.isNone(account)) return yield* notFound("Unknown EventSub endpoint");
         const messageType = header(request, EventSub.MESSAGE_TYPE_HEADER);
         if (messageType === undefined)
@@ -1348,7 +1305,7 @@ export const makeCloudApp = (
           definition.targetPolicy !== "linked-or-any";
         const linkedIds = needsLinkedAccounts
           ? new Set(
-              (yield* store.listAccountsByUser(account.value.userId)).map(
+              (yield* store.listTwitchAccounts(account.value.accountId)).map(
                 (linked) => linked.twitchUserId,
               ),
             )
@@ -1441,8 +1398,6 @@ export const makeCloudApp = (
           const linkPage = shareLinkPage(url.origin, path);
           if (linkPage !== undefined) return linkPage;
         }
-        if (request.method === "GET" && path === "/oauth/twitch/start")
-          return yield* handleOAuthStart(url);
         if (request.method === "GET" && path === "/oauth/twitch/callback")
           return yield* handleOAuthCallback(request, url);
 
@@ -1452,9 +1407,6 @@ export const makeCloudApp = (
           if (accountId === undefined) return yield* badRequest("Missing connection id");
           return yield* handleWebhook(request, decodeURIComponent(accountId));
         }
-
-        if (request.method === "POST" && path === "/api/pairing/claim")
-          return yield* handlePairingClaim(request);
 
         // Publishing a share needs a signed-in person; reading one needs only its code (decision 0014).
         const authRoute = shareAuth.route(request, url);
@@ -1471,6 +1423,8 @@ export const makeCloudApp = (
         const machine = yield* authenticateMachine(request);
         if (request.method === "GET" && path === "/api/connections")
           return yield* handleListConnections(machine);
+        if (request.method === "POST" && path === "/api/twitch/authorize")
+          return yield* handleTwitchAuthorize(machine, request);
         if (request.method === "POST" && path === "/api/hooks/register")
           return yield* handleRegisterHooks(machine, request);
         if (request.method === "POST" && path === "/api/hooks/unregister")

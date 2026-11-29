@@ -518,7 +518,7 @@ to the current design and does not need workflows.
 
 ## Service integration spec (for the agent owner)
 
-This section is the contract for `apps/agent` and `@ballast/agent-protocol`.
+This section is the contract for `apps/cli` and `@ballast/agent-protocol`.
 It is intentionally not implemented here because those packages are being
 edited concurrently.
 
@@ -633,7 +633,7 @@ maxAgeMs })`:
 - Remove the instance if present; persist. Missing is a no-op.
 
 Add the handlers to `startRuntimeSession` options and the host object in
-`apps/agent/src/runtime-session.ts`. Add `deliverTimer` (or a generic
+`apps/cli/src/runtime-session.ts`. Add `deliverTimer` (or a generic
 `deliver` with a discriminant) to `RuntimeSession`; the worker listener already
 accepts `kind: "timer"`.
 
@@ -796,7 +796,7 @@ pnpm --filter @ballast/core test             # 15 tests passed (2 files)
 pnpm --filter @ballast/planner typecheck     # clean
 pnpm --filter @ballast/planner test          # 13 tests passed (2 files)
 node --experimental-strip-types --no-warnings=ExperimentalWarning \
-  apps/agent/src/bin.ts plan examples/timer-cooldown.ts
+  apps/cli/src/bin.ts plan examples/timer-cooldown.ts
 ~~~
 
 The plan command prints the timer declaration with
@@ -815,5 +815,5 @@ pnpm test                                    # all workspace tests passed (18/19
 The integration plan tests that compare a whole manifest include the additive
 `timers: []` field. The agent, desktop and web suites were run with the
 concurrent workstream's tree and passed. The service integration is still
-specified above rather than implemented, because `apps/agent` and
+specified above rather than implemented, because `apps/cli` and
 `packages/agent-protocol` are owned by that other workstream.

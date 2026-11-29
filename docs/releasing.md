@@ -103,8 +103,8 @@ release on their own schedules).
 | Dispatch on `dev` with `version: X.Y.Z` | `stable` | `X.Y.Z` | `ballast/cli/stable` |
 | Dispatch on `dev` without a version | `dev` | `0.0.0-dev-<run>` | `ballast/cli/dev` |
 
-`pnpm --filter @ballast/agent build:cli` (or
-`node apps/agent/scripts/build-cli.mjs --out <dir>`) builds one archive locally:
+`pnpm --filter @ballast/cli build:cli` (or
+`node apps/cli/scripts/build-cli.mjs --out <dir>`) builds one archive locally:
 `ballast-cli-<version>-<target>.tar.gz` (currently about 35 MiB). `BALLAST_VERSION` stamps the
 version; without it the build hashes the service stage.
 

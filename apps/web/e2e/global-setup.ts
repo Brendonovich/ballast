@@ -141,7 +141,7 @@ export default async function globalSetup(): Promise<void> {
       [
         "--experimental-strip-types",
         "--no-warnings=ExperimentalWarning",
-        join(repoRoot, "apps/agent/src/bin.ts"),
+        join(repoRoot, "apps/cli/src/bin.ts"),
         "serve",
         "--port",
         "0",

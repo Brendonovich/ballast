@@ -293,6 +293,14 @@ const adapter = (
   createProject: () => Effect.succeed(projectDetail),
   listProjectFiles: () => Effect.succeed({ entry: "ballast.ts", files: [] }),
   checkProject: () => Effect.succeed(check),
+  listProjectDependencies: () =>
+    Effect.succeed({ projectId: "project", status: "ready" as const, dependencies: [] }),
+  installProjectDependencies: () =>
+    Effect.succeed({ projectId: "project", status: "ready" as const, dependencies: [] }),
+  addProjectDependency: () =>
+    Effect.succeed({ projectId: "project", status: "ready" as const, dependencies: [] }),
+  removeProjectDependency: () =>
+    Effect.succeed({ projectId: "project", status: "ready" as const, dependencies: [] }),
   listArtifacts: () => Effect.succeed([]),
   restartProject: () => Effect.succeed(restart()),
   shareProject: () => Effect.fail(toolError("sharing is not used in these tests")),

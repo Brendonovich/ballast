@@ -1,4 +1,4 @@
-// Minimal stand-in for `ballast serve` (apps/agent is building the real one).
+// Minimal stand-in for `ballast serve` (apps/cli is building the real one).
 //
 // It implements only what the desktop launcher needs to exercise end to end:
 //   - service.json + service.lock in BALLAST_STATE_DIR

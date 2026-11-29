@@ -784,7 +784,7 @@ const plan = (entry: string) =>
 ```
 
 ```ts
-// apps/agent/src/runtime/bootstrap.ts — runtime is the same init, different host services
+// apps/cli/src/runtime/bootstrap.ts — runtime is the same init, different host services
 process.env.ALCHEMY_PHASE = "runtime";
 
 const main = Effect.gen(function* () {

@@ -75,7 +75,7 @@ if (globalThis.__BALLAST_PHASE__ !== "runtime") {
 }
 ```
 
-Keeping it costs one line in `apps/agent/src/bundle.ts`. Dropping it would not
+Keeping it costs one line in `apps/cli/src/bundle.ts`. Dropping it would not
 remove the layer branch (phase is a runtime value) and would only make direct
 evaluation of a bundle silently plan. The real size win is removing Alchemy, not
 this define.
@@ -179,5 +179,5 @@ $ ballast run examples/tick-echo.ts
 - `packages/core/src/runtime-worker.ts` — no `Stack`/`Stage`; runtime services
   only.
 - `packages/core/package.json` — `alchemy` removed from dependencies.
-- `apps/agent/src/bundle.ts` — the define line only.
+- `apps/cli/src/bundle.ts` — the define line only.
 - `docs/decisions/0001-alchemy-as-script-framework.md` — marked superseded.

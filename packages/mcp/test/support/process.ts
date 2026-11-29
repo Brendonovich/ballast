@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
-export const agentBin = join(repoRoot, "apps/agent/src/bin.ts");
+export const agentBin = join(repoRoot, "apps/cli/src/bin.ts");
 /** The MCP is run through the agent CLI, not its standalone bin. */
 export const mcpCommand = [agentBin, "mcp"] as const;
 export const mcpRoot = repoRoot;

@@ -59,7 +59,7 @@ import {
   surface,
 } from "../ui/primitives.tsx";
 import { LogsPanel } from "./project/LogsPanel.tsx";
-import { TopBarActions, TopBarCenter, TopBarEnd } from "../layout/top-bar-slot.tsx";
+import { TopBarActions, TopBarEnd } from "../layout/top-bar-slot.tsx";
 import { ProjectSidebar } from "./project/ProjectSidebar.tsx";
 import { FileView } from "./project/FileView.tsx";
 import type { SourceJump } from "./project/FileView.tsx";
@@ -79,7 +79,7 @@ import {
 } from "../lib/logs-layout.ts";
 import type { LogsLayout } from "../lib/logs-layout.ts";
 import { leftSidebarHidden } from "../state/left-sidebar.ts";
-import { projectMode, setProjectMode } from "../state/project-mode.ts";
+import { projectMode } from "../state/project-mode.ts";
 import type { ProjectMode } from "../lib/project-mode.ts";
 import { ConnectionDialog } from "./connections/ConnectionDialog.tsx";
 import { ArtifactList } from "./project/ArtifactList.tsx";
@@ -228,11 +228,12 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
   /** The mode is per project and shared with the shell's top bar. */
   const mode = (): ProjectMode => projectMode(projectId());
   const viewOnly = (): boolean => mode() === "view";
-  const selectMode = (next: ProjectMode): void => {
-    setProjectMode(projectId(), next);
+  /** The top bar owns the mode tabs; leaving View drops Develop-only layout state. */
+  createEffect(() => {
+    if (!viewOnly()) return;
     setArtifactFullscreen(false);
-    if (next === "view") setMaximized(undefined);
-  };
+    setMaximized(undefined);
+  });
   /**
    * The View mode's artifact: the row the user picked, else Develop's active
    * artifact tab, else the first declared artifact. Develop's tabs are never
@@ -774,14 +775,13 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
         <div class="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2" data-testid="project-workspace">
           {/* The top bar's switcher shows the name; keep a heading for assistive tech. */}
           <h1 class="sr-only">{project().name}</h1>
-          <TopBarCenter>
-            <ProjectModeToggle mode={mode()} onChange={selectMode} />
-          </TopBarCenter>
           <TopBarActions>
             <ShareButton project={project()} />
-            <Show when={!viewOnly()}>
-              <OpenInButton projectId={projectId()} projectName={project().name} />
-            </Show>
+            <OpenInButton
+              projectId={projectId()}
+              projectName={project().name}
+              disabled={viewOnly()}
+            />
             <RunButton
               action={action()}
               canRestart={canRestart(status())}
@@ -1098,46 +1098,6 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
     </>
   );
 };
-
-const modeOptions: ReadonlyArray<{ readonly mode: ProjectMode; readonly label: string }> = [
-  { mode: "view", label: "View" },
-  { mode: "develop", label: "Develop" },
-];
-
-/** The top bar's View / Develop switch, styled as a small segmented control. */
-const ProjectModeToggle = (props: {
-  readonly mode: ProjectMode;
-  readonly onChange: (mode: ProjectMode) => void;
-}): JSX.Element => (
-  <div
-    role="group"
-    aria-label="Project mode"
-    data-testid="project-mode"
-    class="flex h-7 items-center gap-0.5 rounded-md bg-[var(--v2-background-bg-layer-02)] p-0.5"
-  >
-    <For each={modeOptions}>
-      {(option) => {
-        const selected = (): boolean => props.mode === option.mode;
-        return (
-          <button
-            type="button"
-            data-testid={`project-mode-${option.mode}`}
-            aria-pressed={selected()}
-            class={cx(
-              "h-6 rounded px-2 text-[12px] transition-colors",
-              selected()
-                ? "bg-canvas text-strong shadow-[var(--v2-elevation-button-neutral)]"
-                : "text-muted hover:text-body",
-            )}
-            onClick={() => props.onChange(option.mode)}
-          >
-            {option.label}
-          </button>
-        );
-      }}
-    </For>
-  </div>
-);
 
 interface PendingBinding {
   readonly requirement: ProjectRequirement;

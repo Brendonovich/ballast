@@ -10,7 +10,7 @@ type D1Raw = Effect.Success<Cloudflare.D1.QueryDatabaseClient["raw"]>;
  */
 export const ShareRow = Schema.Struct({
   id: Schema.String,
-  ownerUserId: Schema.String,
+  ownerAccountId: Schema.String,
   name: Schema.String,
   repo: Schema.String,
   shareCode: Schema.String,
@@ -47,7 +47,7 @@ export class ShareStore extends Context.Service<ShareStore, ShareStoreService>()
 const shareColumns = (prefix: string) =>
   [
     ["id", "id"],
-    ["owner_user_id", "ownerUserId"],
+    ["owner_account_id", "ownerAccountId"],
     ["name", "name"],
     ["repo", "repo"],
     ["share_code", "shareCode"],
@@ -74,9 +74,9 @@ export const makeD1ShareStore = (raw: D1Raw): ShareStoreService => {
   return {
     insertShare: (row) =>
       run(
-        "INSERT INTO shares (id, owner_user_id, name, repo, share_code, current_sha, manifest_hash, message, deployed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO shares (id, owner_account_id, name, repo, share_code, current_sha, manifest_hash, message, deployed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         row.id,
-        row.ownerUserId,
+        row.ownerAccountId,
         row.name,
         row.repo,
         row.shareCode,

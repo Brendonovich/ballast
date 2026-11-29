@@ -1,7 +1,7 @@
 /**
  * `@ballast/module-vtube-studio/driver`: the VTube Studio connection driver.
  *
- * Standalone by design: it does not import `apps/agent` and knows nothing
+ * Standalone by design: it does not import `apps/cli` and knows nothing
  * about scripts or RPC. The agent's future ConnectionManager creates one
  * driver layer per configured `(integration, slot)`, provides a
  * `Socket.WebSocketConstructor`, pumps `statusChanges` into

@@ -13,7 +13,7 @@ Electron `44.9.1` as shipped by OpenCode Desktop · Rune `dev@e501fe1a` inspecte
 
 `docs/PLAN.md` and D8 say the desktop shell is **Rune + CEF**, the same approach as the
 "OpenCode Desktop rewrite", with Electron as the fallback. The current repo has only a CLI
-(`apps/agent`): `ballast plan` and `ballast run` evaluate **one** script in-process, with one
+(`apps/cli`): `ballast plan` and `ballast run` evaluate **one** script in-process, with one
 `worker_threads` generation per reload and connection configuration passed as flags. The product
 needs a different shape:
 
@@ -238,7 +238,7 @@ Why:
 
 - The agent uses `worker_threads` with real file paths: `packages/planner/src/plan-worker-client.ts`
   creates `new Worker(new URL("./plan-worker.ts", import.meta.url))`, and
-  `apps/agent/src/runtime-session.ts` creates a worker from a rolldown bundle written at runtime.
+  `apps/cli/src/runtime-session.ts` creates a worker from a rolldown bundle written at runtime.
   A single-file SEA cannot load modules from the file system in its injected main script; Node's
   docs say module loading reads no files and `import()` of file modules throws. Worker entrypoints
   would need the VFS/asset workaround (Node 26.9+ only), and native addons still need a temp file.
@@ -334,7 +334,7 @@ Locations, in discovery order for CLI/other clients:
    `~/.local/state` (macOS/Linux); on Windows `%LOCALAPPDATA%\Ballast\state\service.json`.
 3. `<data>/ballast/service.json` for older installs (`XDG_DATA_HOME`, else
    `~/.local/share`; Windows `%LOCALAPPDATA%\Ballast`), matching the existing
-   `resolveDataDir()` in `apps/agent/src/twitch/config.ts`.
+   `resolveDataDir()` in `apps/cli/src/twitch/config.ts`.
 
 This mirrors the opencode-kit rule: clients look in state, then config/data, and validate the
 `url` is loopback before using it. The Electron shell reads the same file and checks
@@ -465,7 +465,7 @@ project's Scripts list. Projects are added from the switcher or Settings.
 | **Shell chrome** | Window, tray icon/menu, service health/version, connection-to-service state, update badge | `GetHealth`, `GetServiceInfo`, `WatchService`; Electron updater events | Show/Hide, Start/Restart service, Stop Ballast, Quit UI, Install update |
 | **Projects** | List of projects (name, root, script count, running count, last error); add/remove | `ListProjects`, `GetProject`, `WatchService` | `AddProject(path)`, `RemoveProject` (files untouched), switch project |
 | **Connections** | Service-wide list grouped by integration, one row per connection (title, slot label, status pill, account/detail, used-by projects/scripts). Detail pane: fields, mode, scopes, last error | `ListConnections`, `GetConnection`, `WatchService` | `ConfigureConnection` (URL/password, Twitch client id/secret), `ConnectConnection`, `DisconnectConnection`, `StartConnectionAuth` (browser/device code), re-auth when `scopes.missing` is non-empty |
-| **Cloud** | Link state, Twitch account, machine name/id, relay connected/pending, last event time (one pairing for all projects) | `GetCloudStatus`, `WatchService` | `BeginCloudPairing` (open URL, show code), `PairCloud` (paste code), `UnpairCloud` |
+| **Cloud** | Link state, Twitch account, machine name/id, relay connected/pending, last event time (one pairing for all projects) | `GetCloudStatus`, `WatchService` | `BeginCloudPairing` (open URL; the service finishes on its loopback callback), `UnpairCloud` |
 | **Scripts list** | For the selected project (or all): name, status, enabled, generation, last error, updated-at; new scripts marked “Not started — review and start” | `ListScripts({ projectId? })`, `WatchService` | Open; Start/Stop/Restart; Plan; set enabled (resume on restart) |
 | **Script detail: Overview** | Manifest: params form, connections (slot → bound service-wide connection + status), topics (scopes, onStale, maxAge, condition), requests (scopes), unresolved warnings | `GetScript({ projectId, scriptId })`, `PlanScript`, `WatchService` | `SetScriptParam`; open the matching connection; Plan |
 | **Script detail: Consent** | Banner/modal with the diff: added scopes, connections, topics, requests; which scripts/projects need them | `GetScript.pendingConsent`, `ListConsents({ projectId? })`, `WatchService` | `ApproveConsent`, `RejectConsent` |
@@ -501,7 +501,7 @@ Notes:
 ## 4. `@ballast/agent-protocol`
 
 Created `packages/agent-protocol` as the transport-independent contract. It depends only on
-`effect`; it does not import `@ballast/core`, `apps/agent` or Alchemy, so it stays stable while
+`effect`; it does not import `@ballast/core`, `apps/cli` or Alchemy, so it stays stable while
 the script engine and integrations are in flight.
 
 Modules:
@@ -513,7 +513,7 @@ Modules:
 | `src/service.ts` | `ServiceInfo` (apiVersion, pid, defaultProjectId, platform, capabilities), `HealthStatus` |
 | `src/scripts.ts` | `ScriptRef`, `ScriptSummary` (projectId, enabled), `ParamView`, manifest views (params/connections/topics/requests/unresolved), `ManifestDiff`, `ConsentRequest`, `ScriptDetail`, `ScriptView` + reserved `GraphView` |
 | `src/connections.ts` | `ConnectionSummary` (fields, redacted values, scopes, account, `usedBy: ScriptRef[]`), configure/connect/auth schemas |
-| `src/cloud.ts` | `CloudStatus`, pairing session, `PairCloud` payloads |
+| `src/cloud.ts` | `CloudStatus` and the pairing session |
 | `src/logs.ts` | `LogEntry`, `EventRecord`, project/script stream filters |
 | `src/events.ts` | `ServiceSnapshot` and `ServiceEvent` (snapshot, project, script, connection, cloud, consent, health) |
 | `src/requests.ts` | Shared payload structs (`{ projectId, scriptId }`, param, enabled, reject consent) |
@@ -526,7 +526,7 @@ RPCs: `GetServiceInfo`, `GetHealth`, `ShutdownService`; `ListProjects`,
 `StartScript`, `StopScript`, `RestartScript`, `SetScriptParam`, `SetScriptEnabled`,
 `ListConsents`, `ApproveConsent`, `RejectConsent`; `ListConnections`, `GetConnection`,
 `ConfigureConnection`, `ConnectConnection`, `DisconnectConnection`, `StartConnectionAuth`;
-`GetCloudStatus`, `BeginCloudPairing`, `PairCloud`, `UnpairCloud`; streaming `StreamLogs`,
+`GetCloudStatus`, `BeginCloudPairing`, `UnpairCloud`; streaming `StreamLogs`,
 `StreamEvents`, `WatchService`.
 
 Design points:
@@ -578,7 +578,7 @@ the contract; nobody imports another workstream's source.
 
 | Boundary | Contract |
 |---|---|
-| **A (shell + UI) ↔ B (service)** | `AgentRpcs` from `@ballast/agent-protocol`; `service.json` discovery; `/rpc` WebSocket; bearer token/session cookie. A uses `MockAgentLayer` until B answers `/health`. No direct imports from `apps/agent`. |
+| **A (shell + UI) ↔ B (service)** | `AgentRpcs` from `@ballast/agent-protocol`; `service.json` discovery; `/rpc` WebSocket; bearer token/session cookie. A uses `MockAgentLayer` until B answers `/health`. No direct imports from `apps/cli`. |
 | **B (service) ↔ C (spawn/update)** | `ballast serve [--port 0] [--dev] [--supervised]`; `service.json` (apiVersion, version, pid, url, token, defaultProjectId) + `service.lock`; shutdown always exits 0; `GetServiceInfo`/`GetHealth`/`ShutdownService`; service stage layout below. C never changes service state files. |
 | **A (shell) ↔ C (spawn/update)** | Electron IPC: `service.status` (phase/running/version), `service.start`, `service.stop`, `service.restart`, `update.install`. UI Settings/tray call these; the renderer never spawns processes. |
 | **Stage layout** | `<userData>/service/<version>/{main.mjs,plan-worker.mjs,web/}`; the running stage is never overwritten; `service.json` lives in `<state>/ballast/`. |
@@ -599,7 +599,7 @@ Can start now; independent of the in-flight engine work.
 Acceptance: the whole UI works in a browser against `MockAgentLayer`; the packaged shell opens
 that UI, and quitting the window leaves the service process alive.
 
-### B — `ballast serve` real service in `apps/agent`
+### B — `ballast serve` real service in `apps/cli`
 
 Mostly **[wait]** for the Twitch-wiring agent. Start with B1/B6 which touch only new files where
 possible; do not rewrite `run.ts`/`runtime-session.ts` until its owner lands.
@@ -608,14 +608,14 @@ possible; do not rewrite `run.ts`/`runtime-session.ts` until its owner lands.
 |---|---|---|
 | B1 service bootstrap | New `serve` entry: token + `service.json` + lock, HTTP/WS, `/health`, `/rpc` with protocol handlers (stub data first), static `web/`, `--supervised`, graceful shutdown. | — |
 | B2 ProjectManager/ProjectStore | Register roots (`projects.json`); per-project `.ballast`; add/remove; watch `scripts/**/*.ts`; project-scoped script discovery. | planner manifest shape |
-| B3 ScriptManager | Extract one-script lifecycle from `run.ts`/`runtime-session.ts`; plan → diff → consent; start/stop/restart; generations; `enabled` resume; new scripts stopped. Keep the in-process CLI. | **apps/agent/run.ts etc.** |
-| B4 ConnectionManager + shared bus | One driver per service-wide connection; reference-count by running manifests; scopes union; reconnect; per-project topic filters. | **apps/agent drivers, integrations** |
+| B3 ScriptManager | Extract one-script lifecycle from `run.ts`/`runtime-session.ts`; plan → diff → consent; start/stop/restart; generations; `enabled` resume; new scripts stopped. Keep the in-process CLI. | **apps/cli/run.ts etc.** |
+| B4 ConnectionManager + shared bus | One driver per service-wide connection; reference-count by running manifests; scopes union; reconnect; per-project topic filters. | **apps/cli drivers, integrations** |
 | B5 Logs/events | Worker log notification or structured stdout; tag project/script; ring buffers + `seq`; bus tap for inbound/outbound events; `StreamLogs`/`StreamEvents`. | **runtime protocol in packages/core** |
 | B6 CloudLink | Pairing begin/claim, relay reconnect, Twitch cloud transport; one per service. | **apps/cloud / 0002** (can start against existing HTTP) |
 | B7 lifecycle RPCs | `ShutdownService` (exit 0), project/script/consent handlers, health counts. | B1 |
 | B8 contract tests | Start the real service in a temp project; call every `AgentRpcs` member; assert worker/connection/log/event behaviour. | B1–B6 |
 
-Acceptance: `pnpm --filter @ballast/agent serve` starts, discovers, serves the UI, runs two
+Acceptance: `pnpm --filter @ballast/cli serve` starts, discovers, serves the UI, runs two
 projects' scripts, keeps running after the client disconnects, and stops on RPC.
 
 ### C — service spawn, replace and update in the shell

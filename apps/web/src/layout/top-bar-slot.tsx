@@ -11,11 +11,6 @@ export const TopBarSlotContext = createContext<Accessor<HTMLElement | undefined>
   () => undefined,
 );
 
-/** The top bar's centered slot, for the project's View / Develop switch. */
-export const TopBarCenterContext = createContext<Accessor<HTMLElement | undefined>>(
-  () => undefined,
-);
-
 /** The top bar's far-right slot, for the project sidebar toggle. */
 export const TopBarEndContext = createContext<Accessor<HTMLElement | undefined>>(
   () => undefined,
@@ -39,15 +34,6 @@ export const TopBarActions = (props: { readonly children: JSX.Element }): JSX.El
 
 export const TopBarEnd = (props: { readonly children: JSX.Element }): JSX.Element => {
   const slot = useContext(TopBarEndContext);
-  return (
-    <Show when={slot()}>
-      {(element) => <Portal mount={element()}>{props.children}</Portal>}
-    </Show>
-  );
-};
-
-export const TopBarCenter = (props: { readonly children: JSX.Element }): JSX.Element => {
-  const slot = useContext(TopBarCenterContext);
   return (
     <Show when={slot()}>
       {(element) => <Portal mount={element()}>{props.children}</Portal>}

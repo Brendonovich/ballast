@@ -62,6 +62,7 @@ const ChoiceIcon = (props: { readonly choice: OpenChoice; readonly size?: number
 export const OpenInButton = (props: {
   readonly projectId: string;
   readonly projectName: string;
+  readonly disabled?: boolean;
 }): JSX.Element => {
   const store = useAgent();
   const [openers, setOpeners] = createSignal<ProjectOpeners>();
@@ -121,6 +122,7 @@ export const OpenInButton = (props: {
   };
 
   const run = (choice: OpenChoice): void => {
+    if (props.disabled === true) return;
     setOpen(false);
     const key = choiceKey({ opener: choice.opener.opener, agent: choice.agent });
     writeChoice(key);
@@ -150,6 +152,7 @@ export const OpenInButton = (props: {
   });
 
   const toggleMenu = (): void => {
+    if (props.disabled === true) return;
     const next = !open();
     setOpen(next);
     if (next) void refresh();
@@ -193,8 +196,8 @@ export const OpenInButton = (props: {
         variant="outline"
         class="h-7 rounded-r-none"
         data-testid="open-in-primary"
-        title={primaryTitle()}
-        disabled={primary() === undefined}
+        title={props.disabled === true ? "Open is available in Develop" : primaryTitle()}
+        disabled={props.disabled === true || primary() === undefined}
         loading={store.isPending(`project:${props.projectId}:open`)}
         icon={<Show when={primary()}>{(choice) => <ChoiceIcon choice={choice()} size={12} />}</Show>}
         onClick={() => {
@@ -210,8 +213,10 @@ export const OpenInButton = (props: {
         aria-label="Open in…"
         aria-haspopup="menu"
         aria-expanded={open()}
+        title={props.disabled === true ? "Open is available in Develop" : undefined}
+        disabled={props.disabled === true}
         class={cx(
-          "inline-flex h-7 w-6 items-center justify-center rounded-r-md border border-l-0 border-edge-strong text-muted transition-colors hover:bg-hover hover:text-body",
+          "inline-flex h-7 w-6 items-center justify-center rounded-r-md border border-l-0 border-edge-strong text-muted transition-colors hover:bg-hover hover:text-body disabled:opacity-40 disabled:hover:bg-transparent",
           open() && "bg-hover",
         )}
         onClick={toggleMenu}

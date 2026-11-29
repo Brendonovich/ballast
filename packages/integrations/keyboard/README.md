@@ -49,7 +49,7 @@ yield* keyboard.toggle({ key: "A", state: "down" });
 `Driver` is a standalone Effect service (`connect`, `disconnect`, `events`,
 `status`, `request`, `options`) with the native addon behind
 `KeyboardBackend`. Tests inject a fake backend with `layerWith`. The driver
-does not import anything from `apps/agent`; the service's ConnectionManager
+does not import anything from `apps/cli`; the service's ConnectionManager
 will adapt it.
 
 `connect({ slot, topics, permission? })` takes the manifest topics for that

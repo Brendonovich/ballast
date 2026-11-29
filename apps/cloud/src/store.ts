@@ -4,15 +4,26 @@ import { WebhookStaticResponse } from "@ballast/cloud-protocol";
 
 import { SealedSecret } from "./secrets.ts";
 
-export const UserRow = Schema.Struct({
+/** A person: the owner of machines, connections, hooks and shares (decision 0015). */
+export const AccountRow = Schema.Struct({
   id: Schema.String,
-  login: Schema.String,
-  displayName: Schema.String,
-  email: Schema.NullOr(Schema.String),
+  /** Display handle. Always present; falls back to the id. */
+  username: Schema.String,
+  name: Schema.String,
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
-export type UserRow = typeof UserRow.Type;
+export type AccountRow = typeof AccountRow.Type;
+
+/** A sign-in identity linked to an account, keyed by the issuer's subject. */
+export const AccountIdentityRow = Schema.Struct({
+  accountId: Schema.String,
+  issuer: Schema.String,
+  subject: Schema.String,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+});
+export type AccountIdentityRow = typeof AccountIdentityRow.Type;
 
 export const AccountSecrets = Schema.Struct({
   refreshToken: SealedSecret,
@@ -24,7 +35,7 @@ export type AccountSecrets = typeof AccountSecrets.Type;
 
 export const TwitchAccountRow = Schema.Struct({
   id: Schema.String,
-  userId: Schema.String,
+  accountId: Schema.String,
   twitchUserId: Schema.String,
   login: Schema.String,
   displayName: Schema.String,
@@ -43,7 +54,7 @@ export type TwitchAccountRow = typeof TwitchAccountRow.Type;
 
 export const MachineRow = Schema.Struct({
   id: Schema.String,
-  userId: Schema.String,
+  accountId: Schema.String,
   name: Schema.String,
   tokenHash: Schema.String,
   createdAt: Schema.Number,
@@ -51,18 +62,42 @@ export const MachineRow = Schema.Struct({
 });
 export type MachineRow = typeof MachineRow.Type;
 
-export const PairingCodeRow = Schema.Struct({
-  code: Schema.String,
-  userId: Schema.String,
+export const AuthPurpose = Schema.Literals(["share", "pairing"]);
+export type AuthPurpose = typeof AuthPurpose.Type;
+
+/** A browser sign-in in flight: shares and pairing share one handoff. */
+export const AuthSignInRow = Schema.Struct({
+  state: Schema.String,
+  purpose: AuthPurpose,
+  /** Sealed JSON; see `shares/auth.ts`. */
+  payload: Schema.String,
   createdAt: Schema.Number,
   expiresAt: Schema.Number,
 });
-export type PairingCodeRow = typeof PairingCodeRow.Type;
+export type AuthSignInRow = typeof AuthSignInRow.Type;
+
+/** A redeemed browser sign-in: a share session or a machine pairing. */
+export const AuthCodeRow = Schema.Struct({
+  codeHash: Schema.String,
+  purpose: AuthPurpose,
+  accountId: Schema.String,
+  /** The issuer that authenticated the account for this handoff. */
+  issuer: Schema.String,
+  codeChallenge: Schema.String,
+  redirectUri: Schema.String,
+  machineName: Schema.NullOr(Schema.String),
+  platform: Schema.NullOr(Schema.String),
+  createdAt: Schema.Number,
+  expiresAt: Schema.Number,
+});
+export type AuthCodeRow = typeof AuthCodeRow.Type;
 
 export const OAuthStateRow = Schema.Struct({
   state: Schema.String,
   scopes: Schema.Array(Schema.String),
   redirectUri: Schema.String,
+  /** The account connecting Twitch (decision 0015). */
+  accountId: Schema.NullOr(Schema.String),
   createdAt: Schema.Number,
   expiresAt: Schema.Number,
 });
@@ -133,46 +168,17 @@ export const WebhookHookRow = Schema.Struct({
 });
 export type WebhookHookRow = typeof WebhookHookRow.Type;
 
-/** A person signed in to the share server (decision 0014), keyed by the issuer's subject. */
-export const ShareUserRow = Schema.Struct({
+/** A person session on this server (decision 0014). */
+export const AccountSessionRow = Schema.Struct({
   id: Schema.String,
+  accountId: Schema.String,
   issuer: Schema.String,
-  subject: Schema.String,
-  name: Schema.NullOr(Schema.String),
-  username: Schema.NullOr(Schema.String),
-  createdAt: Schema.Number,
-  updatedAt: Schema.Number,
-});
-export type ShareUserRow = typeof ShareUserRow.Type;
-
-export const ShareSessionRow = Schema.Struct({
-  id: Schema.String,
-  userId: Schema.String,
   tokenHash: Schema.String,
   deviceName: Schema.String,
   createdAt: Schema.Number,
   lastUsedAt: Schema.Number,
 });
-export type ShareSessionRow = typeof ShareSessionRow.Type;
-
-export const ShareSignInRow = Schema.Struct({
-  state: Schema.String,
-  /** Sealed JSON; see `shares/auth.ts`. */
-  payload: Schema.String,
-  createdAt: Schema.Number,
-  expiresAt: Schema.Number,
-});
-export type ShareSignInRow = typeof ShareSignInRow.Type;
-
-export const ShareAuthCodeRow = Schema.Struct({
-  codeHash: Schema.String,
-  userId: Schema.String,
-  codeChallenge: Schema.String,
-  redirectUri: Schema.String,
-  createdAt: Schema.Number,
-  expiresAt: Schema.Number,
-});
-export type ShareAuthCodeRow = typeof ShareAuthCodeRow.Type;
+export type AccountSessionRow = typeof AccountSessionRow.Type;
 
 /**
  * Durable storage for everything except relay buffers. Relay buffers live in
@@ -186,17 +192,31 @@ export interface CloudStoreService {
     now: number,
   ) => Effect.Effect<Option.Option<OAuthStateRow>>;
 
-  // Users and Twitch connections
-  readonly upsertUser: (row: UserRow) => Effect.Effect<void>;
-  readonly findUser: (id: string) => Effect.Effect<Option.Option<UserRow>>;
+  // Accounts and Twitch connections
+  readonly upsertAccount: (row: AccountRow) => Effect.Effect<void>;
+  readonly findAccount: (id: string) => Effect.Effect<Option.Option<AccountRow>>;
+  readonly findAccountByIdentity: (
+    issuer: string,
+    subject: string,
+  ) => Effect.Effect<Option.Option<AccountRow>>;
+  /**
+   * Find the account for an identity, creating both when it is new. Display
+   * fields refresh only when the sign-in provided them.
+   */
+  readonly upsertIdentityAccount: (input: {
+    readonly account: AccountRow;
+    readonly identity: AccountIdentityRow;
+  }) => Effect.Effect<AccountRow>;
   readonly upsertTwitchAccount: (row: TwitchAccountRow) => Effect.Effect<void>;
-  readonly findAccount: (id: string) => Effect.Effect<Option.Option<TwitchAccountRow>>;
-  readonly findAccountByTwitchUser: (
-    userId: string,
+  readonly findTwitchAccount: (
+    id: string,
+  ) => Effect.Effect<Option.Option<TwitchAccountRow>>;
+  /** Twitch user ids are globally unique so a connection cannot be copied. */
+  readonly findTwitchAccountByTwitchUser: (
     twitchUserId: string,
   ) => Effect.Effect<Option.Option<TwitchAccountRow>>;
-  readonly listAccountsByUser: (
-    userId: string,
+  readonly listTwitchAccounts: (
+    accountId: string,
   ) => Effect.Effect<ReadonlyArray<TwitchAccountRow>>;
   /**
    * Commit refreshed token material. When `lockToken` is provided the update
@@ -250,11 +270,6 @@ export interface CloudStoreService {
   readonly pruneHooks: (before: number) => Effect.Effect<void>;
 
   // Pairing and machines
-  readonly insertPairingCode: (row: PairingCodeRow) => Effect.Effect<void>;
-  readonly takePairingCode: (
-    code: string,
-    now: number,
-  ) => Effect.Effect<Option.Option<PairingCodeRow>>;
   readonly insertMachine: (row: MachineRow) => Effect.Effect<void>;
   readonly findMachine: (id: string) => Effect.Effect<Option.Option<MachineRow>>;
   readonly findMachineByTokenHash: (
@@ -262,22 +277,21 @@ export interface CloudStoreService {
   ) => Effect.Effect<Option.Option<MachineRow>>;
   readonly touchMachine: (id: string, now: number) => Effect.Effect<void>;
 
-  // Share-server sign-in (decision 0014)
-  readonly insertShareSignIn: (row: ShareSignInRow) => Effect.Effect<void>;
+  // Browser sign-in for shares and pairing (decisions 0014, 0015)
+  readonly insertAuthSignIn: (row: AuthSignInRow) => Effect.Effect<void>;
   /** Single use: the row is deleted; expired rows are not returned. */
-  readonly takeShareSignIn: (state: string, now: number) => Effect.Effect<Option.Option<ShareSignInRow>>;
-  /** Insert or refresh the display fields; returns the stored row (its id is stable). */
-  readonly upsertShareUser: (row: ShareUserRow) => Effect.Effect<ShareUserRow>;
-  readonly findShareUser: (id: string) => Effect.Effect<Option.Option<ShareUserRow>>;
-  readonly insertShareAuthCode: (row: ShareAuthCodeRow) => Effect.Effect<void>;
+  readonly takeAuthSignIn: (state: string, now: number) => Effect.Effect<Option.Option<AuthSignInRow>>;
+  readonly insertAuthCode: (row: AuthCodeRow) => Effect.Effect<void>;
   /** Single use: the row is deleted; expired rows are not returned. */
-  readonly takeShareAuthCode: (codeHash: string, now: number) => Effect.Effect<Option.Option<ShareAuthCodeRow>>;
-  readonly insertShareSession: (row: ShareSessionRow) => Effect.Effect<void>;
-  readonly findShareSessionByTokenHash: (tokenHash: string) => Effect.Effect<Option.Option<ShareSessionRow>>;
-  readonly touchShareSession: (id: string, now: number) => Effect.Effect<void>;
-  readonly deleteShareSession: (id: string) => Effect.Effect<void>;
+  readonly takeAuthCode: (codeHash: string, now: number) => Effect.Effect<Option.Option<AuthCodeRow>>;
+  readonly insertAccountSession: (row: AccountSessionRow) => Effect.Effect<void>;
+  readonly findAccountSessionByTokenHash: (
+    tokenHash: string,
+  ) => Effect.Effect<Option.Option<AccountSessionRow>>;
+  readonly touchAccountSession: (id: string, now: number) => Effect.Effect<void>;
+  readonly deleteAccountSession: (id: string) => Effect.Effect<void>;
   /** Drop expired sign-ins and codes, and sessions unused since `staleBefore`. */
-  readonly pruneShareAuth: (now: number, staleBefore: number) => Effect.Effect<void>;
+  readonly pruneAuth: (now: number, staleBefore: number) => Effect.Effect<void>;
 
   // Rate limits
   /**

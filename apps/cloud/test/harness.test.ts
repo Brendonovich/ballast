@@ -176,7 +176,7 @@ describe("local end-to-end harness", () => {
       const relay = new MemoryRelay();
       const test = await makeTestApp({ relay: relay.gateway });
       const { account, webhookSecret } = await test.seedAccount({});
-      const machine = await test.seedMachine(account.userId);
+      const machine = await test.seedMachine(account.accountId);
       await test.seedSubscription(account, machine.machineId, { providerSubscriptionId: "sub-1" });
 
       const wss = new WebSocketServer({ noServer: true });

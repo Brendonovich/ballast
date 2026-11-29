@@ -68,6 +68,11 @@ import {
   RemoveProjectRequest,
 } from "./projects.ts";
 import {
+  AddProjectDependencyRequest,
+  ProjectDependencies,
+  RemoveProjectDependencyRequest,
+} from "./dependencies.ts";
+import {
   CreateProjectRequest,
   ListProjectFilesRequest,
   ListProjectFilesResponse,
@@ -201,6 +206,34 @@ export const OpenProject = Rpc.make("OpenProject", {
 export const CheckProject = Rpc.make("CheckProject", {
   payload: ProjectIdRequest,
   success: ProjectCheckResult,
+  error: AgentError,
+});
+
+/** Third-party packages declared by the project and whether they are installed. */
+export const ListProjectDependencies = Rpc.make("ListProjectDependencies", {
+  payload: ProjectIdRequest,
+  success: ProjectDependencies,
+  error: AgentError,
+});
+
+/** Install or refresh the project's third-party packages from package.json. */
+export const InstallProjectDependencies = Rpc.make("InstallProjectDependencies", {
+  payload: ProjectIdRequest,
+  success: ProjectDependencies,
+  error: AgentError,
+});
+
+/** Add a package to package.json and install it. */
+export const AddProjectDependency = Rpc.make("AddProjectDependency", {
+  payload: AddProjectDependencyRequest,
+  success: ProjectDependencies,
+  error: AgentError,
+});
+
+/** Remove a package from package.json and refresh the installed tree. */
+export const RemoveProjectDependency = Rpc.make("RemoveProjectDependency", {
+  payload: RemoveProjectDependencyRequest,
+  success: ProjectDependencies,
   error: AgentError,
 });
 
@@ -465,17 +498,10 @@ export const ListCloudAccounts = Rpc.make("ListCloudAccounts", {
   error: AgentError,
 });
 
-/** Ask the cloud for a pairing code/URL to show the user. */
+/** Start pairing in the browser; the service finishes on its loopback callback. */
 export const BeginCloudPairing = Rpc.make("BeginCloudPairing", {
   payload: Schema.Struct({ machineName: Schema.String }),
   success: CloudPairingSession,
-  error: AgentError,
-});
-
-/** Claim a pairing code after the user finishes signing in. */
-export const PairCloud = Rpc.make("PairCloud", {
-  payload: Schema.Struct({ code: Schema.String, machineName: Schema.String }),
-  success: CloudStatus,
   error: AgentError,
 });
 
@@ -583,6 +609,10 @@ export const AgentRpcs = RpcGroup.make(
   ListProjectOpeners,
   OpenProject,
   CheckProject,
+  ListProjectDependencies,
+  InstallProjectDependencies,
+  AddProjectDependency,
+  RemoveProjectDependency,
   PlanProject,
   StartProject,
   StopProject,
@@ -621,7 +651,6 @@ export const AgentRpcs = RpcGroup.make(
   GetCloudStatus,
   ListCloudAccounts,
   BeginCloudPairing,
-  PairCloud,
   UnpairCloud,
   ListArtifacts,
   GetArtifactView,

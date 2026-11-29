@@ -56,7 +56,6 @@ export const SettingsScreen = (): JSX.Element => {
   const [unpairOpen, setUnpairOpen] = createSignal(false);
   const [machineName, setMachineName] = createSignal(readMachineName());
   const [session, setSession] = createSignal<CloudPairingSession>();
-  const [code, setCode] = createSignal("");
 
   onMount(() => {
     if (bridge === undefined) return;
@@ -111,19 +110,7 @@ export const SettingsScreen = (): JSX.Element => {
     if (machine === "") return;
     rememberMachineName(machine);
     const created = await store.beginCloudPairing(machine);
-    if (created !== undefined) {
-      setSession(created);
-      setCode("");
-    }
-  };
-
-  const confirmPairing = async (): Promise<void> => {
-    if (code().trim() === "") return;
-    const result = await store.pairCloud(code().trim(), machineName().trim());
-    if (result !== undefined) {
-      setSession(undefined);
-      setCode("");
-    }
+    if (created !== undefined) setSession(created);
   };
 
   const cloud = () => store.cloud();
@@ -280,10 +267,7 @@ export const SettingsScreen = (): JSX.Element => {
                 {(pairing) => (
                   <div class="rounded-md border border-edge bg-layer px-3 py-2.5">
                     <div class="flex items-center gap-2 text-[12px]">
-                      <span class="text-muted">Code</span>
-                      <span class="font-mono text-[15px] tracking-widest text-strong">
-                        {pairing().code}
-                      </span>
+                      <span class="text-muted">Waiting for sign-in</span>
                       <a
                         href={pairing().url}
                         target="_blank"
@@ -294,26 +278,6 @@ export const SettingsScreen = (): JSX.Element => {
                       </a>
                     </div>
                     <p class="mt-1 text-[11px] text-muted">{pairing().instructions}</p>
-                    <div class="mt-2 flex items-end gap-2">
-                      <Field label="Code from the page" class="flex-1">
-                        <TextInput
-                          data-testid="cloud-pair-code"
-                          value={code()}
-                          onInput={(event) => setCode(event.currentTarget.value)}
-                          placeholder="BCDF-2345"
-                          class="font-mono uppercase tracking-wider"
-                        />
-                      </Field>
-                      <Button
-                        variant="primary"
-                        data-testid="cloud-pair"
-                        loading={store.isPending("cloud:pair")}
-                        disabled={code().trim() === ""}
-                        onClick={() => void confirmPairing()}
-                      >
-                        Confirm
-                      </Button>
-                    </div>
                   </div>
                 )}
               </Show>

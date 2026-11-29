@@ -19,7 +19,7 @@ import { Clock, Effect } from "effect";
 import { HttpError, forbidden, notFound, upstreamError } from "../errors.ts";
 import { clientIp, decodeJson, json } from "../http.ts";
 import type { HttpRequest, HttpResponse } from "../http.ts";
-import type { SharePrincipal } from "./auth.ts";
+import type { AuthPrincipal } from "./auth.ts";
 
 export const SHARE_WINDOW_MS = 15 * 60_000;
 export const SHARES_PER_WINDOW = 20;
@@ -44,13 +44,13 @@ export interface ShareRoutesDeps {
   ) => Effect.Effect<void, HttpError>;
 }
 
-const infoOf = (row: ShareRow, who: SharePrincipal | undefined): ShareInfo => ({
+const infoOf = (row: ShareRow, who: AuthPrincipal | undefined): ShareInfo => ({
   shareId: row.id,
   name: row.name,
   currentSha: row.currentSha,
   message: row.message,
   deployedAt: row.deployedAt,
-  owner: who !== undefined && row.ownerUserId === who.user.id,
+  owner: who !== undefined && row.ownerAccountId === who.account.id,
 });
 
 /**
@@ -77,21 +77,21 @@ const fromSharesApi = (error: SharesApiError): HttpError =>
 export const makeShareRoutes = (deps: ShareRoutesDeps) => {
   const { api } = deps;
 
-  const owned = (who: SharePrincipal, id: string) =>
+  const owned = (who: AuthPrincipal, id: string) =>
     Effect.flatMap(api.getShare(id), (row) =>
       row === null
         ? Effect.fail(notFound("Unknown share"))
-        : row.ownerUserId === who.user.id
+        : row.ownerAccountId === who.account.id
           ? Effect.succeed(row)
           : Effect.fail(forbidden("Only the share's owner can do that")),
     );
 
-  const create = (who: SharePrincipal, request: HttpRequest) =>
+  const create = (who: AuthPrincipal, request: HttpRequest) =>
     Effect.gen(function* () {
       const body = yield* decodeJson(CreateShareRequest, request.body);
-      yield* deps.enforceRateLimit("share:" + who.user.id, SHARES_PER_WINDOW, SHARE_WINDOW_MS, yield* Clock.currentTimeMillis);
+      yield* deps.enforceRateLimit("share:" + who.account.id, SHARES_PER_WINDOW, SHARE_WINDOW_MS, yield* Clock.currentTimeMillis);
       const row = yield* api
-        .createShare({ ownerUserId: who.user.id, name: body.name })
+        .createShare({ ownerAccountId: who.account.id, name: body.name })
         .pipe(Effect.mapError(fromSharesApi));
       return json(201, {
         share: infoOf(row, who),
@@ -99,19 +99,19 @@ export const makeShareRoutes = (deps: ShareRoutesDeps) => {
       } satisfies CreateShareResponse);
     });
 
-  const get = (who: SharePrincipal, id: string) =>
+  const get = (who: AuthPrincipal, id: string) =>
     Effect.map(owned(who, id), (row) =>
       json(200, { share: infoOf(row, who), shareCode: formatShareCode(row.shareCode) }),
     );
 
-  const deployToken = (who: SharePrincipal, id: string) =>
+  const deployToken = (who: AuthPrincipal, id: string) =>
     Effect.gen(function* () {
       yield* owned(who, id);
       const token = yield* api.deployToken(id).pipe(Effect.mapError(fromSharesApi));
       return json(200, token satisfies DeployTokenResponse);
     });
 
-  const finalize = (who: SharePrincipal, id: string, request: HttpRequest) =>
+  const finalize = (who: AuthPrincipal, id: string, request: HttpRequest) =>
     Effect.gen(function* () {
       const body = yield* decodeJson(FinalizeDeployRequest, request.body);
       yield* owned(who, id);
@@ -162,7 +162,7 @@ export const makeShareRoutes = (deps: ShareRoutesDeps) => {
 
   /** Publishing routes for the signed-in owner; undefined when the path is not one. */
   const route = (
-    who: SharePrincipal,
+    who: AuthPrincipal,
     request: HttpRequest,
     url: URL,
   ): Effect.Effect<HttpResponse, HttpError> | undefined => {

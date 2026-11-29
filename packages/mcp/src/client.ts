@@ -21,6 +21,7 @@ import type {
   ListEventHistorySubscriptionsRequest,
   ListEventHistorySubscriptionsResponse,
   ProjectCheckResult,
+  ProjectDependencies,
   ProjectDetail,
   ProjectSummary,
   QueryEventHistoryRequest,
@@ -125,6 +126,21 @@ export interface AgentGateway {
   ) => Effect.Effect<ProjectDetail, ToolError>;
   /** Non-applying typecheck + bundle + plan + diff. */
   readonly checkProject: (projectId: string) => Effect.Effect<ProjectCheckResult, ToolError>;
+  readonly listProjectDependencies: (
+    projectId: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
+  readonly installProjectDependencies: (
+    projectId: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
+  readonly addProjectDependency: (
+    projectId: string,
+    packageName: string,
+    spec?: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
+  readonly removeProjectDependency: (
+    projectId: string,
+    name: string,
+  ) => Effect.Effect<ProjectDependencies, ToolError>;
   readonly listProjectFiles: (
     projectId: string,
   ) => Effect.Effect<ListProjectFilesResponse, ToolError>;
@@ -192,6 +208,20 @@ export const makeAgentGateway = (options: GatewayOptions): AgentGateway => ({
     ),
   checkProject: (projectId) =>
     withAgentClient(options, (client) => client.CheckProject({ projectId })),
+  listProjectDependencies: (projectId) =>
+    withAgentClient(options, (client) => client.ListProjectDependencies({ projectId })),
+  installProjectDependencies: (projectId) =>
+    withAgentClient(options, (client) => client.InstallProjectDependencies({ projectId })),
+  addProjectDependency: (projectId, packageName, spec) =>
+    withAgentClient(options, (client) =>
+      client.AddProjectDependency({
+        projectId,
+        package: packageName,
+        ...(spec === undefined ? {} : { spec }),
+      }),
+    ),
+  removeProjectDependency: (projectId, name) =>
+    withAgentClient(options, (client) => client.RemoveProjectDependency({ projectId, name })),
   listProjectFiles: (projectId) =>
     withAgentClient(options, (client) => client.ListProjectFiles({ projectId })),
   listArtifacts: (projectId) =>

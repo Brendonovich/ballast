@@ -82,7 +82,7 @@ machine-readable spec would replace that file without changing the client.
 
 `VTubeStudioDriver.layer(options)` is a standalone Effect service
 (`Layer<VTubeStudioDriver, VTubeStudioConfigError, Socket.WebSocketConstructor>`).
-It does not import `apps/agent`; the agent's ConnectionManager will provide it
+It does not import `apps/cli`; the agent's ConnectionManager will provide it
 one layer per connection slot.
 
 ```ts
@@ -160,7 +160,7 @@ here.
 ```sh
 pnpm --filter @ballast/module-vtube-studio typecheck
 pnpm --filter @ballast/module-vtube-studio test
-node apps/agent/src/bin.ts plan examples/vts-hotkey.ts
+node apps/cli/src/bin.ts plan examples/vts-hotkey.ts
 ```
 
 The driver tests use a mock VTube Studio WebSocket server: token request and

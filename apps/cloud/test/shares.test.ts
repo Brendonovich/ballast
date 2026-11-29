@@ -2,17 +2,31 @@ import { describe, expect, it } from "vitest";
 import { Effect } from "effect";
 import type { ShareRow, SharesApiRpc } from "@ballast/shares-api";
 
-import type { SharePrincipal } from "../src/shares/auth.ts";
+import type { AuthPrincipal } from "../src/shares/auth.ts";
 import { makeShareRoutes } from "../src/shares/routes.ts";
 
-const signedIn = (sessionId: string, userId: string): SharePrincipal => ({
-  session: { id: sessionId, userId, tokenHash: "hash-" + sessionId, deviceName: sessionId, createdAt: 0, lastUsedAt: 0 },
-  user: { id: userId, issuer: "https://account.anoma.ly", subject: "sub-" + userId, name: null, username: null, createdAt: 0, updatedAt: 0 },
+const signedIn = (sessionId: string, accountId: string): AuthPrincipal => ({
+  session: {
+    id: sessionId,
+    accountId,
+    issuer: "https://account.anoma.ly",
+    tokenHash: "hash-" + sessionId,
+    deviceName: sessionId,
+    createdAt: 0,
+    lastUsedAt: 0,
+  },
+  account: {
+    id: accountId,
+    username: "ada",
+    name: "Ada Lovelace",
+    createdAt: 0,
+    updatedAt: 0,
+  },
 });
 
 const row: ShareRow = {
   id: "shr_1",
-  ownerUserId: "user_a",
+  ownerAccountId: "user_a",
   name: "Demo",
   repo: "ballast-1",
   shareCode: "ABCDEFGHJKLM",
@@ -26,7 +40,7 @@ const row: ShareRow = {
 
 /** Only what the routes call in these tests; everything else is unused. */
 const fakeApi = (): SharesApiRpc => ({
-  createShare: (input) => Effect.succeed({ ...row, ownerUserId: input.ownerUserId, name: input.name }),
+  createShare: (input) => Effect.succeed({ ...row, ownerAccountId: input.ownerAccountId, name: input.name }),
   getShare: (id) => Effect.succeed(id === row.id ? row : null),
   findShareByCode: (code) => Effect.succeed(code.replaceAll("-", "").toUpperCase() === row.shareCode ? row : null),
   deployToken: () =>
@@ -56,7 +70,7 @@ describe("share routes", () => {
       api: fakeApi(),
       enforceRateLimit: (bucket) => Effect.sync(() => void buckets.push(bucket)),
     });
-    const call = async (who: SharePrincipal | undefined, method: string, path: string, body?: unknown) => {
+    const call = async (who: AuthPrincipal | undefined, method: string, path: string, body?: unknown) => {
       const url = new URL("http://cloud.test" + path);
       const request = {
         method,

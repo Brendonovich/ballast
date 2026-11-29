@@ -1,0 +1,61 @@
+{
+  "name": "@ballast/cli",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "ballast": "./src/bin.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsgo -b",
+    "test": "vitest run",
+    "serve": "node --experimental-strip-types --no-warnings=ExperimentalWarning src/bin.ts serve",
+    "build:service": "node scripts/build-service.mjs",
+    "build:cli": "node scripts/build-cli.mjs"
+  },
+  "dependencies": {
+    "@ballast/agent-protocol": "workspace:*",
+    "@ballast/artifact": "workspace:*",
+    "@ballast/cloud-protocol": "workspace:*",
+    "@ballast/core": "workspace:*",
+    "@ballast/fake": "workspace:*",
+    "@ballast/mcp": "workspace:*",
+    "@ballast/module-http": "workspace:*",
+    "@ballast/module-keyboard": "workspace:*",
+    "@ballast/module-midi": "workspace:*",
+    "@ballast/module-obs": "workspace:*",
+    "@ballast/module-sceneify": "workspace:*",
+    "@ballast/module-twitch": "workspace:*",
+    "@ballast/module-vtube-studio": "workspace:*",
+    "@ballast/module-websocket": "workspace:*",
+    "@ballast/planner": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@npmcli/arborist": "9.4.0",
+    "@npmcli/config": "10.8.1",
+    "@solidjs/web": "2.0.3",
+    "effect": "catalog:",
+    "isomorphic-git": "1.44.19",
+    "npm-package-arg": "13.0.2",
+    "pacote": "21.5.1",
+    "rolldown": "catalog:",
+    "solid-js": "2.0.3",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@sceneify/core-rewrite": "file:../../vendor/sceneify-core-rewrite",
+    "@types/node": "catalog:",
+    "@types/npm-package-arg": "6.1.4",
+    "@types/npmcli__arborist": "6.3.3",
+    "@types/pacote": "11.1.8",
+    "@types/ws": "catalog:",
+    "vitest": "catalog:"
+  }
+}

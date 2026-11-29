@@ -9,6 +9,7 @@ import type {
   ConnectionSummary,
   EventRecord,
   LogEntry,
+  ProjectDependencies,
   ProjectDetail,
   ProjectSummary,
   StreamEventsRequest,
@@ -35,6 +36,29 @@ import { GUIDE } from "./guide.ts";
 export interface ToolContext {
   readonly adapter: ProjectAdapter;
 }
+
+const formatDependencies = (
+  value: ProjectDependencies,
+  verb: string,
+): { readonly text: string; readonly data: ProjectDependencies } => {
+  const lines = ["dependencies " + verb + ": " + value.status];
+  if (value.dependencies.length === 0) lines.push("none");
+  for (const dependency of value.dependencies) {
+    lines.push(
+      "- " +
+        dependency.name +
+        " " +
+        dependency.spec +
+        (dependency.serviceOwned
+          ? " (provided by Ballast)"
+          : dependency.version === undefined
+            ? " (not installed)"
+            : " -> " + dependency.version),
+    );
+  }
+  if (value.error !== undefined) lines.push("error: " + value.error);
+  return { text: lines.join("\n"), data: value };
+};
 
 export interface ToolOutput {
   readonly text: string;
@@ -593,6 +617,72 @@ const tools = (context: ToolContext): ReadonlyArray<RegisteredTool> => [
           requiresWorkerRestart: check.changes.some((change) => change.kind !== "artifact"),
         };
         return result(checkText(check, extras, { detail }), checkData(check, extras, detail));
+      }),
+  }),
+  defineTool({
+    name: "ballast_dependency_list",
+    description:
+      "List a project's package.json dependencies and whether each is installed. Ballast-provided packages (effect, @ballast/*, solid-js, @solidjs/web) are reported as service-owned and are never fetched from npm. Use ballast_dependency_install when third-party entries are missing or stale.",
+    parameters: Schema.Struct({ project: Schema.String }),
+    run: (input) =>
+      Effect.gen(function* () {
+        const project = yield* context.adapter.resolveProject(input.project);
+        const dependencies = yield* context.adapter.listProjectDependencies(project.id);
+        const formatted = formatDependencies(dependencies, "listed");
+        return result(formatted.text, formatted.data);
+      }),
+  }),
+  defineTool({
+    name: "ballast_dependency_install",
+    description:
+      "Install or refresh the third-party npm packages declared in a project's package.json. Uses npm's Arborist, writes package-lock.json, and never runs lifecycle/postinstall scripts. Ballast-provided packages are skipped. Run ballast_check after install.",
+    parameters: Schema.Struct({ project: Schema.String }),
+    run: (input) =>
+      Effect.gen(function* () {
+        const project = yield* context.adapter.resolveProject(input.project);
+        const dependencies = yield* context.adapter.installProjectDependencies(project.id);
+        const formatted = formatDependencies(dependencies, "installed");
+        return result(formatted.text, formatted.data);
+      }),
+  }),
+  defineTool({
+    name: "ballast_dependency_add",
+    description:
+      "Add an npm package to a project's package.json and install it. Pass the package name with an optional version range in spec (for example package: \"zod\", spec: \"^4\"). Ballast-provided packages (effect, @ballast/*, solid-js, @solidjs/web) are rejected. Lifecycle scripts are not run. This changes the project and runs the installer; it is not a check-only operation.",
+    parameters: Schema.Struct({
+      project: Schema.String,
+      package: Schema.String,
+      spec: Schema.optionalKey(Schema.String),
+    }),
+    run: (input) =>
+      Effect.gen(function* () {
+        const project = yield* context.adapter.resolveProject(input.project);
+        const dependencies = yield* context.adapter.addProjectDependency(
+          project.id,
+          input.package,
+          input.spec,
+        );
+        const formatted = formatDependencies(dependencies, "updated");
+        return result(formatted.text, formatted.data);
+      }),
+  }),
+  defineTool({
+    name: "ballast_dependency_remove",
+    description:
+      "Remove an npm package from a project's package.json and refresh the installed tree. Ballast-provided packages cannot be removed this way. Lifecycle scripts are not run.",
+    parameters: Schema.Struct({
+      project: Schema.String,
+      package: Schema.String,
+    }),
+    run: (input) =>
+      Effect.gen(function* () {
+        const project = yield* context.adapter.resolveProject(input.project);
+        const dependencies = yield* context.adapter.removeProjectDependency(
+          project.id,
+          input.package,
+        );
+        const formatted = formatDependencies(dependencies, "updated");
+        return result(formatted.text, formatted.data);
       }),
   }),
   defineTool({

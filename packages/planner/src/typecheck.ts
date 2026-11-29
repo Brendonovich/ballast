@@ -325,7 +325,9 @@ const runTsgo = (
 /** A config `extends` value: posix and explicitly relative. */
 const relativeSpecifier = (path: Path.Path, from: string, to: string): string => {
   const specifier = toPosix(path, path.relative(from, to));
-  return specifier.startsWith(".") ? specifier : "./" + specifier;
+  return specifier.startsWith("./") || specifier.startsWith("../")
+    ? specifier
+    : "./" + specifier;
 };
 
 const configWarning = (
@@ -371,16 +373,52 @@ const isGeneratedArtifactShape = (config: ConfigObject): boolean => {
   );
 };
 
-const ensureBaseConfig = async (
+const generatedBasePath = (path: Path.Path, projectRoot: string): string =>
+  path.join(projectRoot, ".ballast", "tsconfig.generated.json");
+
+const generatedArtifactBasePath = (path: Path.Path, projectRoot: string): string =>
+  path.join(projectRoot, ".ballast", "tsconfig.artifacts.generated.json");
+
+const projectTsconfigPath = (path: Path.Path, projectRoot: string): string =>
+  path.join(projectRoot, "tsconfig.json");
+
+const baseInclude = ["../**/*.ts"] as const;
+const baseExclude = [
+  "../node_modules",
+  "../dist",
+  "../.ballast",
+  "../artifacts",
+] as const;
+const projectInclude = ["**/*.ts"] as const;
+const projectExclude = ["node_modules", "dist", ".ballast", "artifacts"] as const;
+
+const readConfig = async (
+  file: string,
+): Promise<Readonly<Record<string, unknown>> | undefined> => {
+  try {
+    return parseConfigText(await readFile(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+};
+
+/** A generated config that follows the stable `types/current` root survives service updates. */
+const hasStableTypeRoot = (text: string): boolean =>
+  /[\\/]types[\\/]current[\\/]/.test(text);
+
+const extendsPath = (
+  path: Path.Path,
+  from: string,
+  config: Readonly<Record<string, unknown>>,
+): string | undefined => {
+  const value = config["extends"];
+  return typeof value === "string" ? path.resolve(path.dirname(from), value) : undefined;
+};
+
+const workerCompilerOptions = (
   path: Path.Path,
   toolchain: Toolchain,
-  projectRoot: string,
-  warnings: Array<TypecheckDiagnostic>,
-): Promise<string> => {
-  const projectConfig = path.join(projectRoot, "tsconfig.json");
-  if (existsSync(projectConfig)) return projectConfig;
-  const configPath = path.join(projectRoot, ".ballast", "tsconfig.generated.json");
-  await mkdir(path.dirname(configPath), { recursive: true });
+): Readonly<Record<string, unknown>> => {
   const packagePaths = [
     path.join(toolchain.ballastRoot, "*", "src", "index.ts"),
     path.join(toolchain.ballastRoot, "integrations", "*", "src", "index.ts"),
@@ -410,57 +448,140 @@ const ensureBaseConfig = async (
   exactPaths["@ballast/artifact/solid"] = [
     path.join(toolchain.ballastRoot, "artifact", "src", "solid.ts"),
   ];
-  const config: ConfigObject = {
-    compilerOptions: {
-      target: "ES2024",
-      module: "ESNext",
-      moduleResolution: "bundler",
-      lib: ["ES2024"],
-      strict: true,
-      exactOptionalPropertyTypes: true,
-      noUncheckedIndexedAccess: true,
-      noUnusedLocals: true,
-      noUnusedParameters: true,
-      verbatimModuleSyntax: true,
-      declaration: false,
-      declarationMap: false,
-      sourceMap: false,
-      skipLibCheck: true,
-      noEmit: true,
-      composite: false,
-      allowImportingTsExtensions: true,
-      paths: {
-        ...exactPaths,
-        ...toolchain.solidPaths,
-        "@ballast/*": packagePaths,
-        effect: [path.join(toolchain.effectRoot, "dist", "index.d.ts")],
-        "effect/*": [
-          path.join(toolchain.effectRoot, "dist", "*.d.ts"),
-          path.join(toolchain.effectRoot, "dist", "*", "index.d.ts"),
-        ],
-      },
-      ...(toolchain.nodeTypesRoot === undefined
-        ? {}
-        : { typeRoots: [toolchain.nodeTypesRoot], types: ["node"] }),
+  return {
+    target: "ES2024",
+    module: "ESNext",
+    moduleResolution: "bundler",
+    lib: ["ES2024"],
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    noUnusedLocals: true,
+    noUnusedParameters: true,
+    verbatimModuleSyntax: true,
+    declaration: false,
+    declarationMap: false,
+    sourceMap: false,
+    skipLibCheck: true,
+    noEmit: true,
+    composite: false,
+    allowImportingTsExtensions: true,
+    paths: {
+      ...exactPaths,
+      ...toolchain.solidPaths,
+      "@ballast/*": packagePaths,
+      effect: [path.join(toolchain.effectRoot, "dist", "index.d.ts")],
+      "effect/*": [
+        path.join(toolchain.effectRoot, "dist", "*.d.ts"),
+        path.join(toolchain.effectRoot, "dist", "*", "index.d.ts"),
+      ],
     },
-    include: ["../**/*.ts"],
-    exclude: ["../node_modules", "../dist", "../.ballast"],
+    ...(toolchain.nodeTypesRoot === undefined
+      ? {}
+      : { typeRoots: [toolchain.nodeTypesRoot], types: ["node"] }),
   };
-  noteConfigWrite(
-    path,
-    projectRoot,
-    configPath,
-    await writeGeneratedConfig(configPath, config, {
-      generatedShape: isGeneratedBaseShape,
-    }),
-    warnings,
+};
+
+const generatedBaseConfig = (
+  path: Path.Path,
+  toolchain: Toolchain,
+): ConfigObject => ({
+  compilerOptions: workerCompilerOptions(path, toolchain),
+  include: [...baseInclude],
+  exclude: [...baseExclude],
+});
+
+/**
+ * Ensure the generated base config exists. A project-owned tsconfig.json is
+ * portable and extends `.ballast/tsconfig.generated.json`; all absolute paths
+ * stay in the generated file. Older scaffolded configs are migrated when they
+ * are still exactly what Ballast wrote.
+ */
+const ensureBaseConfig = async (
+  path: Path.Path,
+  toolchain: Toolchain,
+  projectRoot: string,
+  warnings: Array<TypecheckDiagnostic>,
+): Promise<string> => {
+  const projectConfig = projectTsconfigPath(path, projectRoot);
+  const configPath = generatedBasePath(path, projectRoot);
+  await mkdir(path.dirname(configPath), { recursive: true });
+
+  if (!existsSync(projectConfig)) {
+    noteConfigWrite(
+      path,
+      projectRoot,
+      configPath,
+      await writeGeneratedConfig(configPath, generatedBaseConfig(path, toolchain), {
+        generatedShape: isGeneratedBaseShape,
+      }),
+      warnings,
+    );
+    return configPath;
+  }
+
+  const rootConfig = await readConfig(projectConfig);
+  if (rootConfig === undefined) return projectConfig;
+
+  if (extendsPath(path, projectConfig, rootConfig) === configPath) {
+    // Thin project config: keep a stable `types/current` base, otherwise
+    // refresh the machine-local one for this service build.
+    const existing = existsSync(configPath)
+      ? await readFile(configPath, "utf8")
+      : undefined;
+    if (existing !== undefined && hasStableTypeRoot(existing)) return configPath;
+    noteConfigWrite(
+      path,
+      projectRoot,
+      configPath,
+      await writeGeneratedConfig(configPath, generatedBaseConfig(path, toolchain), {
+        generatedShape: isGeneratedBaseShape,
+      }),
+      warnings,
+    );
+    return configPath;
+  }
+
+  const text = await readFile(projectConfig, "utf8");
+  const generated =
+    text.includes(GENERATED_CONFIG_NOTICE) || isGeneratedBaseShape(rootConfig);
+  if (!generated) return projectConfig;
+
+  if (!existsSync(configPath)) {
+    const compiler = rootConfig["compilerOptions"];
+    noteConfigWrite(
+      path,
+      projectRoot,
+      configPath,
+      await writeGeneratedConfig(configPath, {
+        ...(isRecord(compiler) ? { compilerOptions: compiler } : {}),
+        include: [...baseInclude],
+        exclude: [...baseExclude],
+      }),
+      warnings,
+    );
+  }
+
+  const include = rootConfig["include"];
+  const exclude = rootConfig["exclude"];
+  const result = await writeGeneratedConfig(
+    projectConfig,
+    {
+      extends: relativeSpecifier(path, projectRoot, configPath),
+      include: Array.isArray(include) ? include : [...projectInclude],
+      exclude: Array.isArray(exclude) ? exclude : [...projectExclude],
+    },
+    { generatedShape: isGeneratedBaseShape },
   );
-  return configPath;
+  noteConfigWrite(path, projectRoot, projectConfig, result, warnings);
+  return result.edited ? projectConfig : configPath;
 };
 
 interface ProjectConfigs {
   readonly worker: string;
   readonly artifact: string | undefined;
+  /** Generated machine-local configs whose bytes and resolutions gate the cache. */
+  readonly bases: ReadonlyArray<string>;
   readonly warnings: ReadonlyArray<TypecheckDiagnostic>;
 }
 
@@ -479,6 +600,39 @@ const artifactCompilerOptions = (toolchain: Toolchain): Readonly<Record<string, 
   paths: toolchain.artifactPaths,
 });
 
+const ensureArtifactBase = async (
+  path: Path.Path,
+  toolchain: Toolchain,
+  projectRoot: string,
+  projectConfig: string,
+  warnings: Array<TypecheckDiagnostic>,
+): Promise<string> => {
+  const configPath = generatedArtifactBasePath(path, projectRoot);
+  await mkdir(path.dirname(configPath), { recursive: true });
+  const existing = existsSync(configPath)
+    ? await readFile(configPath, "utf8")
+    : undefined;
+  const existingConfig = existing === undefined ? undefined : parseConfigText(existing);
+  const stableCompilerOptions =
+    existing !== undefined &&
+    existingConfig !== undefined &&
+    hasStableTypeRoot(existing) &&
+    isRecord(existingConfig["compilerOptions"])
+      ? existingConfig["compilerOptions"]
+      : undefined;
+  noteConfigWrite(
+    path,
+    projectRoot,
+    configPath,
+    await writeGeneratedConfig(configPath, {
+      extends: relativeSpecifier(path, path.dirname(configPath), projectConfig),
+      compilerOptions: stableCompilerOptions ?? artifactCompilerOptions(toolchain),
+    }),
+    warnings,
+  );
+  return configPath;
+};
+
 /**
  * Artifacts are browser code. Keep them out of the worker config (which has no
  * DOM lib) and typecheck them in a second generated config with DOM + Solid
@@ -491,38 +645,51 @@ const ensureConfigs = async (
 ): Promise<ProjectConfigs> => {
   const warnings: Array<TypecheckDiagnostic> = [];
   const base = await ensureBaseConfig(path, toolchain, projectRoot, warnings);
+  const rootConfig = projectTsconfigPath(path, projectRoot);
+  const projectConfig = existsSync(rootConfig) ? rootConfig : base;
   if (!existsSync(path.join(projectRoot, "artifacts"))) {
-    return { worker: base, artifact: undefined, warnings };
+    return { worker: projectConfig, artifact: undefined, bases: [base], warnings };
   }
   const directory = path.join(projectRoot, ".ballast");
   await mkdir(directory, { recursive: true });
-  const extendsValue = relativeSpecifier(path, directory, base);
   const worker = path.join(directory, "tsconfig.worker.json");
   noteConfigWrite(
     path,
     projectRoot,
     worker,
     await writeGeneratedConfig(worker, {
-      extends: extendsValue,
+      extends: relativeSpecifier(path, directory, projectConfig),
       exclude: ["../node_modules", "../dist", "../.ballast", "../artifacts"],
     }),
     warnings,
   );
 
+  const artifactBase = await ensureArtifactBase(
+    path,
+    toolchain,
+    projectRoot,
+    projectConfig,
+    warnings,
+  );
   const artifactsDirectory = path.join(projectRoot, "artifacts");
   const projectArtifact = path.join(artifactsDirectory, "tsconfig.json");
-  // A generated artifacts/tsconfig.json follows the base config, so it is
+  const artifactText = existsSync(projectArtifact)
+    ? await readFile(projectArtifact, "utf8")
+    : undefined;
+  const artifactConfig =
+    artifactText === undefined ? undefined : parseConfigText(artifactText);
+  // A generated artifacts/tsconfig.json follows the generated base, so it is
   // refreshed even after the root tsconfig is removed (it would otherwise
   // extend a missing file and lose every inherited option).
   const generatedArtifact =
-    existsSync(projectArtifact) &&
-    (await readFile(projectArtifact, "utf8")).includes(GENERATED_CONFIG_NOTICE);
-  if (existsSync(path.join(projectRoot, "tsconfig.json")) || generatedArtifact) {
+    artifactText !== undefined &&
+    (artifactText.includes(GENERATED_CONFIG_NOTICE) ||
+      (artifactConfig !== undefined && isGeneratedArtifactShape(artifactConfig)));
+  if (existsSync(rootConfig) || generatedArtifact) {
     // Prefer the editor's artifacts/tsconfig.json. Generate it on plan when
     // missing, and refresh it while it is still exactly what Ballast wrote.
     const config: ConfigObject = {
-      extends: relativeSpecifier(path, artifactsDirectory, base),
-      compilerOptions: artifactCompilerOptions(toolchain),
+      extends: relativeSpecifier(path, artifactsDirectory, artifactBase),
       include: ["**/*.ts", "**/*.tsx"],
       exclude: ["../node_modules", "../dist", "../.ballast"],
     };
@@ -542,10 +709,10 @@ const ensureConfigs = async (
       }),
       warnings,
     );
-    return { worker, artifact: projectArtifact, warnings };
+    return { worker, artifact: projectArtifact, bases: [base, artifactBase], warnings };
   }
   if (existsSync(projectArtifact)) {
-    return { worker, artifact: projectArtifact, warnings };
+    return { worker, artifact: projectArtifact, bases: [base, artifactBase], warnings };
   }
 
   // Projects without a root config (tests, ad-hoc folders) keep the generated
@@ -556,14 +723,13 @@ const ensureConfigs = async (
     projectRoot,
     artifact,
     await writeGeneratedConfig(artifact, {
-      extends: extendsValue,
-      compilerOptions: artifactCompilerOptions(toolchain),
+      extends: relativeSpecifier(path, directory, artifactBase),
       include: ["../artifacts/**/*.ts", "../artifacts/**/*.tsx"],
       exclude: ["../node_modules", "../dist", "../.ballast"],
     }),
     warnings,
   );
-  return { worker, artifact, warnings };
+  return { worker, artifact, bases: [base, artifactBase], warnings };
 };
 
 /**
@@ -667,6 +833,7 @@ export const typecheckProject = (
     const runConfig = check?.config ?? configs.worker;
     const configPaths = [
       configs.worker,
+      ...configs.bases,
       ...(configs.artifact === undefined ? [] : [configs.artifact]),
       ...(check === undefined ? [] : [check.config, check.file]),
     ];

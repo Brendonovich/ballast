@@ -446,7 +446,7 @@ Project view replaces the script list/detail split:
 | W1 | Core unit API and manifest | `SourceLocation` schema, named subscription API, `Ballast.run(name, ...)`, workflow/timer source, unit name validation, manifest/project shape | none |
 | W2 | Planner project bundles | entry resolution, whole-project bundle, source maps, `tsgo` gate, project manifest, unit diff/name checks | W1 |
 | W3 | Workflow API v2 | one-call `Workflow.make`, handle `resolve`, required-schema activity sugar, tests/examples | independent of W2 except manifest source hook |
-| W4 | Service runtime | `ProjectRuntime`, whole-bundle workers, grace-period cutover, project stores, migration | **wait for the timer service work in apps/agent to land** |
+| W4 | Service runtime | `ProjectRuntime`, whole-bundle workers, grace-period cutover, project stores, migration | **wait for the timer service work in apps/cli to land** |
 | W5 | Protocol + UI | project/unit views, source tree/read, unit logs/events, project params, workflow/timer UI | W4 shape, can mock before |
 | W6 | Integration cutover | migrate 8 integration packages and examples to named `subscribe`; remove `subscribeNamed` | W1 |
 | W7 | Verification/migration | multi-file fixture, typecheck/bundle failure tests, migration fixtures, end-to-end real project | W1–W6 |
@@ -456,7 +456,7 @@ Ordering:
 1. W1 + W3 in parallel (this round);
 2. W2 on top of W1;
 3. W6 as soon as W1's named API is stable;
-4. W4 only after the timer service owner finishes in `apps/agent`;
+4. W4 only after the timer service owner finishes in `apps/cli`;
 5. W5 can start against a protocol mock and connect after W4;
 6. W7 continuously, with a final whole-project E2E.
 

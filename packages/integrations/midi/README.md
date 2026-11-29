@@ -41,7 +41,7 @@ picker. Duplicate port names get ` #2`, ` #3`, ... so they stay addressable.
 Standalone Effect service with native access behind `MidiBackend`:
 `connect({ slot, input?, output?, topics })`, `disconnect`, `events`,
 `status`, `request`, `options("inputs" | "outputs")`. Tests use
-`layerWith(fakeBackend)`. No dependency on `apps/agent`.
+`layerWith(fakeBackend)`. No dependency on `apps/cli`.
 
 The service's ConnectionManager should pass the selected input/output port
 names from connection settings and the manifest's topics. Bus keys are

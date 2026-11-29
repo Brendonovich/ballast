@@ -1,4 +1,6 @@
 // Local demo: requires `pnpm dev` (alchemy dev, local state + workerd) on :1338.
+// NOTE: the pairing half predates decision 0015 (Anomaly pairing). The cloud and
+// e2e suites cover the current flow; this script needs an ANOMALY_ISSUER to run.
 // It starts a fake Twitch provider on :4010, runs OAuth/pairing/reconcile, sends a signed
 // EventSub notification while the agent is offline and another while it is connected, and
 // prints what the relay WebSocket delivers. No real Twitch credentials are used.

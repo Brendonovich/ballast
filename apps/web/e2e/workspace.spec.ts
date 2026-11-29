@@ -277,8 +277,9 @@ test("Open in lists installed apps and configured agents, and remembers the last
   await expect(primary).toHaveAttribute("title", "Open in Claude Code in Ghostty");
   expect(await page.evaluate(() => localStorage.getItem("ballast.openIn"))).toBe("ghostty:claude-code");
 
-  // View mode has no Open button.
+  // View mode keeps Open in place but disabled.
   await page.getByTestId("project-mode-view").click();
-  await expect(page.getByTestId("open-in")).toHaveCount(0);
+  await expect(page.getByTestId("open-in-primary")).toBeDisabled();
+  await expect(page.getByTestId("open-in-menu")).toBeDisabled();
   expect(errors).toEqual([]);
 });

@@ -92,7 +92,7 @@ The app follows a VS Code-like window model.
   the fixed `redirectUrl` with a copy action. Twitch cloud mode lists the Twitch accounts from
   `ListCloudAccounts` with login, display name, avatar when available, scopes and
   reauthorization state; a sole account is preselected, and **Link another account** opens the
-  cloud's `/oauth/twitch/start`. The dialog also edits, connects/disconnects, re-authorizes and
+  cloud's machine-authenticated `/api/twitch/authorize`. The dialog also edits, connects/disconnects, re-authorizes and
   keeps the approval/permission states keyed by instance. Keyboard dialogs hide the redundant
   editable macOS permission field; the accessibility status line plus **Open System Settings**
   is the only control.

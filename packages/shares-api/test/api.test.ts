@@ -28,7 +28,7 @@ describe("shares API", () => {
   it.effect("finds a share by its code case-insensitively", () =>
     Effect.gen(function* () {
       const api = makeSharesApi({ store: makeMemoryStore(), repos: makeMemoryRepos() });
-      const created = yield* api.createShare({ ownerUserId: "user_a", name: "Demo" });
+      const created = yield* api.createShare({ ownerAccountId: "user_a", name: "Demo" });
       const shareCode = formatShareCode(created.shareCode);
       expect((yield* api.findShareByCode(shareCode.toLowerCase()))?.id).toBe(created.id);
     }),
@@ -37,7 +37,7 @@ describe("shares API", () => {
   it.effect("rejects a deploy of a commit that is not in the repo with 409", () =>
     Effect.gen(function* () {
       const api = makeSharesApi({ store: makeMemoryStore(), repos: makeMemoryRepos() });
-      const created = yield* api.createShare({ ownerUserId: "u", name: "Demo" });
+      const created = yield* api.createShare({ ownerAccountId: "u", name: "Demo" });
       const missing = failure(yield* Effect.exit(api.recordDeploy({ id: created.id, sha: "a".repeat(40), message: null })));
       expect(missing?.status).toBe(409);
     }),
@@ -47,7 +47,7 @@ describe("shares API", () => {
     Effect.gen(function* () {
       const repos = makeMemoryRepos();
       const api = makeSharesApi({ store: makeMemoryStore(), repos });
-      const created = yield* api.createShare({ ownerUserId: "u", name: "Demo" });
+      const created = yield* api.createShare({ ownerAccountId: "u", name: "Demo" });
       const v1 = "a".repeat(40);
       repos.commit(created.repo, v1, [], yield* share({ "ballast.ts": "v1" }));
       yield* api.recordDeploy({ id: created.id, sha: v1, message: null });
@@ -62,7 +62,7 @@ describe("shares API", () => {
     Effect.gen(function* () {
       const repos = makeMemoryRepos();
       const api = makeSharesApi({ store: makeMemoryStore(), repos });
-      const created = yield* api.createShare({ ownerUserId: "u", name: "Demo" });
+      const created = yield* api.createShare({ ownerAccountId: "u", name: "Demo" });
       const v1 = "a".repeat(40);
       repos.commit(created.repo, v1, [], yield* share({ "ballast.ts": "v1" }));
       expect((yield* api.recordDeploy({ id: created.id, sha: v1, message: null })).recorded).toBe(true);
@@ -74,7 +74,7 @@ describe("shares API", () => {
     Effect.gen(function* () {
       const repos = makeMemoryRepos();
       const api = makeSharesApi({ store: makeMemoryStore(), repos });
-      const created = yield* api.createShare({ ownerUserId: "u", name: "Demo" });
+      const created = yield* api.createShare({ ownerAccountId: "u", name: "Demo" });
       const v1 = "a".repeat(40);
       repos.commit(created.repo, v1, [], yield* share({ "ballast.ts": "v1", "src/a.ts": "a", "src/b.ts": "b" }));
       yield* api.recordDeploy({ id: created.id, sha: v1, message: "First" });
@@ -92,7 +92,7 @@ describe("shares API", () => {
     Effect.gen(function* () {
       const repos = makeMemoryRepos();
       const api = makeSharesApi({ store: makeMemoryStore(), repos });
-      const created = yield* api.createShare({ ownerUserId: "u", name: "Demo" });
+      const created = yield* api.createShare({ ownerAccountId: "u", name: "Demo" });
       const sha = "d".repeat(40);
       const files = yield* share({ "ballast.ts": "honest" });
       repos.commit(created.repo, sha, [], { ...files, "ballast.ts": encoder.encode("tampered") });
@@ -105,7 +105,7 @@ describe("shares API", () => {
   it.effect("answers 503 when repo storage is off", () =>
     Effect.gen(function* () {
       const api = makeSharesApi({ store: makeMemoryStore(), repos: undefined });
-      const error = failure(yield* Effect.exit(api.createShare({ ownerUserId: "u", name: "x" })));
+      const error = failure(yield* Effect.exit(api.createShare({ ownerAccountId: "u", name: "x" })));
       expect(error).toMatchObject({ status: 503, tag: "upstream_error" });
     }),
   );

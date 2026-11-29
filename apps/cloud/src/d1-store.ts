@@ -8,13 +8,12 @@ import {
   CloudStore,
   HookVerificationConfig,
   MachineRow,
-  ShareAuthCodeRow,
-  ShareSessionRow,
-  ShareSignInRow,
-  ShareUserRow,
+  AccountSessionRow,
+  AuthCodeRow,
+  AuthSignInRow,
+  type AccountRow,
   type CloudStoreService,
   type OAuthStateRow,
-  type PairingCodeRow,
   type SubscriptionOwnerRow,
   type SubscriptionRow,
   type TwitchAccountRow,
@@ -35,18 +34,17 @@ const encodeCondition = (condition: Readonly<Record<string, string>>): string =>
     ),
   );
 
-const UserDb = Schema.Struct({
+const AccountDb = Schema.Struct({
   id: Schema.String,
-  login: Schema.String,
-  displayName: Schema.String,
-  email: Schema.NullOr(Schema.String),
+  username: Schema.String,
+  name: Schema.String,
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
 
-const AccountDb = Schema.Struct({
+const TwitchAccountDb = Schema.Struct({
   id: Schema.String,
-  userId: Schema.String,
+  accountId: Schema.String,
   twitchUserId: Schema.String,
   login: Schema.String,
   displayName: Schema.String,
@@ -135,7 +133,7 @@ const decodeJson = <A, I>(schema: Schema.Codec<A, I>, value: string): A =>
 
 const accountToValues = (row: TwitchAccountRow) => [
   row.id,
-  row.userId,
+  row.accountId,
   row.twitchUserId,
   row.login,
   row.displayName,
@@ -150,10 +148,10 @@ const accountToValues = (row: TwitchAccountRow) => [
 ];
 
 const accountFromDb = (row: unknown): TwitchAccountRow => {
-  const decoded = decode(AccountDb, row);
+  const decoded = decode(TwitchAccountDb, row);
   return {
     id: decoded.id,
-    userId: decoded.userId,
+    accountId: decoded.accountId,
     twitchUserId: decoded.twitchUserId,
     login: decoded.login,
     displayName: decoded.displayName,
@@ -191,6 +189,15 @@ const subscriptionFromDb = (row: unknown): SubscriptionRow => {
 const ownerFromDb = (row: unknown): SubscriptionOwnerRow =>
   decode(SubscriptionOwnerDb, row);
 
+const accountOfDb = (row: unknown): AccountRow => decode(AccountDb, row);
+
+const authSignInOfDb = (row: unknown): AuthSignInRow => decode(AuthSignInRow, row);
+
+const authCodeOfDb = (row: unknown): AuthCodeRow => decode(AuthCodeRow, row);
+
+const accountSessionOfDb = (row: unknown): AccountSessionRow =>
+  decode(AccountSessionRow, row);
+
 const subscriptionToValues = (row: SubscriptionRow) => [
   row.id,
   row.accountId,
@@ -224,11 +231,12 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
   return {
     insertOAuthState: (row) =>
       run(
-        "INSERT INTO oauth_states (state, scopes_json, redirect_uri, created_at, expires_at) VALUES (?, ?, ?, ?, ?) " +
-          "ON CONFLICT(state) DO UPDATE SET scopes_json = excluded.scopes_json, redirect_uri = excluded.redirect_uri, created_at = excluded.created_at, expires_at = excluded.expires_at",
+        "INSERT INTO oauth_states (state, scopes_json, redirect_uri, account_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT(state) DO UPDATE SET scopes_json = excluded.scopes_json, redirect_uri = excluded.redirect_uri, account_id = excluded.account_id, created_at = excluded.created_at, expires_at = excluded.expires_at",
         row.state,
         encodeJson(row.scopes),
         row.redirectUri,
+        row.accountId,
         row.createdAt,
         row.expiresAt,
       ).pipe(Effect.asVoid),
@@ -236,7 +244,7 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     takeOAuthState: (state, now) =>
       Effect.gen(function* () {
         const row = yield* first(
-          "SELECT state, scopes_json AS scopesJson, redirect_uri AS redirectUri, created_at AS createdAt, expires_at AS expiresAt FROM oauth_states WHERE state = ?",
+          "SELECT state, scopes_json AS scopesJson, redirect_uri AS redirectUri, account_id AS accountId, created_at AS createdAt, expires_at AS expiresAt FROM oauth_states WHERE state = ?",
           state,
         );
         if (row === null) return Option.none<OAuthStateRow>();
@@ -246,6 +254,7 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
             state: Schema.String,
             scopesJson: Schema.String,
             redirectUri: Schema.String,
+            accountId: Schema.NullOr(Schema.String),
             createdAt: Schema.Number,
             expiresAt: Schema.Number,
           }),
@@ -256,63 +265,128 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
           state: decoded.state,
           scopes: decodeJson(Schema.Array(Schema.String), decoded.scopesJson),
           redirectUri: decoded.redirectUri,
+          accountId: decoded.accountId,
           createdAt: decoded.createdAt,
           expiresAt: decoded.expiresAt,
         });
       }),
 
-    upsertUser: (row) =>
+    upsertAccount: (row) =>
       run(
-        "INSERT INTO users (id, login, display_name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT(id) DO UPDATE SET login = excluded.login, display_name = excluded.display_name, email = excluded.email, updated_at = excluded.updated_at",
+        "INSERT INTO users (id, username, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?) " +
+          "ON CONFLICT(id) DO UPDATE SET username = excluded.username, name = excluded.name, updated_at = excluded.updated_at",
         row.id,
-        row.login,
-        row.displayName,
-        row.email,
+        row.username,
+        row.name,
         row.createdAt,
         row.updatedAt,
-      ).pipe(Effect.asVoid),
-
-    findUser: (id) =>
-      findOne(
-        first(
-          "SELECT id, login, display_name AS displayName, email, created_at AS createdAt, updated_at AS updatedAt FROM users WHERE id = ?",
-          id,
-        ),
-        (row) => decode(UserDb, row),
-      ),
-
-    upsertTwitchAccount: (row) =>
-      run(
-        "INSERT INTO twitch_accounts (id, user_id, twitch_user_id, login, display_name, scopes_json, secrets_json, machine_id, needs_reauth, refresh_lock, refresh_lock_until, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, twitch_user_id = excluded.twitch_user_id, login = excluded.login, display_name = excluded.display_name, scopes_json = excluded.scopes_json, secrets_json = excluded.secrets_json, machine_id = excluded.machine_id, needs_reauth = excluded.needs_reauth, refresh_lock = excluded.refresh_lock, refresh_lock_until = excluded.refresh_lock_until, updated_at = excluded.updated_at",
-        ...accountToValues(row),
       ).pipe(Effect.asVoid),
 
     findAccount: (id) =>
       findOne(
         first(
-          "SELECT id, user_id AS userId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE id = ?",
+          "SELECT id, username, name, created_at AS createdAt, updated_at AS updatedAt FROM users WHERE id = ?",
+          id,
+        ),
+        accountOfDb,
+      ),
+
+    findAccountByIdentity: (issuer, subject) =>
+      findOne(
+        first(
+          "SELECT a.id, a.username, a.name, a.created_at AS createdAt, a.updated_at AS updatedAt FROM account_identities i JOIN users a ON a.id = i.account_id WHERE i.issuer = ? AND i.subject = ?",
+          issuer,
+          subject,
+        ),
+        accountOfDb,
+      ),
+
+    upsertIdentityAccount: ({ account, identity }) =>
+      Effect.gen(function* () {
+        const existing = yield* findOne(
+          first(
+            "SELECT a.id, a.username, a.name, a.created_at AS createdAt, a.updated_at AS updatedAt FROM account_identities i JOIN users a ON a.id = i.account_id WHERE i.issuer = ? AND i.subject = ?",
+            identity.issuer,
+            identity.subject,
+          ),
+          accountOfDb,
+        );
+        if (Option.isSome(existing)) {
+          yield* run(
+            "UPDATE users SET username = ?, name = ?, updated_at = ? WHERE id = ?",
+            account.username,
+            account.name,
+            account.updatedAt,
+            existing.value.id,
+          );
+          return {
+            ...existing.value,
+            username: account.username,
+            name: account.name,
+            updatedAt: account.updatedAt,
+          };
+        }
+        yield* run(
+          "INSERT INTO users (id, username, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET username = excluded.username, name = excluded.name, updated_at = excluded.updated_at",
+          account.id,
+          account.username,
+          account.name,
+          account.createdAt,
+          account.updatedAt,
+        );
+        const inserted = yield* run(
+          "INSERT INTO account_identities (account_id, issuer, subject, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(issuer, subject) DO NOTHING",
+          identity.accountId,
+          identity.issuer,
+          identity.subject,
+          identity.createdAt,
+          identity.updatedAt,
+        );
+        const stored = yield* findOne(
+          first(
+            "SELECT a.id, a.username, a.name, a.created_at AS createdAt, a.updated_at AS updatedAt FROM account_identities i JOIN users a ON a.id = i.account_id WHERE i.issuer = ? AND i.subject = ?",
+            identity.issuer,
+            identity.subject,
+          ),
+          accountOfDb,
+        );
+        if (Option.isNone(stored)) return yield* Effect.die(new Error("identity account disappeared"));
+        // A concurrent sign-in won the identity; this request's account is unreferenced.
+        if ((inserted.meta.changes ?? 0) === 0 && stored.value.id !== account.id)
+          yield* run("DELETE FROM users WHERE id = ?", account.id);
+        return stored.value;
+      }),
+
+    upsertTwitchAccount: (row) =>
+      run(
+        "INSERT INTO twitch_accounts (id, account_id, twitch_user_id, login, display_name, scopes_json, secrets_json, machine_id, needs_reauth, refresh_lock, refresh_lock_until, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, twitch_user_id = excluded.twitch_user_id, login = excluded.login, display_name = excluded.display_name, scopes_json = excluded.scopes_json, secrets_json = excluded.secrets_json, machine_id = excluded.machine_id, needs_reauth = excluded.needs_reauth, refresh_lock = excluded.refresh_lock, refresh_lock_until = excluded.refresh_lock_until, updated_at = excluded.updated_at",
+        ...accountToValues(row),
+      ).pipe(Effect.asVoid),
+
+    findTwitchAccount: (id) =>
+      findOne(
+        first(
+          "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE id = ?",
           id,
         ),
         accountFromDb,
       ),
 
-    findAccountByTwitchUser: (userId, twitchUserId) =>
+    findTwitchAccountByTwitchUser: (twitchUserId) =>
       findOne(
         first(
-          "SELECT id, user_id AS userId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE user_id = ? AND twitch_user_id = ?",
-          userId,
+          "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE twitch_user_id = ?",
           twitchUserId,
         ),
         accountFromDb,
       ),
 
-    listAccountsByUser: (userId) =>
+    listTwitchAccounts: (accountId) =>
       all(
-        "SELECT id, user_id AS userId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE user_id = ? ORDER BY created_at",
-        userId,
+        "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE account_id = ? ORDER BY created_at",
+        accountId,
       ).pipe(Effect.map((result) => result.results.map(accountFromDb))),
 
     updateAccountSecrets: (id, secrets, updatedAt, lockToken) =>
@@ -428,40 +502,11 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     pruneHooks: (before) =>
       run("DELETE FROM webhook_hooks WHERE updated_at < ?", before).pipe(Effect.asVoid),
 
-    insertPairingCode: (row) =>
-      run(
-        "INSERT INTO pairing_codes (code, user_id, created_at, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(code) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at, expires_at = excluded.expires_at",
-        row.code,
-        row.userId,
-        row.createdAt,
-        row.expiresAt,
-      ).pipe(Effect.asVoid),
-
-    takePairingCode: (code, now) =>
-      Effect.gen(function* () {
-        const row = yield* first(
-          "SELECT code, user_id AS userId, created_at AS createdAt, expires_at AS expiresAt FROM pairing_codes WHERE code = ?",
-          code,
-        );
-        if (row === null) return Option.none<PairingCodeRow>();
-        yield* run("DELETE FROM pairing_codes WHERE code = ?", code);
-        const decoded: PairingCodeRow = decode(
-          Schema.Struct({
-            code: Schema.String,
-            userId: Schema.String,
-            createdAt: Schema.Number,
-            expiresAt: Schema.Number,
-          }),
-          row,
-        );
-        return decoded.expiresAt > now ? Option.some(decoded) : Option.none<PairingCodeRow>();
-      }),
-
     insertMachine: (row) =>
       run(
-        "INSERT INTO machines (id, user_id, name, token_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO machines (id, account_id, name, token_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
         row.id,
-        row.userId,
+        row.accountId,
         row.name,
         row.tokenHash,
         row.createdAt,
@@ -471,7 +516,7 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     findMachine: (id) =>
       findOne(
         first(
-          "SELECT id, user_id AS userId, name, token_hash AS tokenHash, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE id = ?",
+          "SELECT id, account_id AS accountId, name, token_hash AS tokenHash, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE id = ?",
           id,
         ),
         (row) => decode(MachineRow, row),
@@ -480,7 +525,7 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     findMachineByTokenHash: (tokenHash) =>
       findOne(
         first(
-          "SELECT id, user_id AS userId, name, token_hash AS tokenHash, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE token_hash = ?",
+          "SELECT id, account_id AS accountId, name, token_hash AS tokenHash, created_at AS createdAt, last_seen_at AS lastSeenAt FROM machines WHERE token_hash = ?",
           tokenHash,
         ),
         (row) => decode(MachineRow, row),
@@ -489,100 +534,84 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     touchMachine: (id, now) =>
       run("UPDATE machines SET last_seen_at = ? WHERE id = ?", now, id).pipe(Effect.asVoid),
 
-    insertShareSignIn: (row) =>
+    insertAuthSignIn: (row) =>
       run(
-        "INSERT INTO share_sign_ins (state, payload, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO auth_sign_ins (state, purpose, payload, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
         row.state,
+        row.purpose,
         row.payload,
         row.createdAt,
         row.expiresAt,
       ).pipe(Effect.asVoid),
 
-    takeShareSignIn: (state, now) =>
+    takeAuthSignIn: (state, now) =>
       findOne(
         first(
-          "DELETE FROM share_sign_ins WHERE state = ? AND expires_at > ? RETURNING state, payload, created_at AS createdAt, expires_at AS expiresAt",
+          "DELETE FROM auth_sign_ins WHERE state = ? AND expires_at > ? RETURNING state, purpose, payload, created_at AS createdAt, expires_at AS expiresAt",
           state,
           now,
         ),
-        (row) => decode(ShareSignInRow, row),
+        authSignInOfDb,
       ),
 
-    upsertShareUser: (row) =>
-      first(
-        "INSERT INTO share_users (id, issuer, subject, name, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT(issuer, subject) DO UPDATE SET name = excluded.name, username = excluded.username, updated_at = excluded.updated_at " +
-          "RETURNING id, issuer, subject, name, username, created_at AS createdAt, updated_at AS updatedAt",
-        row.id,
-        row.issuer,
-        row.subject,
-        row.name,
-        row.username,
-        row.createdAt,
-        row.updatedAt,
-      ).pipe(Effect.map((stored) => (stored === null ? row : decode(ShareUserRow, stored)))),
-
-    findShareUser: (id) =>
-      findOne(
-        first(
-          "SELECT id, issuer, subject, name, username, created_at AS createdAt, updated_at AS updatedAt FROM share_users WHERE id = ?",
-          id,
-        ),
-        (row) => decode(ShareUserRow, row),
-      ),
-
-    insertShareAuthCode: (row) =>
+    insertAuthCode: (row) =>
       run(
-        "INSERT INTO share_auth_codes (code_hash, user_id, code_challenge, redirect_uri, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO auth_codes (code_hash, purpose, account_id, issuer, code_challenge, redirect_uri, machine_name, platform, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         row.codeHash,
-        row.userId,
+        row.purpose,
+        row.accountId,
+        row.issuer,
         row.codeChallenge,
         row.redirectUri,
+        row.machineName,
+        row.platform,
         row.createdAt,
         row.expiresAt,
       ).pipe(Effect.asVoid),
 
-    takeShareAuthCode: (codeHash, now) =>
+    takeAuthCode: (codeHash, now) =>
       findOne(
         first(
-          "DELETE FROM share_auth_codes WHERE code_hash = ? AND expires_at > ? RETURNING code_hash AS codeHash, user_id AS userId, code_challenge AS codeChallenge, redirect_uri AS redirectUri, created_at AS createdAt, expires_at AS expiresAt",
+          "DELETE FROM auth_codes WHERE code_hash = ? AND expires_at > ? RETURNING code_hash AS codeHash, purpose, account_id AS accountId, issuer, code_challenge AS codeChallenge, redirect_uri AS redirectUri, machine_name AS machineName, platform, created_at AS createdAt, expires_at AS expiresAt",
           codeHash,
           now,
         ),
-        (row) => decode(ShareAuthCodeRow, row),
+        authCodeOfDb,
       ),
 
-    insertShareSession: (row) =>
+    insertAccountSession: (row) =>
       run(
-        "INSERT INTO share_sessions (id, user_id, token_hash, device_name, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO account_sessions (id, account_id, issuer, token_hash, device_name, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         row.id,
-        row.userId,
+        row.accountId,
+        row.issuer,
         row.tokenHash,
         row.deviceName,
         row.createdAt,
         row.lastUsedAt,
       ).pipe(Effect.asVoid),
 
-    findShareSessionByTokenHash: (tokenHash) =>
+    findAccountSessionByTokenHash: (tokenHash) =>
       findOne(
         first(
-          "SELECT id, user_id AS userId, token_hash AS tokenHash, device_name AS deviceName, created_at AS createdAt, last_used_at AS lastUsedAt FROM share_sessions WHERE token_hash = ?",
+          "SELECT id, account_id AS accountId, issuer, token_hash AS tokenHash, device_name AS deviceName, created_at AS createdAt, last_used_at AS lastUsedAt FROM account_sessions WHERE token_hash = ?",
           tokenHash,
         ),
-        (row) => decode(ShareSessionRow, row),
+        accountSessionOfDb,
       ),
 
-    touchShareSession: (id, now) =>
-      run("UPDATE share_sessions SET last_used_at = ? WHERE id = ?", now, id).pipe(Effect.asVoid),
+    touchAccountSession: (id, now) =>
+      run("UPDATE account_sessions SET last_used_at = ? WHERE id = ?", now, id).pipe(Effect.asVoid),
 
-    deleteShareSession: (id) => run("DELETE FROM share_sessions WHERE id = ?", id).pipe(Effect.asVoid),
+    deleteAccountSession: (id) =>
+      run("DELETE FROM account_sessions WHERE id = ?", id).pipe(Effect.asVoid),
 
-    pruneShareAuth: (now, staleBefore) =>
+    pruneAuth: (now, staleBefore) =>
       Effect.promise(() =>
         raw.batch([
-          raw.prepare("DELETE FROM share_sign_ins WHERE expires_at <= ?").bind(now),
-          raw.prepare("DELETE FROM share_auth_codes WHERE expires_at <= ?").bind(now),
-          raw.prepare("DELETE FROM share_sessions WHERE last_used_at < ?").bind(staleBefore),
+          raw.prepare("DELETE FROM auth_sign_ins WHERE expires_at <= ?").bind(now),
+          raw.prepare("DELETE FROM auth_codes WHERE expires_at <= ?").bind(now),
+          raw.prepare("DELETE FROM account_sessions WHERE last_used_at < ?").bind(staleBefore),
         ]),
       ).pipe(Effect.asVoid),
 

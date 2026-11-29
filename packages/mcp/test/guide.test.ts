@@ -12,7 +12,7 @@ import { GUIDE } from "../src/guide.ts";
 const roots: Array<string> = [];
 // Resolve guide imports the way the real agent does: its dependency set has
 // @ballast/* and Solid 2, while packages/mcp itself has no Solid dependency.
-const resolveRoot = fileURLToPath(new URL("../../../apps/agent", import.meta.url));
+const resolveRoot = fileURLToPath(new URL("../../../apps/cli", import.meta.url));
 
 afterEach(async () => {
   for (const root of roots.splice(0)) {

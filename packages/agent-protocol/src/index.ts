@@ -5,6 +5,7 @@ export * from "./artifacts.ts";
 export * from "./cloud.ts";
 export * from "./common.ts";
 export * from "./connections.ts";
+export * from "./dependencies.ts";
 export * from "./events.ts";
 export * from "./logs.ts";
 export * from "./mock-sources.ts";

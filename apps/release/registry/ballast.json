@@ -1,6 +1,6 @@
 {
   "app": "ballast",
-  "description": "Ballast desktop (brendonovich/ballast apps/desktop) and the ballast CLI (apps/agent): macOS arm64, Windows x64 and Linux x64.",
+  "description": "Ballast desktop (brendonovich/ballast apps/desktop) and the ballast CLI (apps/cli): macOS arm64, Windows x64 and Linux x64.",
   "stages": [
     "production",
     "dev"

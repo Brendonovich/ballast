@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": ".",
+    "lib": ["ESNext", "DOM"],
     "outDir": "dist/types",
     "types": [
       "node"

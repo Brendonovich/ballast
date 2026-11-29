@@ -15,7 +15,7 @@ Dev, through the agent CLI (the supported path):
 
 ```sh
 node --experimental-strip-types --no-warnings=ExperimentalWarning \
-  apps/agent/src/bin.ts mcp [--state-dir <dir>] [--data-dir <dir>] [--url <url> --token <token>]
+  apps/cli/src/bin.ts mcp [--state-dir <dir>] [--data-dir <dir>] [--url <url> --token <token>]
 ```
 
 The standalone bin (also useful for testing the package alone) is
@@ -77,7 +77,7 @@ Dev, from a checkout:
           "node",
           "--experimental-strip-types",
           "--no-warnings=ExperimentalWarning",
-          "/absolute/path/to/ballast/apps/agent/src/bin.ts",
+          "/absolute/path/to/ballast/apps/cli/src/bin.ts",
           "mcp"
         ],
         "timeout": {
@@ -175,7 +175,7 @@ connection instances are service-level. The MCP never calls `StartProject`,
 
 ## CLI wiring
 
-`ballast mcp` is wired in `apps/agent/src/bin.ts`:
+`ballast mcp` is wired in `apps/cli/src/bin.ts`:
 
 ```ts
 if (command === "mcp") {
@@ -196,7 +196,7 @@ if (command === "mcp") {
 ```
 
 The MCP owns stdout, so the CLI prints no banner before it. The service build
-(`pnpm --filter @ballast/agent build:service`) bundles the MCP into
+(`pnpm --filter @ballast/cli build:service`) bundles the MCP into
 `dist-service/main.mjs`, so `main.mjs mcp` works from the staged service.
 
 ## Tests
@@ -207,7 +207,7 @@ pnpm --filter @ballast/mcp test
 ```
 
 The E2E test starts the real `ballast serve` with throwaway state/data
-directories, spawns `apps/agent/src/bin.ts mcp` over stdio, and calls
+directories, spawns `apps/cli/src/bin.ts mcp` over stdio, and calls
 `ballast_catalog`, `ballast_project_init`, `ballast_check` (including a
 deliberate `ballast.ts:3:7 TS2322`), `ballast_apply`, `ballast_status`,
 logs and events. The guide test extracts every complete sample, plans and

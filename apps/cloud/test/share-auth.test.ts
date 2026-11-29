@@ -18,7 +18,7 @@ const emptyShares = (): SharesApiRpc => {
       Effect.sync(() => {
         const row: ShareRow = {
           id: "shr_" + shares.length,
-          ownerUserId: input.ownerUserId,
+          ownerAccountId: input.ownerAccountId,
           name: input.name,
           repo: "r",
           shareCode: "ABCDEFGHJKLM",

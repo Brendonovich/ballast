@@ -2081,6 +2081,46 @@ const handlers = Effect.gen(function* () {
         }),
       ),
 
+    ListProjectDependencies: ({ projectId }: { readonly projectId: string }) =>
+      Effect.flatMap(Ref.get(store.state), (state) =>
+        Effect.map(requireProject(state, projectId), (project) => ({
+          projectId: project.id,
+          status: "ready" as const,
+          dependencies: [],
+        })),
+      ),
+
+    InstallProjectDependencies: ({ projectId }: { readonly projectId: string }) =>
+      Effect.flatMap(Ref.get(store.state), (state) =>
+        Effect.map(requireProject(state, projectId), (project) => ({
+          projectId: project.id,
+          status: "ready" as const,
+          dependencies: [],
+        })),
+      ),
+
+    AddProjectDependency: (request: {
+      readonly projectId: string;
+      readonly package: string;
+      readonly spec?: string;
+    }) =>
+      Effect.flatMap(Ref.get(store.state), (state) =>
+        Effect.map(requireProject(state, request.projectId), (project) => ({
+          projectId: project.id,
+          status: "ready" as const,
+          dependencies: [],
+        })),
+      ),
+
+    RemoveProjectDependency: (request: { readonly projectId: string; readonly name: string }) =>
+      Effect.flatMap(Ref.get(store.state), (state) =>
+        Effect.map(requireProject(state, request.projectId), (project) => ({
+          projectId: project.id,
+          status: "ready" as const,
+          dependencies: [],
+        })),
+      ),
+
     AddProject: (request: {
       readonly path: string;
       readonly name?: string;
@@ -2614,36 +2654,15 @@ const handlers = Effect.gen(function* () {
     BeginCloudPairing: ({ machineName }: { readonly machineName: string }) =>
       Effect.gen(function* () {
         const state = yield* Ref.get(store.state);
-        const cloud: CloudStatus = {
-          state: "linking",
-          cloudUrl: "https://cloud.ballast.stream",
-          machine: {
-            id: "machine_pending",
-            name: machineName,
-            platform: "darwin",
-          },
-        };
-        yield* Ref.set(store.state, { ...state, cloud });
-        yield* publish(store, [{ _tag: "cloud", cloud }]);
-        return {
-          url: "https://cloud.ballast.stream/pair",
-          code: "BCDF-2345",
-          expiresAt: Date.now() + 10 * MINUTE,
-          instructions:
-            "Sign in with Twitch in your browser, then confirm the code shown here.",
-        };
-      }),
-
-    PairCloud: ({ machineName }: { readonly code: string; readonly machineName: string }) =>
-      Effect.gen(function* () {
-        const state = yield* Ref.get(store.state);
+        // The real service finishes on its loopback callback; the mock links
+        // immediately so the web UI has something to show.
         const cloud: CloudStatus = {
           state: "linked",
           cloudUrl: "https://cloud.ballast.stream",
           account: {
-            id: "44322889",
-            login: "streamer",
-            displayName: "Streamer",
+            id: "usr_mock",
+            login: "ada",
+            displayName: "Ada Lovelace",
           },
           machine: {
             id: "machine_7f3c9a",
@@ -2661,7 +2680,11 @@ const handlers = Effect.gen(function* () {
           message: `paired as ${cloud.account?.login ?? "unknown"}`,
         });
         yield* publish(store, [{ _tag: "cloud", cloud }]);
-        return cloud;
+        return {
+          url: "https://cloud.ballast.stream/api/pairing/login",
+          expiresAt: Date.now() + 10 * MINUTE,
+          instructions: "Sign in with Anomaly in your browser to pair this machine.",
+        };
       }),
 
     UnpairCloud: () =>

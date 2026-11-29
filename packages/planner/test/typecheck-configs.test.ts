@@ -37,7 +37,57 @@ layer(NodePath.layer)("typecheck configs", (it) => {
       const artifactConfig = yield* Effect.promise(() =>
         readFile(join(root, "artifacts", "tsconfig.json"), "utf8"),
       );
-      expect(artifactConfig).toContain('"extends": "../.ballast/tsconfig.generated.json"');
+      expect(artifactConfig).toContain(
+        '"extends": "../.ballast/tsconfig.artifacts.generated.json"',
+      );
+      expect(artifactConfig).not.toContain(root);
+      const artifactBase = yield* Effect.promise(() =>
+        readFile(join(root, ".ballast", "tsconfig.artifacts.generated.json"), "utf8"),
+      );
+      expect(artifactBase).toContain('"extends": "./tsconfig.generated.json"');
+    }),
+  );
+
+  it.effect("migrates an old generated root tsconfig into a portable extends file", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "ballast-typecheck-migrate-")));
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => rm(root, { recursive: true, force: true })).pipe(Effect.ignore),
+      );
+      const typeRoot = join(root, "machine-types");
+      yield* Effect.promise(async () => {
+        await writeFile(join(root, "ballast.ts"), "export default 1;\n", "utf8");
+        // The unmarked shape older scaffolds wrote (for example chat-scenes).
+        await writeFile(
+          join(root, "tsconfig.json"),
+          JSON.stringify(
+            {
+              compilerOptions: {
+                strict: true,
+                paths: { "@ballast/*": [join(typeRoot, "@ballast", "*", "src", "index.ts")] },
+                typeRoots: [typeRoot],
+              },
+              include: ["**/*.ts"],
+              exclude: ["node_modules", "dist", ".ballast", "artifacts"],
+            },
+            null,
+            2,
+          ) + "\n",
+          "utf8",
+        );
+      });
+
+      const result = yield* typecheckProject(root);
+      expect(result.ok).toBe(true);
+      const rootConfig = yield* Effect.promise(() =>
+        readFile(join(root, "tsconfig.json"), "utf8"),
+      );
+      expect(rootConfig).toContain('"extends": "./.ballast/tsconfig.generated.json"');
+      expect(rootConfig).not.toContain(typeRoot);
+      const base = yield* Effect.promise(() =>
+        readFile(join(root, ".ballast", "tsconfig.generated.json"), "utf8"),
+      );
+      expect(base).toContain(typeRoot);
     }),
   );
 });

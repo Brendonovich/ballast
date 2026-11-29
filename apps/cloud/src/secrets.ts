@@ -94,14 +94,6 @@ export const TokenVaultLive = Layer.effect(
 export const randomToken = (bytes = 32): string =>
   encodeBase64Url(crypto.getRandomValues(new Uint8Array(bytes)));
 
-const pairingAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-/** An 8-character code with no ambiguous characters (I/O/0/1 excluded). */
-export const randomPairingCode = (): string =>
-  Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
-    pairingAlphabet.charAt(byte % pairingAlphabet.length),
-  ).join("");
-
 export const sha256Hex = (value: string): Promise<string> =>
   crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)).then((digest) =>
     Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),

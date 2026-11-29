@@ -14,7 +14,7 @@ launcher/updater for the background agent service. It implements decision 0003 t
 - C3: discovery/adoption, version replacement, verification and rollback, old-stage cleanup.
 - C4: tray, application menu and IPC call the same launcher functions.
 
-The real service is `apps/agent/dist-service` (`ballast serve` plus the built Solid UI in
+The real service is `apps/cli/dist-service` (`ballast serve` plus the built Solid UI in
 `web/`). `dev` and `pack` build and stage it by default; `dev/stub-service` is only used by the
 shell's unit tests.
 
@@ -79,7 +79,7 @@ Environment overrides, mostly for tests and development:
 | `BALLAST_APP_ID` | app id (default `dev.ballast.agent`) |
 | `BALLAST_USER_DATA_DIR` | overrides Electron `userData` |
 | `BALLAST_STATE_DIR`, `BALLAST_DATA_DIR`, `BALLAST_LOG_DIR` | service state/data/log paths |
-| `BALLAST_SERVICE_BUILD_DIR` | service build to stage (default `../agent/dist-service` in dev, `Resources/service` when packaged) |
+| `BALLAST_SERVICE_BUILD_DIR` | service build to stage (default `../cli/dist-service` in dev, `Resources/service` when packaged) |
 | `BALLAST_SERVICE_SKIP_BUILD`, `BALLAST_SERVICE_SKIP_WEB_BUILD` | reuse an existing agent/web build when running device/pack |
 | `BALLAST_SERVICE_VERSION` | force the staged version (otherwise `version.json` / `package.json`) |
 | `BALLAST_SERVICE_PORT` | fixed port for development (default random) |
@@ -121,7 +121,7 @@ Old stages are removed on launch and after a successful replacement, keeping the
 ### Building the real service
 
 ```bash
-# dev: builds apps/agent/dist-service, then Vite + Electron
+# dev: builds apps/cli/dist-service, then Vite + Electron
 # (also builds apps/web when BALLAST_VITE_DEV=0)
 pnpm dev
 
@@ -133,7 +133,7 @@ pnpm --filter @ballast/desktop run pack
 ```
 
 `script/service-build.mjs` runs `pnpm --filter @ballast/web build` when the built UI is
-needed and then `node apps/agent/scripts/build-service.mjs`, so `dist-service/web/` contains the
+needed and then `node apps/cli/scripts/build-service.mjs`, so `dist-service/web/` contains the
 real Solid UI. The default Vite dev flow skips the redundant production web build.
 The service honours `BALLAST_STATE_DIR`, `BALLAST_DATA_DIR`, `BALLAST_LOG_DIR`,
 `BALLAST_SERVICE_PORT`; writes `service.json` with `apiVersion`, `version`, `url`, `token`, `pid`,
@@ -285,7 +285,7 @@ pnpm --filter @ballast/desktop test:e2e      # real service, real UI, service ou
 Vitest covers config resolution, discovery/adoption, staging/cleanup, the stub service exit
 contract, and launcher cycles against a real detached stub process: spawn → adopt → restart → stop,
 and replacing a running service of another version with the shipped build. The stub exists only
-for these tests; dev and pack stage `apps/agent/dist-service`.
+for these tests; dev and pack stage `apps/cli/dist-service`.
 
 The Playwright E2E builds the real agent service and uses throwaway state/data/userData dirs. It
 runs the `--ballast-demo=start` entry point, then uses the CLI to add a temp fake-tick project,

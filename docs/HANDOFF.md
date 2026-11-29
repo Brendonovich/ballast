@@ -1,7 +1,7 @@
 # Ballast: handoff
 
 *Last updated 2026-11-23. Status: **local agent + desktop shell work end to end**. The real
-`apps/agent` service is staged by the desktop dev/pack scripts, the Electron shell (or CLI) starts
+`apps/cli` service is staged by the desktop dev/pack scripts, the Electron shell (or CLI) starts
 it as a detached background process, and the Playwright E2E proves start → fake-tick script → UI →
 quit UI with the service still running → stop with no process left. Phase 1 drivers (OBS,
 VTube Studio, Twitch, MIDI, keyboard, WebSocket, HTTP/webhooks) are implemented and tested against
@@ -72,7 +72,7 @@ still open, and what to build next.
   Persistent URLs remain random and stored (0600, so they can be copied
   again). The "Artifact URLs…" dialog copies the stable URL and every
   persistent URL; the external-browser flow was exercised with Playwright
-  against the real service (`apps/agent/test/artifacts-gateway.test.ts` covers
+  against the real service (`apps/cli/test/artifacts-gateway.test.ts` covers
   restarts).
 - **Live params and runtime types.** A param change is pushed to the running
   worker's `Settings` Ref; the next read in a handler or `Ballast.run` loop sees
@@ -80,10 +80,14 @@ still open, and what to build next.
   request and timer/workflow reads type errors in init; the gate's generated
   entry check reports a clear message, and `satisfies Ballast.Project` gives the
   editor the same error at the offending line.
-- **Cloud.** Cloudflare Worker/Alchemy app for OAuth, Twitch EventSub and webhook ingress, machine
-  pairing/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; a deployed
+- **Cloud.** Cloudflare Worker/Alchemy app for accounts, Twitch OAuth/EventSub and webhook
+  ingress, machine pairing/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; a deployed
   end-to-end run is still a next task.
-- **Share sign-in (0014).** Publishing uses Sign in with Anomaly, not cloud pairing;
+- **Accounts and pairing (0015).** One account root: Sign in with Anomaly creates it, and
+  `ballast pair` uses the 0014 loopback + PKCE handoff (nothing is retyped). Twitch is a linked
+  connection through the machine-authenticated `POST /api/twitch/authorize`, not a login;
+  generic webhooks no longer imply a Twitch account. See `docs/decisions/0015-account-identities.md`.
+- **Share sign-in (0014).** Publishing and pairing both use Sign in with Anomaly;
   subscribing needs only the share link (`{server}/s/{code}`), no sign-in.
   `ballast shares login` (or Settings → Sharing) signs this machine in to a share server
   (the cloud by default, `BALLAST_SHARE_SERVER`/`--share-server` or `ballast shares default`
@@ -122,7 +126,7 @@ still open, and what to build next.
   removes it on exit (the desktop app stops its temporary service first). In the web dev server
   the mock starts empty and a previous Skip is forgotten on load.
 - **Verification.** `pnpm typecheck` and `pnpm test` pass across the workspace. Project-bundle
-  planning is also exercised from the built `apps/agent/dist-service` against a temporary project
+  planning is also exercised from the built `apps/cli/dist-service` against a temporary project
   outside the repo. The desktop E2E
   (`pnpm --filter @ballast/desktop test:e2e`) passes on macOS against the real service. The black-box cloud suite (`packages/e2e`, run under fnm 24.22.2)
   passes Twitch cloud mode (pairing, signed EventSub delivery to a worker, relay buffering/replay,
@@ -142,6 +146,7 @@ still open, and what to build next.
 | 0007 | Effect workflows with a durable engine | Deferred: service integration was canceled for the decision 0008 project-model redesign; the `packages/workflow` prototype stays with its own workstream |
 | 0008 | Project = one bundle with an explicit `ballast.ts` entry and named declarations | W4 service runtime and the protocol half of W5 implemented; UI half remains |
 | 0014 | Share servers + Sign in with Anomaly for publishers (subscribers use share links only): the share server is the OIDC client (PAR, private_key_jwt, DPoP), loopback handoff to the agent, per-project servers, polling instead of relay push | Implemented; verified locally against a strict test issuer; not yet against account.anoma.ly (needs client registration) |
+| 0015 | One account root: Sign in with Anomaly creates accounts, pairing uses the 0014 loopback handoff, Twitch is a linked connection via machine-authenticated authorize, share users/sessions merge into accounts | Implemented; cloud/agent/protocol tests and the black-box e2e pass (Anomaly pairing, Twitch attach, relay, webhooks) |
 | 0013 | Project sharing: one-way shares (share/deploy/subscribe/update) over Cloudflare Artifacts, manifest diffs, staged atomic apply; shares API in `packages/shares-api` behind the cloud | Implemented; verified locally with the wrangler Artifacts simulator bridge; deployed Artifacts untested |
 
 ## 3. Packages and apps
@@ -161,7 +166,7 @@ still open, and what to build next.
 | `packages/integrations/websocket` | WebSocket client/server driver and JSON helpers |
 | `packages/integrations/http` | Local webhook server, verification and cloud relay adapter; outbound HTTP uses `effect/http` |
 | `packages/e2e` | Cross-package protocol tests (no product UI) |
-| `apps/agent` | `ballast` CLI + `ballast serve` service + `dist-service` build |
+| `apps/cli` | `ballast` CLI + `ballast serve` service + `dist-service` build |
 | `apps/web` | Solid web UI served by the agent (scripts, source, logs, connections, settings) |
 | `apps/desktop` | Electron shell: service launcher, tray, bridge, updater |
 | `packages/shares-api` | Shares API (D1, Artifacts namespace, Worker) as Alchemy resources; included by the cloud stack, deployable on its own |
@@ -179,11 +184,11 @@ pnpm test
 
 ```bash
 # Local service + CLI
-pnpm --filter @ballast/agent serve
-node --experimental-strip-types --no-warnings=ExperimentalWarning apps/agent/src/bin.ts status
+pnpm --filter @ballast/cli serve
+node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/bin.ts status
 # or start/stop it in the background: ... bin.ts service start|stop|restart|status
 node --experimental-strip-types --no-warnings=ExperimentalWarning \
-  apps/agent/src/bin.ts projects add ./examples --name Examples
+  apps/cli/src/bin.ts projects add ./examples --name Examples
 
 # Web UI (Vite, mocked/live store) or through the service
 pnpm --filter @ballast/web dev
@@ -208,7 +213,7 @@ pnpm --filter @ballast/cloud deploy
 
 # Durable timers: in-process demo (the service persists them)
 node --experimental-strip-types --no-warnings=ExperimentalWarning \
-  apps/agent/src/bin.ts run examples/timer-cooldown.ts
+  apps/cli/src/bin.ts run examples/timer-cooldown.ts
 ```
 
 Timer protocol additions: `ScriptManifest.timers`, `TimerSummary`, `ListTimers`
@@ -226,7 +231,7 @@ project; base dir is `BALLAST_PROJECTS_DIR`, default `<home>/ballast-projects`),
 logs/events and the `project-changed`/`reload-failed` events. The older script RPCs remain while
 the UI cuts over.
 
-The desktop service build is `apps/agent/scripts/build-service.mjs`; the desktop helper runs
+The desktop service build is `apps/cli/scripts/build-service.mjs`; the desktop helper runs
 `apps/web` build first. It ships `tsgo`, `@types/node`, and the `@ballast/*`/`effect` sources
 so project planning/typechecking works from `dist-service` outside the repo.
 `BALLAST_SERVICE_BUILD_DIR` overrides the source and `BALLAST_SERVICE_SKIP_BUILD=1` reuses an
@@ -320,9 +325,9 @@ existing `dist-service`.
 
 - `docs/PLAN.md` — product/architecture plan and phases.
 - `docs/decisions/0001`–`0005` — the decision record (0001 superseded).
-- `apps/agent/src/service/` — service, RPC, connections, scripts, timers, HTTP/auth, lifecycle.
+- `apps/cli/src/service/` — service, RPC, connections, scripts, timers, HTTP/auth, lifecycle.
 - `apps/desktop/src/main/service/` — launcher (spawn/adopt/replace/stop), stage, registration, process, controls.
-- `apps/agent/src/service/background.ts` — CLI background spawn/stop.
+- `apps/cli/src/service/background.ts` — CLI background spawn/stop.
 - `apps/desktop/src/bridge.ts` — the renderer contract (`service.*`, `permissions.*`, `update.*`).
 - `apps/desktop/e2e/desktop.spec.ts` — the real Electron + service lifecycle E2E.
 - `packages/agent-protocol/src/` — RPC/schema/event source of truth.

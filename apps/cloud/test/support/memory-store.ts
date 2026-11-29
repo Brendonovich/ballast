@@ -1,18 +1,17 @@
 import { Effect, Option } from "effect";
 
 import type {
+  AccountIdentityRow,
+  AccountRow,
+  AccountSessionRow,
+  AuthCodeRow,
+  AuthSignInRow,
   CloudStoreService,
   MachineRow,
   OAuthStateRow,
-  PairingCodeRow,
-  ShareAuthCodeRow,
-  ShareSessionRow,
-  ShareSignInRow,
-  ShareUserRow,
   SubscriptionOwnerRow,
   SubscriptionRow,
   TwitchAccountRow,
-  UserRow,
   WebhookHookRow,
 } from "../../src/store.ts";
 
@@ -22,14 +21,13 @@ import type {
  */
 export const makeMemoryStore = (): CloudStoreService => {
   const oauthStates = new Map<string, OAuthStateRow>();
-  const users = new Map<string, UserRow>();
-  const accounts = new Map<string, TwitchAccountRow>();
+  const people = new Map<string, AccountRow>();
+  const identities = new Map<string, AccountIdentityRow>();
+  const connections = new Map<string, TwitchAccountRow>();
   const machines = new Map<string, MachineRow>();
-  const pairingCodes = new Map<string, PairingCodeRow>();
-  const shareSignIns = new Map<string, ShareSignInRow>();
-  const shareUsers = new Map<string, ShareUserRow>();
-  const shareCodes = new Map<string, ShareAuthCodeRow>();
-  const shareSessions = new Map<string, ShareSessionRow>();
+  const authSignIns = new Map<string, AuthSignInRow>();
+  const authCodes = new Map<string, AuthCodeRow>();
+  const sessions = new Map<string, AccountSessionRow>();
   const takeLive = <A extends { readonly expiresAt: number }>(map: Map<string, A>, key: string, now: number) => {
     const row = map.get(key);
     map.delete(key);
@@ -46,41 +44,29 @@ export const makeMemoryStore = (): CloudStoreService => {
 
   const copyAccount = (row: TwitchAccountRow): TwitchAccountRow => structuredClone(row);
   const copySubscription = (row: SubscriptionRow): SubscriptionRow => structuredClone(row);
+  const identityKey = (issuer: string, subject: string) => issuer + "\u0000" + subject;
 
   return {
-    insertShareSignIn: (row) => Effect.sync(() => void shareSignIns.set(row.state, { ...row })),
-    takeShareSignIn: (state, now) => Effect.sync(() => takeLive(shareSignIns, state, now)),
-    upsertShareUser: (row) =>
-      Effect.sync(() => {
-        const existing = [...shareUsers.values()].find(
-          (user) => user.issuer === row.issuer && user.subject === row.subject,
-        );
-        const stored: ShareUserRow =
-          existing === undefined
-            ? { ...row }
-            : { ...existing, name: row.name, username: row.username, updatedAt: row.updatedAt };
-        shareUsers.set(stored.id, stored);
-        return stored;
-      }),
-    findShareUser: (id) => Effect.sync(() => Option.fromNullishOr(shareUsers.get(id))),
-    insertShareAuthCode: (row) => Effect.sync(() => void shareCodes.set(row.codeHash, { ...row })),
-    takeShareAuthCode: (codeHash, now) => Effect.sync(() => takeLive(shareCodes, codeHash, now)),
-    insertShareSession: (row) => Effect.sync(() => void shareSessions.set(row.id, { ...row })),
-    findShareSessionByTokenHash: (tokenHash) =>
+    insertAuthSignIn: (row) => Effect.sync(() => void authSignIns.set(row.state, { ...row })),
+    takeAuthSignIn: (state, now) => Effect.sync(() => takeLive(authSignIns, state, now)),
+    insertAuthCode: (row) => Effect.sync(() => void authCodes.set(row.codeHash, { ...row })),
+    takeAuthCode: (codeHash, now) => Effect.sync(() => takeLive(authCodes, codeHash, now)),
+    insertAccountSession: (row) => Effect.sync(() => void sessions.set(row.id, { ...row })),
+    findAccountSessionByTokenHash: (tokenHash) =>
       Effect.sync(() =>
-        Option.fromNullishOr([...shareSessions.values()].find((row) => row.tokenHash === tokenHash)),
+        Option.fromNullishOr([...sessions.values()].find((row) => row.tokenHash === tokenHash)),
       ),
-    touchShareSession: (id, now) =>
+    touchAccountSession: (id, now) =>
       Effect.sync(() => {
-        const row = shareSessions.get(id);
-        if (row !== undefined) shareSessions.set(id, { ...row, lastUsedAt: now });
+        const row = sessions.get(id);
+        if (row !== undefined) sessions.set(id, { ...row, lastUsedAt: now });
       }),
-    deleteShareSession: (id) => Effect.sync(() => void shareSessions.delete(id)),
-    pruneShareAuth: (now, staleBefore) =>
+    deleteAccountSession: (id) => Effect.sync(() => void sessions.delete(id)),
+    pruneAuth: (now, staleBefore) =>
       Effect.sync(() => {
-        for (const [key, row] of shareSignIns) if (row.expiresAt <= now) shareSignIns.delete(key);
-        for (const [key, row] of shareCodes) if (row.expiresAt <= now) shareCodes.delete(key);
-        for (const [key, row] of shareSessions) if (row.lastUsedAt < staleBefore) shareSessions.delete(key);
+        for (const [key, row] of authSignIns) if (row.expiresAt <= now) authSignIns.delete(key);
+        for (const [key, row] of authCodes) if (row.expiresAt <= now) authCodes.delete(key);
+        for (const [key, row] of sessions) if (row.lastUsedAt < staleBefore) sessions.delete(key);
       }),
     insertOAuthState: (row) => Effect.sync(() => void oauthStates.set(row.state, { ...row })),
     takeOAuthState: (state, now) =>
@@ -92,33 +78,60 @@ export const makeMemoryStore = (): CloudStoreService => {
           : Option.some(row);
       }),
 
-    upsertUser: (row) => Effect.sync(() => void users.set(row.id, { ...row })),
-    findUser: (id) => Effect.sync(() => Option.fromNullishOr(users.get(id))),
+    upsertAccount: (row) => Effect.sync(() => void people.set(row.id, { ...row })),
+    findAccount: (id) => Effect.sync(() => Option.fromNullishOr(people.get(id))),
+    findAccountByIdentity: (issuer, subject) =>
+      Effect.sync(() => {
+        const identity = identities.get(identityKey(issuer, subject));
+        return Option.fromNullishOr(identity === undefined ? undefined : people.get(identity.accountId));
+      }),
+    upsertIdentityAccount: ({ account, identity }) =>
+      Effect.sync(() => {
+        const key = identityKey(identity.issuer, identity.subject);
+        const existing = identities.get(key);
+        if (existing !== undefined) {
+          const current = people.get(existing.accountId);
+          if (current === undefined) return account;
+          const updated = {
+            ...current,
+            username: account.username,
+            name: account.name,
+            updatedAt: account.updatedAt,
+          };
+          people.set(updated.id, updated);
+          return updated;
+        }
+        people.set(account.id, { ...account });
+        identities.set(key, { ...identity });
+        return account;
+      }),
     upsertTwitchAccount: (row) =>
-      Effect.sync(() => void accounts.set(row.id, copyAccount(row))),
-    findAccount: (id) => Effect.sync(() => Option.map(Option.fromNullishOr(accounts.get(id)), copyAccount)),
-    findAccountByTwitchUser: (userId, twitchUserId) =>
+      Effect.sync(() => void connections.set(row.id, copyAccount(row))),
+    findTwitchAccount: (id) =>
+      Effect.sync(() => Option.map(Option.fromNullishOr(connections.get(id)), copyAccount)),
+    findTwitchAccountByTwitchUser: (twitchUserId) =>
       Effect.sync(() =>
         Option.map(
           Option.fromNullishOr(
-            [...accounts.values()].find(
-              (account) =>
-                account.userId === userId && account.twitchUserId === twitchUserId,
+            [...connections.values()].find(
+              (connection) => connection.twitchUserId === twitchUserId,
             ),
           ),
           copyAccount,
         ),
       ),
-    listAccountsByUser: (userId) =>
+    listTwitchAccounts: (accountId) =>
       Effect.sync(() =>
-        [...accounts.values()].filter((account) => account.userId === userId).map(copyAccount),
+        [...connections.values()]
+          .filter((connection) => connection.accountId === accountId)
+          .map(copyAccount),
       ),
     updateAccountSecrets: (id, secrets, updatedAt, lockToken) =>
       Effect.sync(() => {
-        const current = accounts.get(id);
+        const current = connections.get(id);
         if (current === undefined) return false;
         if (lockToken !== undefined && current.refreshLock !== lockToken) return false;
-        accounts.set(id, {
+        connections.set(id, {
           ...current,
           secrets,
           updatedAt,
@@ -128,20 +141,20 @@ export const makeMemoryStore = (): CloudStoreService => {
       }),
     updateAccountMachine: (id, machineId, updatedAt) =>
       Effect.sync(() => {
-        const current = accounts.get(id);
-        if (current !== undefined) accounts.set(id, { ...current, machineId, updatedAt });
+        const current = connections.get(id);
+        if (current !== undefined) connections.set(id, { ...current, machineId, updatedAt });
       }),
     setAccountNeedsReauth: (id, needsReauth, updatedAt) =>
       Effect.sync(() => {
-        const current = accounts.get(id);
-        if (current !== undefined) accounts.set(id, { ...current, needsReauth, updatedAt });
+        const current = connections.get(id);
+        if (current !== undefined) connections.set(id, { ...current, needsReauth, updatedAt });
       }),
     tryAcquireRefreshLock: (id, lockToken, now, lockUntil) =>
       Effect.sync(() => {
-        const current = accounts.get(id);
+        const current = connections.get(id);
         if (current === undefined) return false;
         if (current.refreshLock !== null && current.refreshLockUntil > now) return false;
-        accounts.set(id, {
+        connections.set(id, {
           ...current,
           refreshLock: lockToken,
           refreshLockUntil: lockUntil,
@@ -150,9 +163,9 @@ export const makeMemoryStore = (): CloudStoreService => {
       }),
     releaseRefreshLock: (id, lockToken) =>
       Effect.sync(() => {
-        const current = accounts.get(id);
+        const current = connections.get(id);
         if (current !== undefined && current.refreshLock === lockToken)
-          accounts.set(id, { ...current, refreshLock: null, refreshLockUntil: 0 });
+          connections.set(id, { ...current, refreshLock: null, refreshLockUntil: 0 });
       }),
     incrementRateLimit: ({ key, windowStart, expiresAt }) =>
       Effect.sync(() => {
@@ -198,16 +211,6 @@ export const makeMemoryStore = (): CloudStoreService => {
         }
       }),
 
-    insertPairingCode: (row) =>
-      Effect.sync(() => void pairingCodes.set(row.code, { ...row })),
-    takePairingCode: (code, now) =>
-      Effect.sync(() => {
-        const row = pairingCodes.get(code);
-        pairingCodes.delete(code);
-        return row === undefined || row.expiresAt <= now
-          ? Option.none<PairingCodeRow>()
-          : Option.some(row);
-      }),
     insertMachine: (row) => Effect.sync(() => void machines.set(row.id, { ...row })),
     findMachine: (id) => Effect.sync(() => Option.fromNullishOr(machines.get(id))),
     findMachineByTokenHash: (tokenHash) =>

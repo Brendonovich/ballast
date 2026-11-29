@@ -123,6 +123,14 @@ const adapter = (state: AdapterState): ProjectAdapter => ({
       ],
     }),
   checkProject: () => Effect.succeed(state.check),
+  listProjectDependencies: () =>
+    Effect.succeed({ projectId: summary.id, status: "ready" as const, dependencies: [] }),
+  installProjectDependencies: () =>
+    Effect.succeed({ projectId: summary.id, status: "ready" as const, dependencies: [] }),
+  addProjectDependency: () =>
+    Effect.succeed({ projectId: summary.id, status: "ready" as const, dependencies: [] }),
+  removeProjectDependency: () =>
+    Effect.succeed({ projectId: summary.id, status: "ready" as const, dependencies: [] }),
   listArtifacts: () => Effect.succeed([]),
   queryEventHistory: () => Effect.succeed({ entries: [] }),
   listEventHistorySubscriptions: () => Effect.succeed({ subscriptions: [] }),

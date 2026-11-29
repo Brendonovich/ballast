@@ -2,6 +2,7 @@ import { Schema } from "effect";
 
 import { ParamValue } from "./common.ts";
 import { ConnectionSummary } from "./connections.ts";
+import { ProjectDependencies } from "./dependencies.ts";
 import { ProjectShare } from "./shares.ts";
 import {
   ConsentReason,
@@ -381,6 +382,8 @@ export const ProjectCheckResult = Schema.Struct({
   availableConnections: Schema.Array(ConnectionSummary),
   pendingConsent: Schema.optionalKey(ProjectConsentRequest),
   diagnostics: Schema.Array(ProjectDiagnostic),
+  /** Present when the service could read package.json and its install state. */
+  dependencies: Schema.optionalKey(ProjectDependencies),
   error: Schema.optionalKey(Schema.String),
 });
 export type ProjectCheckResult = typeof ProjectCheckResult.Type;

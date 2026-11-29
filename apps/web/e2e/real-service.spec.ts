@@ -150,7 +150,7 @@ const goHome = async (page: Page): Promise<void> => {
 };
 
 const goConnections = async (page: Page): Promise<void> => {
-  const compact = page.getByTestId("project-nav-connections");
+  const compact = page.getByTestId("project-mode-connections");
   if (await compact.isVisible().catch(() => false)) {
     await compact.click();
   } else {

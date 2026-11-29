@@ -254,15 +254,24 @@ The cloud holds Ballast's Twitch app credentials and the refresh tokens; the
 machine gets short-lived access tokens and relayed events.
 
 ```sh
-ballast pair <pairing code> --cloud https://cloud.example.com
+ballast pair --cloud https://cloud.example.com
 ballast run examples/redeem-to-scene.ts \
   --param rewardTitle=Hydrate --param scene="Scene 2" \
   --twitch-mode cloud
 ```
 
-Pairing stores the machine id and token in `cloud.json` under the data
-directory (plain JSON with mode 0600, like the local Twitch token; both move to
-the keychain later). The agent then:
+`ballast pair` opens Sign in with Anomaly in the browser with a loopback
+callback and a PKCE challenge; the service redeems the one-time code and stores
+the machine id and token in `cloud.json` under the data directory (plain JSON
+with mode 0600, like the local Twitch token; both move to the keychain later).
+No code is retyped. Pairing creates or reuses the *account* (decision 0015).
+
+Connecting Twitch is a separate machine-authenticated step: the agent asks the
+cloud for an authorize URL (`POST /api/twitch/authorize`), the browser attaches
+the Twitch account to the paired account, and the cloud never mints a pairing
+code from a Twitch login. In the desktop app this is the connection's Connect
+action; from the CLI, `ballast connections auth <connection-id>`. The agent
+then:
 
 - lists connections with `GET /api/connections`;
 - takes tokens from `POST /api/tokens/twitch`;
@@ -329,7 +338,7 @@ fields on single-account topics) must still match the bound connection.
 Local demo with a mock OBS and mock Twitch (no network):
 
 ```sh
-node --experimental-strip-types apps/agent/scripts/twitch-local-mock.ts
+node --experimental-strip-types apps/cli/scripts/twitch-local-mock.ts
 # copy the printed run command, then:
 curl "http://127.0.0.1:<port>/demo/redeem?title=Hydrate"
 ```
@@ -337,7 +346,7 @@ curl "http://127.0.0.1:<port>/demo/redeem?title=Hydrate"
 Cloud demo with a mock OBS and mock cloud (pairing, reconcile, relay):
 
 ```sh
-node --experimental-strip-types apps/agent/scripts/twitch-cloud-mock.ts
+node --experimental-strip-types apps/cli/scripts/twitch-cloud-mock.ts
 # copy the printed pair and run commands, then:
 curl "http://127.0.0.1:<port>/demo/redeem?title=Hydrate"
 ```
@@ -346,10 +355,10 @@ Automated coverage:
 
 - `packages/integrations/twitch/test/plan.test.ts` — the redeem-to-scene
   manifest and a Helix request's scopes.
-- `apps/agent/test/twitch-e2e.test.ts` — local mode with a mock Twitch
+- `apps/cli/test/twitch-e2e.test.ts` — local mode with a mock Twitch
   (OAuth validate, EventSub WebSocket and Helix) and mock OBS; cloud mode with
   pairing, reconcile, relay delivery, ack, and reconnect/replay after a
   dropped socket; the device-code auth command; and missing-scopes failures in
   both modes.
-- `apps/agent/test/topic-types.test.ts` — a Twitch topic only accepts a Twitch
+- `apps/cli/test/topic-types.test.ts` — a Twitch topic only accepts a Twitch
   connection.

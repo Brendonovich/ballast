@@ -176,7 +176,7 @@ always refresh it. After changing Sceneify, run its build (`tsgo -p .` in
 `packages/core-rewrite`), then here
 `rm -rf node_modules/.pnpm/@sceneify+core-rewrite* && pnpm install`.
 
-`apps/agent/scripts/build-service.mjs` stages `module-sceneify`, Sceneify and
+`apps/cli/scripts/build-service.mjs` stages `module-sceneify`, Sceneify and
 `obs-websocket-js` (which Sceneify imports for types only) into the service's
 `node_modules`, and the planner maps `@ballast/module-sceneify` to
 `integrations/sceneify` in generated project tsconfigs.
@@ -193,7 +193,7 @@ always refresh it. After changing Sceneify, run its build (`tsgo -p .` in
   `examples/obs-alert-overlay` (with and without an `artifactHost`; without
   one, the example's `overlay.url` read records `artifact:alerts` as
   unresolved), and plan-client death when init syncs.
-- `apps/agent/test/obs-sceneify-e2e.test.ts` and
-  `apps/agent/test/sceneify-stream-e2e.test.ts`: `ballast run` of the examples
+- `apps/cli/test/obs-sceneify-e2e.test.ts` and
+  `apps/cli/test/sceneify-stream-e2e.test.ts`: `ballast run` of the examples
   against the mock OBS server backed by Sceneify's in-memory OBS (and the mock
   Twitch server for the stream project).

@@ -646,7 +646,7 @@ pnpm typecheck
 pnpm test
   all workspace tests passed when run before the service agent's latest timer
   test landed; a later run fails only in
-  apps/agent/test/timers.test.ts ("drops a stale timer after the max age",
+  apps/cli/test/timers.test.ts ("drops a stale timer after the max age",
   1m timeout) from the concurrent service workstream
 ~~~
 
@@ -654,7 +654,7 @@ The example plans with:
 
 ~~~
 node --experimental-strip-types --no-warnings=ExperimentalWarning \
-  apps/agent/src/bin.ts plan examples/redeem-takeover.ts
+  apps/cli/src/bin.ts plan examples/redeem-takeover.ts
 ~~~
 
 showing `workflows: [{ name: "redeem-takeover", ... }]`, the Twitch request

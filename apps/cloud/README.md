@@ -8,10 +8,11 @@ See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
 | Method + path | Purpose |
 | --- | --- |
 | `GET /health` | Liveness |
-| `GET /oauth/twitch/start` | Start Twitch OAuth (optional `scopes=a,b`) |
-| `GET /oauth/twitch/callback` | Exchange the code and show a pairing code |
+| `POST /api/twitch/authorize` | Machine-authenticated: start Twitch OAuth bound to the account |
+| `GET /oauth/twitch/callback` | Attach the Twitch connection to the account that started the flow |
 | `POST /webhooks/twitch/eventsub/:connectionId` | Twitch EventSub ingress |
-| `POST /api/pairing/claim` | Pair a machine with a pairing code |
+| `GET /api/pairing/login` | Browser: start Sign in with Anomaly for pairing (loopback `redirect_uri`, PKCE S256) |
+| `POST /api/pairing/claim` | Machine: redeem the pairing code with its PKCE verifier |
 | `GET /api/connections` | Connections for the machine's user |
 | `POST /api/tokens/twitch` | Short-lived Twitch access token |
 | `POST /api/twitch/helix` | Scope-checked Helix proxy |
@@ -35,9 +36,9 @@ See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
 | `GET /s/:code` | Share link page for browsers |
 
 Publishing `/api/shares/*` routes use `Authorization: Bearer blst_s_…` from Sign in with Anomaly;
-the share code is the only credential for `/api/shares/code/*` (rate-limited per client IP); every other `/api/*` route except pairing uses `Authorization: Bearer blst_m_…`.
+the share code is the only credential for `/api/shares/code/*` (rate-limited per client IP); every other `/api/*` route except browser sign-in and pairing claim uses `Authorization: Bearer blst_m_…`.
 
-When `scopes` is omitted, `/oauth/twitch/start` requests the cloud's default scopes. The cloud
+`POST /api/twitch/authorize` takes `{ scopes }` and returns the Twitch URL. When `scopes` is empty it requests the cloud's default scopes. The cloud
 has no project-consent-driven incremental authorization yet, so that default is currently a
 dev stopgap covering chat-scenes: `user:read:chat`, `user:write:chat`, the bot grants and
 redemptions. See `defaultScopes` in `src/config.ts`.
@@ -146,8 +147,8 @@ development.
 
 | Control | Limit | Scope |
 | --- | --- | --- |
-| Pairing-code claims | 10 / 15 min | client IP (`CF-Connecting-IP`, else first `X-Forwarded-For`) |
-| Pairing-code creation | 5 / 15 min | Twitch user (one code per successful OAuth callback) |
+| Pairing claims | 10 / 15 min | client IP (`CF-Connecting-IP`, else first `X-Forwarded-For`) |
+| Pairing / share sign-ins | 30 / 15 min | client IP, per purpose |
 
 Counters live in D1 (`rate_limits`) as fixed windows, so they survive Worker restarts and are
 shared by isolates. A rejected attempt returns HTTP 429 with the shared `rate_limited` error tag
@@ -199,9 +200,9 @@ yet in the module), D1 storage, rate limits and relay routing.
 - `src/worker.ts` — Effect Worker init (yields D1, Relay and Config bindings) and fetch handler.
 - `src/resources.ts` — the shared D1 database resource.
 - `src/relay/relay-do.ts` — Effect Durable Object class and `RelayLive` implementation.
-- `src/app.ts` — Effect HTTP app (OAuth, pairing, tokens, Helix, EventSub, reconcile).
+- `src/app.ts` — Effect HTTP app (accounts, OAuth, pairing, tokens, Helix, EventSub, reconcile).
 - `src/d1-store.ts` — D1 implementation of `CloudStore`.
 - `src/secrets.ts` — AES-GCM token vault, machine-token hashing, random codes.
 - `src/relay/` — relay buffer state, buffer service, DO, and the gateway used by the app.
-- `migrations/` — users, accounts, machines, pairing, OAuth states, subscriptions, webhook
-  dedupe, rate limits and the token-refresh lease.
+- `migrations/` — accounts and linked identities, machines, pairing/sign-in handoffs, OAuth
+  states, subscriptions, webhook dedupe, rate limits and the token-refresh lease.

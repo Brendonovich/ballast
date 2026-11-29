@@ -103,7 +103,7 @@ worker decodes each response with its generated schema.
 
 ## Agent driver
 
-`apps/agent/src/obs-protocol.ts` implements the wire protocol:
+`apps/cli/src/obs-protocol.ts` implements the wire protocol:
 
 - Hello (op 0), Identify (op 1) with the SHA-256 challenge/salt auth, Identified
   (op 2);
@@ -114,7 +114,7 @@ worker decodes each response with its generated schema.
   high-volume bits (`InputVolumeMeters`, etc.) are only requested when a topic
   subscribes to them.
 
-`apps/agent/src/obs-driver.ts` keeps the connection alive and reconnects with
+`apps/cli/src/obs-driver.ts` keeps the connection alive and reconnects with
 exponential backoff (1s, 2s, 4s, ... capped at 30s), logging
 `[obs:<slot>] connecting/connected/reconnecting`. Requests fail while
 disconnected rather than being queued, so stale scene changes are not replayed.
@@ -139,7 +139,7 @@ ballast run examples/obs-scene.ts --param scene="Gameplay" \
   --connection-secret obs/main=hunter2
 
 # Mock server for a machine without OBS
-node --experimental-strip-types apps/agent/scripts/obs-mock.ts
+node --experimental-strip-types apps/cli/scripts/obs-mock.ts
 ballast run examples/obs-scene.ts --param scene="Scene 2" \
   --connection obs/main=ws://127.0.0.1:<printed port>
 ```
@@ -150,10 +150,10 @@ prints the available OBS scenes when `--param scene=...` is not in
 
 ## Tests
 
-- `apps/agent/test/obs.test.ts`: mock obs-websocket server; Hello/Identify
+- `apps/cli/test/obs.test.ts`: mock obs-websocket server; Hello/Identify
   (including SHA-256 auth and a wrong password), a request round-trip, an event
   push, request-input validation, and driver topic publishing.
-- `apps/agent/test/obs-e2e.test.ts`: spawns the real `ballast run` CLI against
+- `apps/cli/test/obs-e2e.test.ts`: spawns the real `ballast run` CLI against
   the mock, checking the connection log, `set scene`, the
   `CurrentProgramSceneChanged` handler log, and the missing/invalid param
   errors.
@@ -161,7 +161,7 @@ prints the available OBS scenes when `--param scene=...` is not in
   manifest (connection `obs/main`, request `obs/*`, topic
   `obs/CurrentProgramSceneChanged`, dynamic scene options) and plan-client
   death.
-- `apps/agent/test/topic-types.test.ts`: asserts that an OBS topic only accepts
+- `apps/cli/test/topic-types.test.ts`: asserts that an OBS topic only accepts
   an OBS connection (the Fake connection case is a `@ts-expect-error`).
 
 Real OBS was not running on 127.0.0.1:4455 during development, so verification

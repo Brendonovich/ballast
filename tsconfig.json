@@ -38,7 +38,7 @@
       "path": "packages/integrations/twitch"
     },
     {
-      "path": "apps/agent"
+      "path": "apps/cli"
     },
     {
       "path": "apps/cloud"
