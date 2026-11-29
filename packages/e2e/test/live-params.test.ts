@@ -16,14 +16,14 @@ const bin = fileURLToPath(new URL("../../../apps/cli/src/bin.ts", import.meta.ur
 
 const source = [
   'import * as Ballast from "@ballast/core";',
-  'import * as Fake from "@ballast/fake";',
+  'import * as Harness from "@ballast/harness";',
   'import { Effect } from "effect";',
   "",
   "export default Effect.gen(function* () {",
-  '  const fake = yield* Fake.Connection("main");',
+  '  const harness = yield* Harness.Connection("main");',
   '  const message = yield* Ballast.Param.string("message", { default: "one" });',
   "",
-  '  yield* Fake.Tick.subscribe("tick", fake, () =>',
+  '  yield* Harness.Tick.subscribe("tick", harness, () =>',
   "    Effect.gen(function* () {",
   '      yield* Effect.log("HANDLER " + (yield* message));',
   "    }),",
@@ -60,6 +60,7 @@ const startService = (root: string): Effect.Effect<Service, Error> =>
           BALLAST_DATA_DIR: dataDir,
           BALLAST_LOG_DIR: join(root, "logs"),
           BALLAST_ARTIFACT_PORT: "0",
+          BALLAST_INTEGRATION_PATH: [join(repoRoot, "packages", "integrations"), join(repoRoot, "packages", "dev-harness")].join(":"),
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -174,7 +175,7 @@ describe("live project params", () => {
         yield* Effect.addFinalizer(() => service.stop());
 
         const connection = yield* call(root, (client) =>
-          client.CreateConnection({ integration: "fake", label: "Fake", config: {} }),
+          client.CreateConnection({ integration: "harness", label: "Harness", config: {} }),
         );
         const detail = yield* call(root, (client) =>
           client.AddProject({ path: project, name: "Live params" }),
@@ -183,7 +184,7 @@ describe("live project params", () => {
         yield* call(root, (client) =>
           client.SetProjectBinding({
             projectId,
-            integration: "fake",
+            integration: "harness",
             slot: "main",
             instanceId: connection.id,
           }),

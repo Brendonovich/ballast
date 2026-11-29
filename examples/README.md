@@ -2,12 +2,13 @@
 
 Sample Ballast scripts:
 
-- `tick-echo.ts` — the Phase 0 fake integration (params, request, topic).
+- `tick-echo.ts` — the dev harness integration (params, request, topic).
   Topics are subscribed through namespace objects:
-  `Fake.Tick.subscribe(fake, (tick) => ...)`.
+  `Harness.Tick.subscribe(harness, (tick) => ...)`. The harness is private
+  test tooling; real projects use OBS, Twitch, WebSocket or webhooks.
 - `database.ts` — declares a local SQLite database with
   `Ballast.Database("main")`, creates a table in `Ballast.run`, and inserts +
-  counts a row per fake tick (`yield* db.client` gives the effect/sql
+  counts a row per harness tick (`yield* db.client` gives the effect/sql
   `SqlClient`; the file lands at `.ballast/db/main.sqlite`).
 - `obs-scene.ts` — declares an OBS connection, sets a scene, and logs
   `CurrentProgramSceneChanged` with
@@ -25,6 +26,6 @@ Sample Ballast scripts:
 - `sceneify-stream/` — a multi-file stream project: a four-scene declared
   layout, Twitch alerts as temporary scene items, mod chat commands and durable
   timers. See its README.
-- `stream-dashboard/` — a Solid artifact project: fake chat history queried
+- `stream-dashboard/` — a Solid artifact project: harness chat history queried
   and watched over Effect RPC, counters in `Ballast.Store`, and a reset
   procedure.

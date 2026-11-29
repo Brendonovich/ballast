@@ -2,14 +2,14 @@ import * as Ballast from "@ballast/core";
 import * as Workflow from "@ballast/workflow";
 import { Effect, Schema } from "effect";
 
-const tick = Ballast.Topic<{ n: number }, "fake">({
-  integration: "fake",
-  topic: "fake/tick",
-  scopes: ["fake:read"],
+const tick = Ballast.Topic<{ n: number }, "harness">({
+  integration: "harness",
+  topic: "harness/tick",
+  scopes: ["harness:read"],
 });
 
 export const subscribeTicks = (
-  connection: Ballast.ConnectionRef<"fake">,
+  connection: Ballast.ConnectionRef<"harness">,
 ) =>
   Effect.gen(function* () {
     const greeting = yield* Ballast.Param.string("greeting", {

@@ -12,23 +12,6 @@ export const onboardingDismissed = (): boolean => {
   }
 };
 
-/**
- * `BALLAST_TEST_ONBOARDING=1` when the UI was built or served: start as a
- * first run. The desktop app and `ballast serve` also boot a temporary
- * service then, so the projects list is empty too.
- */
-export const testOnboarding: boolean =
-  typeof __BALLAST_TEST_ONBOARDING__ !== "undefined" && __BALLAST_TEST_ONBOARDING__ === true;
-
-/** Forget a previous Skip, so a test run sees first-run onboarding again. */
-export const resetOnboarding = (): void => {
-  try {
-    window.localStorage.removeItem(DISMISSED_KEY);
-  } catch {
-    // Nothing stored.
-  }
-};
-
 export const dismissOnboarding = (): void => {
   try {
     window.localStorage.setItem(DISMISSED_KEY, "1");

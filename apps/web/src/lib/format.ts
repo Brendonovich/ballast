@@ -64,8 +64,6 @@ export const integrationName = (integration: string): string => {
       return "OBS Studio";
     case "twitch":
       return "Twitch";
-    case "fake":
-      return "Fake";
     case "vts":
       return "VTube Studio";
     case "keyboard":

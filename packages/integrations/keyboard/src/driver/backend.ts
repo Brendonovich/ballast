@@ -19,7 +19,7 @@ export interface NativeKeyEvent {
 }
 
 /**
- * The small native surface the driver needs. Tests inject a fake
+ * The small native surface the driver needs. Tests inject a test
  * implementation; `native.ts` owns the lazy `uiohook-napi` import and the
  * process-wide hook.
  */

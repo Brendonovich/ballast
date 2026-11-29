@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
@@ -82,7 +82,11 @@ export const resolverPlugin = (
           // Same fallback as the runtime bundle: the discovered integration
           // packages, so a project needs no node_modules of its own.
           const roots = resolveDir === undefined ? [] : [join(resolveDir, "integrations")];
+          const configuredRoots = (process.env["BALLAST_INTEGRATION_PATH"] ?? "")
+            .split(delimiter)
+            .filter((entry) => entry !== "");
           const discovered = await discoverIntegrationsCached([
+            ...configuredRoots,
             ...roots,
             fileURLToPath(new URL("../../../packages/integrations", import.meta.url)),
           ]);

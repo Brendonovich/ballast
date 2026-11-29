@@ -35,14 +35,14 @@ layer(NodePath.layer)("plan", (it) => {
       expect(manifest).toEqual({
         project: { id: "tick-echo", entry: "tick-echo.ts" },
         params: [{ key: "prefix", type: "string", title: "Prefix", default: ">" }],
-        connections: [{ integration: "fake", slot: "main", location: "local" }],
+        connections: [{ integration: "harness", slot: "main", location: "local" }],
         topics: [
           {
-            integration: "fake",
+            integration: "harness",
             slot: "main",
-            topic: "fake/tick",
+            topic: "harness/tick",
             name: "tick",
-            scopes: ["fake:read"],
+            scopes: ["harness:read"],
             onStale: "drop",
             maxAgeMs: 60_000,
             history: false,
@@ -51,9 +51,9 @@ layer(NodePath.layer)("plan", (it) => {
         ],
         requests: [
           {
-            integration: "fake",
+            integration: "harness",
             slot: "main",
-            request: "fake/*",
+            request: "harness/*",
             scopes: [],
           },
         ],

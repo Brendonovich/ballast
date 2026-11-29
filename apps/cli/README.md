@@ -58,6 +58,29 @@ Only those exact origins' hosts are accepted in `Host` and `Origin`; the service
 still required, and the listener stays on loopback. `BALLAST_TRUSTED_ORIGINS` must be set in
 the environment that starts the service (it is inherited by the detached process).
 
+### Exposing on an interface
+
+To reach the service directly at a non-loopback address (for example a Tailscale IP), bind it
+and pin a port so the URL survives restarts. Save the settings once, then restart:
+
+```bash
+ballast service config --host 100.88.38.104 --port 47832
+ballast service restart
+```
+
+`service start` and `service restart` accept the same `--host`/`--port` flags and save
+them before starting, so `ballast service restart --host 100.88.38.104 --port 47832` is a
+one-liner. `ballast service config` with no flags prints the saved values and the file they
+live in; `--reset` clears them. Settings live in `<stateDir>/service-config.json`, so they
+survive restarts and do not need environment variables. A flag or `BALLAST_SERVICE_HOST` /
+`BALLAST_SERVICE_PORT` still wins for one run, then the saved value applies again.
+
+Only the bound address (scheme, host and port) is admitted in `Host` and `Origin`; requests
+for any other address are still refused. A wildcard bind (`0.0.0.0` or `::`) listens
+everywhere and advertises loopback to local clients, so add each address you will use as a
+`--trusted-origin`. The token is still required. Binding beyond loopback is an explicit
+opt-in: the default remains `127.0.0.1`.
+
 There is no OS supervisor (no LaunchAgent, Scheduled Task or start at login). `service start`
 re-runs the CLI's own runtime and entry with `serve` as a detached process (stdin ignored,
 output appended to `<logDir>/service.log` / `service.err.log`); it outlives the CLI and has no

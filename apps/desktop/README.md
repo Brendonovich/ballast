@@ -288,7 +288,7 @@ and replacing a running service of another version with the shipped build. The s
 for these tests; dev and pack stage `apps/cli/dist-service`.
 
 The Playwright E2E builds the real agent service and uses throwaway state/data/userData dirs. It
-runs the `--ballast-demo=start` entry point, then uses the CLI to add a temp fake-tick project,
+runs the `--ballast-demo=start` entry point, then uses the CLI to add a temp harness-tick project,
 configure, start it and approve consent, and asserts worker ticks. It then launches Electron with
 `_electron`, loads the real service UI, checks the bridge (same pid, Accessibility state reaches
 `/health.permissions.accessibility`), screenshots it, quits the UI, and asserts the service pid
@@ -339,4 +339,4 @@ Nothing is registered with the OS, so `--ballast-demo=stop` (or killing the pid 
    is opened again (by design; there is no OS supervisor).
 8. **Service update E2E**: version replacement is covered by the launcher tests against the stub.
 9. **Real-world integrations** (OBS, Twitch, VTube Studio, MIDI, keyboard hooks) still need
-   validation against the actual applications/devices; the service tests use mocks and fakes.
+   validation against the actual applications/devices; the service tests use test doubles.

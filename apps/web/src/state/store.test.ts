@@ -1,9 +1,34 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { AgentRpcs } from "@ballast/agent-protocol";
+import { MockAgentLayer } from "@ballast/dev-harness";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import { RpcTest } from "effect/rpc";
 
-import { createAgentRuntime } from "../agent/client.ts";
+import { AgentClientService } from "../agent/client.ts";
 import type { AgentRuntime } from "../agent/client.ts";
 import { createAgentStore } from "./store.ts";
 import type { AgentStore } from "./store.ts";
+
+const makeHarnessRuntime = async (): Promise<AgentRuntime> => {
+  const layer = Layer.effect(
+    AgentClientService,
+    RpcTest.makeClient(AgentRpcs).pipe(Effect.provide(MockAgentLayer)),
+  );
+  const runtime = ManagedRuntime.make(layer);
+  const client = await runtime.runPromise(Effect.service(AgentClientService));
+  return {
+    client,
+    transport: { kind: "websocket", label: "dev harness" },
+    run: (effect) => runtime.runPromise(effect),
+    start: (effect) => {
+      const interrupt = runtime.runCallback(effect);
+      return () => interrupt();
+    },
+    dispose: () => runtime.dispose(),
+  };
+};
 
 const main = "proj_main";
 
@@ -15,7 +40,7 @@ interface Harness {
 const harnesses: Array<Harness> = [];
 
 const setup = async (): Promise<Harness> => {
-  const runtime = await createAgentRuntime({ kind: "mock", label: "test mock" });
+  const runtime = await makeHarnessRuntime();
   const store = createAgentStore(runtime);
   const harness = { runtime, store };
   harnesses.push(harness);
@@ -44,7 +69,7 @@ afterEach(async () => {
   }
 });
 
-describe("agent store against MockAgentLayer", () => {
+describe("agent store against the dev harness", () => {
   it("records a rejected action's error in lastActionError", async () => {
     const { store } = await setup();
 

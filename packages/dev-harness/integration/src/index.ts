@@ -2,7 +2,7 @@ import * as Ballast from "@ballast/core";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export const INTEGRATION = "fake";
+export const INTEGRATION = "harness";
 export type Integration = typeof INTEGRATION;
 
 export interface TickPayload {
@@ -26,7 +26,7 @@ export const ChatPayloadSchema = Schema.Struct({ text: Schema.String });
 export const EchoInputSchema = Schema.Struct({ text: Schema.String });
 export const EchoOutputSchema = Schema.Struct({ text: Schema.String });
 
-export interface FakeClient extends Ballast.ConnectionRef<Integration> {
+export interface HarnessClient extends Ballast.ConnectionRef<Integration> {
   /** Echo text back. The plan client dies if it is called. */
   readonly echo: (
     input: EchoInput,
@@ -52,12 +52,12 @@ const call = <A, B>(
   })(input);
 
 /**
- * A local fake-service connection slot. The connection grants the whole
- * `fake/*` request namespace; `echo` is a method on the handle.
+ * A local harness connection slot. The connection grants the whole
+ * `harness/*` request namespace; `echo` is a method on the handle.
  */
 export const Connection = (
   slot: string,
-): Effect.Effect<FakeClient, never, Ballast.RequestHost> =>
+): Effect.Effect<HarnessClient, never, Ballast.RequestHost> =>
   Effect.gen(function* () {
     const connection = yield* Ballast.Connection<Integration>({
       integration: INTEGRATION,
@@ -69,18 +69,18 @@ export const Connection = (
     return {
       ...connection,
       echo: (input) =>
-        call(host, connection, "fake/echo", EchoInputSchema, EchoOutputSchema, input),
+        call(host, connection, "harness/echo", EchoInputSchema, EchoOutputSchema, input),
     };
   });
 
 /**
  * The agent's local tick driver emits one event per second. Subscribe with
- * `Fake.Tick.subscribe("tick", fake, (tick) => ...)`.
+ * `Harness.Tick.subscribe("tick", harness, (tick) => ...)`.
  */
 export const Tick = Ballast.Topic<TickPayload, Integration>({
   integration: INTEGRATION,
-  topic: "fake/tick",
-  scopes: ["fake:read"],
+  topic: "harness/tick",
+  scopes: ["harness:read"],
   schema: TickPayloadSchema,
   // One tick per second is noise unless a subscription opts in.
   history: false,
@@ -89,9 +89,7 @@ export const Tick = Ballast.Topic<TickPayload, Integration>({
 /** The driver emits one chat message roughly every 3s. */
 export const Chat = Ballast.Topic<ChatPayload, Integration>({
   integration: INTEGRATION,
-  topic: "fake/chat",
-  scopes: ["fake:chat"],
+  topic: "harness/chat",
+  scopes: ["harness:chat"],
   schema: ChatPayloadSchema,
 });
-
-

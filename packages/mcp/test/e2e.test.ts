@@ -118,12 +118,13 @@ describe("real MCP stdio client against a real Ballast service", () => {
         ]);
 
         const catalog = yield* call(client, tools, "ballast_catalog", {
-          integration: "fake",
+          integration: "obs",
+          request: "SetCurrentProgramScene",
           includeSchemas: true,
         });
         const catalogText = textOf(catalog);
-        expect(catalogText).toContain("fake/tick");
-        expect(catalogText).toContain("schema:");
+        expect(catalogText).toContain("obs/SetCurrentProgramScene");
+        expect(catalogText).toContain("input:");
         expect(catalog.isError).not.toBe(true);
 
         const filtered = yield* call(client, tools, "ballast_catalog", {
@@ -223,12 +224,12 @@ describe("real MCP stdio client against a real Ballast service", () => {
           writeFile(
             join(requirementDir, "ballast.ts"),
             [
-              'import * as Fake from "@ballast/fake";',
+              'import * as Harness from "@ballast/harness";',
               'import { Effect } from "effect";',
               "",
               "export default Effect.gen(function* () {",
-              '  const fake = yield* Fake.Connection("main");',
-              '  yield* Fake.Tick.subscribe("tick", fake, () => Effect.void);',
+              '  const harness = yield* Harness.Connection("main");',
+              '  yield* Harness.Tick.subscribe("tick", harness, () => Effect.void);',
               "});",
               "",
             ].join("\n"),
@@ -240,18 +241,18 @@ describe("real MCP stdio client against a real Ballast service", () => {
         });
         const requirementData = recordOf(requirementCheck.structuredContent);
         expect(requirementData?.["ok"]).toBe(true);
-        expect(textOf(requirementCheck)).toContain("fake/main");
+        expect(textOf(requirementCheck)).toContain("harness/main");
         expect(textOf(requirementCheck)).toContain(
-          "none: user must add a fake connection in the Ballast app",
+          "none: user must add a harness connection in the Ballast app",
         );
-        expect(textOf(requirementCheck)).toContain("needs fake:read");
+        expect(textOf(requirementCheck)).toContain("needs harness:read");
         const requirementApply = yield* call(client, tools, "ballast_apply", {
           project: "E2E Requirements",
         });
         const requirementApplyData = recordOf(requirementApply.structuredContent);
         expect(requirementApplyData?.["state"]).toBe("waiting_for_user");
         expect(requirementApplyData?.["reason"]).toBe("connections");
-        expect(textOf(requirementApply)).toContain("fake/main");
+        expect(textOf(requirementApply)).toContain("harness/main");
         // A waiting outcome includes the compact check that explains it, but
         // never the full check payload.
         const applyCheck = recordOf(requirementApplyData?.["check"]);
@@ -417,12 +418,12 @@ describe("real MCP stdio client against a real Ballast service", () => {
           writeFile(
             join(projectDir, "ballast.ts"),
             [
-              'import * as Fake from "@ballast/fake";',
+              'import * as Harness from "@ballast/harness";',
               'import { Effect } from "effect";',
               "",
               "export default Effect.gen(function* () {",
-              '  const fake = yield* Fake.Connection("main");',
-              '  yield* Fake.Chat.subscribe("chat-log", fake, () => Effect.void, {',
+              '  const harness = yield* Harness.Connection("main");',
+              '  yield* Harness.Chat.subscribe("chat-log", harness, () => Effect.void, {',
               '    history: { maxEntries: 100, retention: "1 day" },',
               "  });",
               "});",

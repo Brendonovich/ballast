@@ -5,21 +5,21 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import type { CodingAgent, ProjectAgentSetup, ProjectOpenerInfo } from "./agents.ts";
-import { CODING_AGENTS, CODING_AGENT_CONFIG_FILES } from "./agents.ts";
-import type { ArtifactUrlSummary } from "./artifacts.ts";
-import type { CloudStatus } from "./cloud.ts";
-import { cloudSignedOut } from "./cloud.ts";
-import type { ConnectionSummary } from "./connections.ts";
-import type { ConnectionIntegration } from "./connections.ts";
-import type { AgentError, ParamValue } from "./common.ts";
-import { agentError } from "./common.ts";
+import type { CodingAgent, ProjectAgentSetup, ProjectOpenerInfo } from "@ballast/agent-protocol";
+import { CODING_AGENTS, CODING_AGENT_CONFIG_FILES } from "@ballast/agent-protocol";
+import type { ArtifactUrlSummary } from "@ballast/agent-protocol";
+import type { CloudStatus } from "@ballast/agent-protocol";
+import { cloudSignedOut } from "@ballast/agent-protocol";
+import type { ConnectionSummary } from "@ballast/agent-protocol";
+import type { ConnectionIntegration } from "@ballast/agent-protocol";
+import type { AgentError, ParamValue } from "@ballast/agent-protocol";
+import { agentError } from "@ballast/agent-protocol";
 import type {
   EventHistoryEntry,
   EventHistorySubscription,
   EventRecord,
   LogEntry,
-} from "./logs.ts";
+} from "@ballast/agent-protocol";
 import type {
   ManifestDatabaseUnit,
   ManifestTopicUnit,
@@ -29,8 +29,8 @@ import type {
   ProjectSummary,
   SourceLocation,
   UnitSummary,
-} from "./project.ts";
-import { emptyProjectManifest } from "./project.ts";
+} from "@ballast/agent-protocol";
+import { emptyProjectManifest } from "@ballast/agent-protocol";
 import type {
   ConsentRequest,
   ManifestDiff,
@@ -38,18 +38,18 @@ import type {
   ScriptDetail,
   ScriptManifest,
   ScriptSummary,
-} from "./scripts.ts";
-import { scriptView } from "./scripts.ts";
-import type { HealthStatus, ServiceInfo } from "./service.ts";
-import { AGENT_API_VERSION } from "./service.ts";
-import type { ServiceEvent, ServiceSnapshot } from "./events.ts";
-import type { ShareServersStatus } from "./shares.ts";
-import { AgentRpcs } from "./rpc.ts";
+} from "@ballast/agent-protocol";
+import { scriptView } from "@ballast/agent-protocol";
+import type { HealthStatus, ServiceInfo } from "@ballast/agent-protocol";
+import { AGENT_API_VERSION } from "@ballast/agent-protocol";
+import type { ServiceEvent, ServiceSnapshot } from "@ballast/agent-protocol";
+import type { ShareServersStatus } from "@ballast/agent-protocol";
+import { AgentRpcs } from "@ballast/agent-protocol";
 
 /**
  * A deterministic-ish in-memory agent used by tests and by the UI before the
  * real service exists. It implements the whole RPC group, mutates realistic
- * fake data and publishes the same state events the real service will.
+ * harness data and publishes the same state events the real service will.
  *
  * Start with `MockAgentLayer`; every call is connected through the real
  * Effect RPC machinery (see `RpcTest`).
@@ -445,28 +445,28 @@ const tickManifest: ScriptManifest = {
   ],
   connections: [
     {
-      integration: "fake",
+      integration: "harness",
       slot: "main",
       location: "local",
-      connectionId: "fake/main",
+      connectionId: "harness/main",
       connectionStatus: "connected",
     },
   ],
   topics: [
     {
-      integration: "fake",
+      integration: "harness",
       slot: "main",
-      topic: "fake/tick",
-      scopes: ["fake:read"],
+      topic: "harness/tick",
+      scopes: ["harness:read"],
       onStale: "drop",
       maxAgeMs: 60_000,
     },
   ],
   requests: [
     {
-      integration: "fake",
+      integration: "harness",
       slot: "main",
-      request: "fake/*",
+      request: "harness/*",
       scopes: [],
     },
   ],
@@ -780,16 +780,16 @@ const initialConnections = (
       lastError: "Missing scope user:write:chat",
     }),
     {
-      id: "fake/main",
-      integration: "fake",
-      title: "Fake",
+      id: "harness/main",
+      integration: "harness",
+      title: "Harness",
       label: "Development",
       location: "local",
       mode: "auto",
       status: "connected",
-      fields: demoFields(catalog, "fake"),
+      fields: demoFields(catalog, "harness"),
       values: [],
-      scopes: { granted: ["fake:read", "fake:write"], required: [], missing: [] },
+      scopes: { granted: ["harness:read", "harness:write"], required: [], missing: [] },
       boundBy: [{ projectId: altProject.id, slot: "main" }],
       detail: "In-process test driver",
       lastConnectedAt: base,
@@ -981,9 +981,9 @@ const mockHistory = (): ReadonlyMap<string, ReadonlyArray<MockHistory>> => {
         {
           subscription: {
             name: "tick",
-            integration: "fake",
+            integration: "harness",
             slot: "main",
-            topic: "fake/tick",
+            topic: "harness/tick",
             history: true,
             ...mockHistoryPolicy,
           },
@@ -1053,12 +1053,12 @@ const initialEvents = (): ReadonlyArray<EventRecord> => [
   },
   {
     seq: 4,
-    id: "fake:tick-12",
+    id: "harness:tick-12",
     at: base + 2 * HOUR + 7 * MINUTE,
     direction: "inbound",
-    integration: "fake",
-    topic: "fake/tick",
-    connectionId: "fake/main",
+    integration: "harness",
+    topic: "harness/tick",
+    connectionId: "harness/main",
     projectId: altProject.id,
     scriptId: "scripts/tick-echo.ts",
     payload: { n: 12 },
@@ -1118,7 +1118,7 @@ const initialState = (catalog: ReadonlyArray<ConnectionIntegration> = []): MockS
     scriptKey(altProject.id, "scripts/scene-rotation.ts"),
   ],
   connections: initialConnections(catalog),
-  connectionOrder: ["obs/main", "obs/secondary", "twitch/broadcaster", "twitch/bot", "fake/main"],
+  connectionOrder: ["obs/main", "obs/secondary", "twitch/broadcaster", "twitch/bot", "harness/main"],
   consents: new Map([[cheerConsent.id, cheerConsent]]),
   consentOrder: [cheerConsent.id],
   cloud: linkedCloud,
@@ -1231,7 +1231,7 @@ const projectScripts = (
 const topicUnitNames: ReadonlyMap<string, string> = new Map([
   ["twitch/channel.channel_points_custom_reward_redemption.add", "redemption"],
   ["twitch/channel.cheer", "cheer"],
-  ["fake/tick", "tick"],
+  ["harness/tick", "tick"],
   ["obs/CurrentProgramSceneChanged", "scene"],
 ]);
 
@@ -2633,10 +2633,10 @@ const handlers = Effect.gen(function* () {
               "OBS uses a WebSocket URL and password. Set them in Connections, then connect.",
           };
         }
-        if (connection.integration === "fake") {
+        if (connection.integration === "harness") {
           return {
             _tag: "none" as const,
-            message: "The fake integration has no authentication.",
+            message: "The harness integration has no authentication.",
           };
         }
         return {

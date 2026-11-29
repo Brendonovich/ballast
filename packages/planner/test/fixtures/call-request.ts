@@ -7,15 +7,15 @@ import { Effect } from "effect";
  */
 export default Effect.gen(function* () {
     const connection = yield* Ballast.Connection({
-      integration: "fake",
+      integration: "harness",
       slot: "main",
       location: "local",
     });
     const echo = yield* Ballast.Request<{ text: string }, { text: string }>({
-      integration: "fake",
+      integration: "harness",
       slot: connection.slot,
-      request: "fake/echo",
-      scopes: ["fake:write"],
+      request: "harness/echo",
+      scopes: ["harness:write"],
     });
     yield* echo({ text: "this must never run during plan" });
 });

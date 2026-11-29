@@ -2,7 +2,7 @@
 
 *Last updated 2026-11-29. Status: **local agent + desktop shell work end to end**. The real
 `apps/cli` service is staged by the desktop dev/pack scripts, the Electron shell (or CLI) starts
-it as a detached background process, and the Playwright E2E proves start → fake-tick script → UI →
+it as a detached background process, and the Playwright E2E proves start → harness-tick script → UI →
 quit UI with the service still running → stop with no process left. Phase 1 drivers (OBS,
 VTube Studio, Twitch, MIDI, keyboard, WebSocket, HTTP/webhooks) are implemented and tested against
 mocks; real-world validation is the next gate.*
@@ -36,9 +36,9 @@ still open, and what to build next.
   (plugin auth/events/hotkeys), keyboard (libuiohook), MIDI, WebSocket client/server, and
   generic local/cloud webhooks (outgoing HTTP uses Effect's `HttpClient` directly). Local
   integrations grant their whole request namespace from
-  the connection handle (for example `midi/*`, `keyboard/*`, `websocket/*`, `fake/*`);
-  per-request declarations remain only where a request carries permission scopes. The fake
-  integration drives the E2E and unit suites.
+  the connection handle (for example `midi/*`, `keyboard/*`, `websocket/*`);
+  per-request declarations remain only where a request carries permission scopes. The dev-only
+  harness integration drives the E2E and unit suites.
 - **Durable timers.** Scripts declare a timer with
   `Ballast.Timer.subscribe(name, schema, handler, options)`, schedule with
   `after(key, duration, payload)` and handle fires as events. The service persists one `<project>/.ballast/timers.json` per project
@@ -128,7 +128,7 @@ still open, and what to build next.
   `ballast serve` point state/data/projects/logs (and the Electron profile) at a new temp root
   shared through `BALLAST_TEST_ONBOARDING_ROOT`, with an ephemeral artifact port; the creator
   removes it on exit (the desktop app stops its temporary service first). In the web dev server
-  the mock starts empty and a previous Skip is forgotten on load.
+  the dev harness starts empty and a previous Skip is forgotten on load.
 - **Verification.** `pnpm typecheck` and `pnpm test` pass across the workspace. Project-bundle
   planning is also exercised from the built `apps/cli/dist-service` against a temporary project
   outside the repo. The desktop E2E
@@ -161,9 +161,9 @@ still open, and what to build next.
 |---|---|
 | `packages/core` | `@ballast/core`: script API, manifest types, plan/runtime host layers, runtime RPC |
 | `packages/planner` | `@ballast/planner`: plan worker, manifest recorder, diff/consent rules |
-| `packages/agent-protocol` | Schemas, `AgentRpcs`, `AgentClient`, mock layer, service events (including `script-source-changed` and `timer-fired`), timer list/cancel RPCs |
+| `packages/agent-protocol` | Schemas, `AgentRpcs`, `AgentClient`, service events (including `script-source-changed` and `timer-fired`), timer list/cancel RPCs |
 | `packages/cloud-protocol` | Cloud worker/protocol schemas shared by agent and cloud |
-| `packages/integrations/fake` | Deterministic tick/chat/echo integration for tests and the E2E |
+| `packages/dev-harness` | Dev-only mock agent and `@ballast/harness` integration for tests; never bundled into the app |
 | `packages/integrations/obs` | OBS script API and generated protocol; agent driver (socket, reconnect, connection config) in `./driver` |
 | `packages/integrations/twitch` | Twitch script API, EventSub messages/signature, Helix, scopes; local/cloud transports, OAuth flow, token store and run-mode runtime in `./driver` |
 | `packages/integrations/vtube-studio` | VTS plugin auth, status/approval state, events, hotkeys, params |
@@ -171,7 +171,7 @@ still open, and what to build next.
 | `packages/integrations/midi` | MIDI input/output driver |
 | `packages/integrations/websocket` | WebSocket client/server driver and JSON helpers |
 | `packages/integrations/http` | Local webhook server, verification and cloud relay adapter; outbound HTTP uses `effect/http` |
-| `packages/e2e` | Integration-dependent tests and dev mocks: every test that drives a real integration through the CLI/service, so `apps/cli` needs no integration dependencies |
+| `packages/e2e` | Integration-dependent tests: every test that drives a real integration through the CLI/service, so `apps/cli` needs no integration dependencies |
 | `packages/integration-sdk` | Integration driver contract (`descriptors`, `drivers`, `DriverHost`), package discovery and dynamic loading, `defaultOpenUrl` |
 | `packages/cloud-client` | Neutral cloud API client, machine relay, cloud session storage and atomic JSON helpers used by the service and by cloud-capable integrations |
 | `apps/cli` | `ballast` CLI + `ballast serve` service + `dist-service` build |
@@ -180,7 +180,7 @@ Every integration package also exports `./manifest`: its connection
 descriptors (title, fields, modes, redirect URL) as pure data with type-only
 imports. `@ballast/agent-protocol` carries only the descriptor types; the
 service assembles the catalog in `apps/cli/src/service/integrations.ts`
-and the web dev mock feeds the same descriptors to `MockAgentLayer`.
+and the dev harness feeds the same descriptors to its mock agent.
 | `apps/web` | Solid web UI served by the agent (scripts, source, logs, connections, settings) |
 | `apps/desktop` | Electron shell: service launcher, tray, bridge, updater |
 | `packages/shares-api` | Shares API (D1, Artifacts namespace, Worker) as Alchemy resources; included by the cloud stack, deployable on its own |
@@ -204,7 +204,7 @@ node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/b
 node --experimental-strip-types --no-warnings=ExperimentalWarning \
   apps/cli/src/bin.ts projects add ./examples --name Examples
 
-# Web UI (Vite, mocked/live store) or through the service
+# Web UI (Vite, real service) or through the service
 pnpm --filter @ballast/web dev
 pnpm --filter @ballast/web build
 
@@ -275,7 +275,7 @@ existing `dist-service`.
 ## 6. Known gaps
 
 - **Real-world integration validation** is incomplete: OBS, Twitch, VTube Studio, MIDI hardware and
-  the keyboard/accessibility flow are tested with mocks, fake backends or unit tests. The cloud
+  the keyboard/accessibility flow are tested with test doubles or unit tests. The cloud
   EventSub/webhook path now has a real cloud + real service test, but the provider and local apps
   themselves still need a manual pass on macOS and Windows.
 - **macOS keyboard permission** is queried by the shell
@@ -319,7 +319,7 @@ existing `dist-service`.
 ## 7. Next tasks
 
 1. **UI half of W5**: project header/units/source tree/unit logs against the new protocol; the
-   service and mock already emit `ProjectSummary`/`ProjectDetail`, units, file reads, project
+   service already emits `ProjectSummary`/`ProjectDetail`, units, file reads, project
    params/consent, unit filters and `project-changed`/`reload-failed`.
 2. **Real-world driver validation**: OBS scene switch, VTS hotkey + Allow dialog, Twitch local and
    cloud, MIDI controller, keyboard Accessibility, local/cloud webhooks. Record results and fix

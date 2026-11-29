@@ -5,8 +5,6 @@ The transport-independent contract between the Ballast agent service, the deskto
 
 - `AgentRpcs` — the Effect RPC group (`effect/rpc`), served at `/rpc` over WebSocket.
 - `AgentClient` — the generated client type.
-- `MockAgentLayer` — a full in-memory implementation with two projects and realistic fake data,
-  for building the UI before the service exists.
 - Projects — scripts are addressed by `{ projectId, scriptId }`; connections and cloud pairing are
   service-wide.
 - Streaming RPCs — `StreamLogs`, `StreamEvents`, `WatchService`; all begin with buffered history
@@ -57,32 +55,12 @@ The primary surface is project-oriented. A project is one entry
   `source`, `at`), `project-file-changed`, `project-consent`,
   `project-consent-resolved`.
 
-## Using the mock
-
-```ts
-import * as Effect from "effect/Effect";
-import { RpcTest } from "effect/rpc";
-import { AgentRpcs, MockAgentLayer } from "@ballast/agent-protocol";
-
-const program = Effect.gen(function* () {
-  const client = yield* RpcTest.makeClient(AgentRpcs).pipe(
-    Effect.provide(MockAgentLayer),
-  );
-
-  const projects = yield* client.ListProjects();
-  const { scripts } = yield* client.ListScripts({
-    projectId: projects.projects[0]!.id,
-  });
-  const detail = yield* client.GetScript({
-    projectId: projects.projects[0]!.id,
-    scriptId: scripts[0]!.id,
-  });
-  console.log(detail.summary.name, detail.manifest.params);
-});
-```
+## Test clients
 
 `RpcTest` is the no-serialization test transport. In the real app the same client is built over a
-WebSocket with the service's bearer token; see decision 0003 §2.
+WebSocket with the service's bearer token; see decision 0003 §2. A full in-memory agent for UI
+tests lives in the private `@ballast/dev-harness` package; it is not part of the protocol or the
+app bundle.
 
 ## Versioning
 

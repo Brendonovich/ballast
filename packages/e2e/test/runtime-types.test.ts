@@ -1,14 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import * as OBS from "@ballast/module-obs";
 import * as Twitch from "@ballast/module-twitch";
 import { Effect, Schema } from "effect";
 
 /** A handler may fail with any error; the runtime contains it on the unit. */
 export const handlerFailsWithAnyError = Effect.gen(function* () {
-  const fake = yield* Fake.Connection("main");
-  yield* Fake.Tick.subscribe("tick", fake, () =>
+  const harness = yield* Harness.Connection("main");
+  yield* Harness.Tick.subscribe("tick", harness, () =>
     Effect.fail(new Error("handler boom")),
   );
 });
@@ -24,12 +24,12 @@ export const paramOutsideHandler: Effect.Effect<unknown> = paramInInit;
 
 /** Handler bodies provide Ballast.Runtime, so params and requests are allowed. */
 export const handlerReads = Effect.gen(function* () {
-  const fake = yield* Fake.Connection("main");
+  const harness = yield* Harness.Connection("main");
   const greeting = yield* Ballast.Param.string("greeting");
-  yield* Fake.Tick.subscribe("tick", fake, () =>
+  yield* Harness.Tick.subscribe("tick", harness, () =>
     Effect.gen(function* () {
       const value = yield* greeting;
-      yield* fake.echo({ text: value });
+      yield* harness.echo({ text: value });
     }),
   );
 });

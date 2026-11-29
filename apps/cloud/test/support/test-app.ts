@@ -12,7 +12,7 @@ import type {
 import type { RelayGatewayService } from "../../src/relay/gateway.ts";
 import type { IdentityProviderService } from "../../src/shares/oidc.ts";
 import type { SharesApiRpc } from "@ballast/shares-api";
-import { makeFakeTwitch, type FakeTwitch, type FakeTwitchOptions } from "./fake-twitch.ts";
+import { makeTestTwitch, type TestTwitch, type TestTwitchOptions } from "./test-twitch.ts";
 import { makeMemoryStore } from "./memory-store.ts";
 
 const tokenKey = (() => {
@@ -37,7 +37,7 @@ export interface TestApp {
   readonly app: CloudAppService;
   readonly config: CloudConfigService;
   readonly store: CloudStoreService;
-  readonly twitch: FakeTwitch;
+  readonly twitch: TestTwitch;
   readonly relay: RelaySink;
   readonly seedAccount: (input: {
     readonly accountId?: string;
@@ -84,7 +84,7 @@ export const makeTestApp = async (options: {
   readonly relay?: RelayGatewayService;
   readonly identity?: IdentityProviderService;
   readonly shares?: SharesApiRpc;
-  readonly twitch?: FakeTwitchOptions;
+  readonly twitch?: TestTwitchOptions;
   readonly publicOrigin?: string;
 } = {}): Promise<TestApp> => {
   const config = makeCloudConfig({
@@ -99,7 +99,7 @@ export const makeTestApp = async (options: {
   });
   const store = makeMemoryStore();
   const vault = await Effect.runPromise(makeTokenVault(config));
-  const twitch = makeFakeTwitch(options.twitch);
+  const twitch = makeTestTwitch(options.twitch);
   const relay: RelaySink = { events: [], notifications: [], webhooks: [] };
   const relayGateway: RelayGatewayService = options.relay ?? {
     enqueueEvent: (machineId, envelope) =>

@@ -244,8 +244,8 @@ ballast/
 Prove a script's init can be planned into a manifest and run in a worker outside a cloud deploy.
 - `Ballast.Script` evaluates init against either the plan layer or the runtime layer in a Node worker.
 - Plan one script in isolation; extract the manifest. Requests die if called and connections are never opened.
-- A fake integration with one topic and a `fake/*` request namespace; runtime bundle with `__BALLAST_PHASE__ = "runtime"`.
-- **Exit:** `ballast plan examples/fake.ts` prints a manifest; `ballast run` delivers fake events to the handler, and hot reload replaces it cleanly.
+- A dev-only harness integration with one topic and a `harness/*` request namespace; runtime bundle with `__BALLAST_PHASE__ = "runtime"`.
+- **Exit:** `ballast plan examples/tick-echo.ts` prints a manifest; `ballast run` delivers harness events to the handler, and hot reload replaces it cleanly.
 - **Outcome:** decision 0001's fallback B was adopted by decision 0004. Alchemy is not in the script runtime; it only deploys the cloud.
 
 ### Phase 1: Local agent and OBS (2–3 weeks)

@@ -668,7 +668,7 @@ export type AgentRpcs = typeof AgentRpcs;
 
 /**
  * The generated client shape shared by the CLI, shell and UI transport. The
- * error parameter defaults to `never` for test/mock clients; a real WebSocket
+ * error parameter defaults to `never` for test clients; a real WebSocket
  * client should use `AgentClient<RpcClientError>` so transport failures are
  * visible in the effect's error channel.
  */

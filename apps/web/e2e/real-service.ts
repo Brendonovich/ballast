@@ -11,13 +11,10 @@ export interface RealServiceInfo {
   readonly pid: number;
   readonly projectsDir: string;
   readonly tempRoot: string;
-  readonly vtsPid: number;
   readonly approvals: {
-    readonly vtuberStudio: boolean;
     readonly accessibility: boolean;
   };
   readonly connections: {
-    readonly vts: string | undefined;
     readonly keyboard: string | undefined;
   };
 }
@@ -30,12 +27,9 @@ const optionalString = (value: unknown): string | undefined =>
 
 const readConnections = (
   value: unknown,
-): { readonly vts: string | undefined; readonly keyboard: string | undefined } => {
-  if (!isRecord(value)) return { vts: undefined, keyboard: undefined };
-  return {
-    vts: optionalString(value["vts"]),
-    keyboard: optionalString(value["keyboard"]),
-  };
+): { readonly keyboard: string | undefined } => {
+  if (!isRecord(value)) return { keyboard: undefined };
+  return { keyboard: optionalString(value["keyboard"]) };
 };
 
 export const readRealServiceInfo = (): RealServiceInfo | undefined => {
@@ -47,8 +41,7 @@ export const readRealServiceInfo = (): RealServiceInfo | undefined => {
       typeof value["token"] !== "string" ||
       typeof value["pid"] !== "number" ||
       typeof value["projectsDir"] !== "string" ||
-      typeof value["tempRoot"] !== "string" ||
-      typeof value["vtsPid"] !== "number"
+      typeof value["tempRoot"] !== "string"
     ) {
       return undefined;
     }
@@ -56,8 +49,6 @@ export const readRealServiceInfo = (): RealServiceInfo | undefined => {
     if (
       typeof approvals !== "object" ||
       approvals === null ||
-      !("vtuberStudio" in approvals) ||
-      typeof approvals.vtuberStudio !== "boolean" ||
       !("accessibility" in approvals) ||
       typeof approvals.accessibility !== "boolean"
     ) {
@@ -69,9 +60,7 @@ export const readRealServiceInfo = (): RealServiceInfo | undefined => {
       pid: value["pid"],
       projectsDir: value["projectsDir"],
       tempRoot: value["tempRoot"],
-      vtsPid: value["vtsPid"],
       approvals: {
-        vtuberStudio: approvals.vtuberStudio,
         accessibility: approvals.accessibility,
       },
       connections: readConnections(value["connections"]),

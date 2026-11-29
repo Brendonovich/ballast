@@ -9,7 +9,7 @@ import type {
   TwitchUser,
 } from "../../src/twitch-api.ts";
 
-export interface FakeTwitchOptions {
+export interface TestTwitchOptions {
   readonly user?: TwitchUser;
   readonly tokens?: Partial<TwitchTokenSet>;
   readonly helix?: (call: HelixCall) => { readonly status: number; readonly body: unknown };
@@ -17,7 +17,7 @@ export interface FakeTwitchOptions {
   readonly refreshDelayMs?: number;
 }
 
-export interface FakeTwitch {
+export interface TestTwitch {
   readonly service: TwitchApiService;
   readonly createdSubscriptions: Array<CreateEventSubSubscription & { id: string }>;
   readonly deletedSubscriptions: string[];
@@ -27,7 +27,7 @@ export interface FakeTwitch {
   readonly providerSubscriptions: () => ReadonlyArray<TwitchProviderSubscription>;
 }
 
-export const makeFakeTwitch = (options: FakeTwitchOptions = {}): FakeTwitch => {
+export const makeTestTwitch = (options: TestTwitchOptions = {}): TestTwitch => {
   const user: TwitchUser = options.user ?? {
     id: "12345",
     login: "streamer",

@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { discoveryCandidates, isLoopbackUrl } from "./config.ts";
+import { discoveryCandidates, isLoopbackUrl, isServiceUrl } from "./config.ts";
 import type { McpConfig } from "./config.ts";
 
 /**
@@ -146,8 +146,8 @@ export const discoverService = (
       const registration = yield* Effect.promise(() => readServiceRegistration(stateDir));
       if (registration === undefined) continue;
       const url = envUrl(registration.url);
-      if (url === undefined || !isLoopbackUrl(url)) {
-        stale.push(stateDir + " (service.json has a non-loopback url)");
+      if (url === undefined || !isServiceUrl(url)) {
+        stale.push(stateDir + " (service.json has an invalid url)");
         continue;
       }
       if (yield* Effect.promise(() => probeHealth(url))) {

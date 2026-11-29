@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { createAgentRuntime } from "../src/agent/client.ts";
 import { readRealServiceInfo } from "./real-service.ts";
-import { startMockObsServer } from "./mock-obs-server.ts";
 
 /** Running hides the status word, so the button is gone or shows only issues. */
 const expectRunning = async (page: Page, options: { readonly timeout: number }): Promise<void> => {
@@ -23,7 +22,7 @@ const projectSlug = (name: string): string =>
     .replaceAll(/^-+|-+$/g, "");
 
 const projectBundle = (title: string): string => `import * as Ballast from "@ballast/core";
-import * as OBS from "@ballast/module-obs";
+import * as Harness from "@ballast/harness";
 import { Effect, Schema } from "effect";
 
 export const title = "${title}";
@@ -45,7 +44,7 @@ export default Effect.gen(function* () {
     description: "Scenes to cycle through.",
     default: ["Game", "BRB"],
   });
-  yield* OBS.Connection("main");
+  yield* Harness.Connection("main");
   const cooldown = yield* Ballast.Timer.subscribe(
     "cooldown",
     Cooldown,
@@ -107,16 +106,16 @@ const artifactEntry = `export default (root: HTMLElement) => {
 `;
 
 const tickBundle = (title: string): string => `import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect } from "effect";
 
 export const title = "${title}";
 
 export default Effect.gen(function* () {
-  const fake = yield* Fake.Connection("main");
-  // Fake ticks keep no history by default; chat messages do.
-  yield* Fake.Tick.subscribe("tick", fake, (tick) => Effect.log(\`tick \${tick.n}\`));
-  yield* Fake.Chat.subscribe("chat", fake, (message) => Effect.log(\`chat \${message.text}\`));
+  const harness = yield* Harness.Connection("main");
+  // Harness ticks keep no history by default; chat messages do.
+  yield* Harness.Tick.subscribe("tick", harness, (tick) => Effect.log(\`tick \${tick.n}\`));
+  yield* Harness.Chat.subscribe("chat", harness, (message) => Effect.log(\`chat \${message.text}\`));
 }) satisfies Ballast.Project;
 `;
 
@@ -189,25 +188,23 @@ const openOutline = async (page: Page): Promise<void> => {
   await expect(panel).toHaveAttribute("data-open", "true");
 };
 
-const obsRequirement = (page: Page) =>
+const harnessRequirement = (page: Page) =>
   page.locator(
-    '[data-testid="project-requirement"][data-integration="obs"][data-slot="main"]',
+    '[data-testid="project-requirement"][data-integration="harness"][data-slot="main"]',
   );
 
-const fillObsForm = async (
+const fillHarnessForm = async (
   page: Page,
   label: string,
-  url: string,
 ): Promise<void> => {
   await goConnections(page);
   await page.getByTestId("add-connection").click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByTestId("connection-integration").selectOption("obs");
+  await page.getByTestId("connection-integration").selectOption("harness");
   await page.getByTestId("connection-label").fill(label);
-  await page.getByTestId("connection-field-url").fill(url);
 };
 
-const submitObsForm = async (page: Page, label: string): Promise<string> => {
+const submitHarnessForm = async (page: Page, label: string): Promise<string> => {
   await page.getByTestId("create-connection-submit").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(label);
@@ -218,7 +215,7 @@ const submitObsForm = async (page: Page, label: string): Promise<string> => {
   const row = page.getByTestId("connection-row").filter({ hasText: label });
   await expect(row).toBeVisible();
   const id = await row.getAttribute("data-connection-id");
-  if (id === null) throw new Error("OBS connection row has no id");
+  if (id === null) throw new Error("Harness connection row has no id");
   return id;
 };
 
@@ -229,8 +226,6 @@ test("real service: connection instances, project bindings, workers, artifacts, 
   const info = readRealServiceInfo();
   test.skip(info === undefined, "real service was not started by globalSetup");
   if (info === undefined) return;
-  const obs = await startMockObsServer({ scenes: ["Game", "BRB", "Starting Soon"] });
-
   const errors: Array<string> = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -248,8 +243,7 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     });
   });
 
-  try {
-    // The service starts with no projects; skip first-run onboarding (onboarding.spec.ts covers it).
+  // The service starts with no projects; skip first-run onboarding.
     await page.addInitScript(() => localStorage.setItem("ballast.onboardingDismissed", "1"));
     await page.goto(`${info.url}/?token=${encodeURIComponent(info.token)}`);
     await page.evaluate(() => localStorage.setItem("ballast.theme", "dark"));
@@ -261,14 +255,14 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     await goConnections(page);
     await page.getByTestId("add-connection").click();
     const catalogDialog = page.getByRole("dialog");
-    await expect(catalogDialog.getByTestId("connection-integration")).toContainText("OBS Studio");
+    await expect(catalogDialog.getByTestId("connection-integration")).toContainText("Harness");
     await catalogDialog.getByTestId("connection-integration").selectOption("twitch");
     await expect(catalogDialog).toContainText("http://localhost:43123/callback");
     await catalogDialog.getByRole("button", { name: "Close" }).click();
 
-    // A service-level OBS instance exists before any project.
-    await fillObsForm(page, "Studio OBS", obs.url);
-    const studioId = await submitObsForm(page, "Studio OBS");
+    // A service-level harness instance exists before any project.
+    await fillHarnessForm(page, "Studio Harness");
+    const studioId = await submitHarnessForm(page, "Studio Harness");
 
     const mainName = "E2E Project";
     await createProject(page, mainName);
@@ -277,7 +271,7 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     await expect(unit(page, "alpha")).toBeVisible({ timeout: 20_000 });
     await expect(unit(page, "beta")).toBeVisible();
     await expect(unit(page, "cooldown")).toBeVisible();
-    const requirement = obsRequirement(page);
+    const requirement = harnessRequirement(page);
     await expect(requirement).toBeVisible();
     await expect(requirement).toHaveAttribute("data-bound-instance", studioId);
 
@@ -286,7 +280,7 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     await expect(page.getByTestId("toggle-project")).toHaveText("Set up…");
     await page.getByTestId("toggle-project").click();
     await expect(page.getByTestId("project-consent")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("consent-binding")).toContainText("Studio OBS");
+    await expect(page.getByTestId("consent-binding")).toContainText("Studio Harness");
     await expect(requirement).toHaveAttribute("data-bound-instance", studioId);
 
     await page.getByTestId("approve-project-consent").click();
@@ -347,20 +341,20 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     ).toBeVisible();
     await expect(page.getByTestId("log-line").filter({ hasText: "hello from beta" })).toHaveCount(0);
 
-    // Add a second OBS instance.
-    await fillObsForm(page, "Backup OBS", obs.url);
-    const backupId = await submitObsForm(page, "Backup OBS");
+    // Add a second harness instance.
+    await fillHarnessForm(page, "Backup Harness");
+    const backupId = await submitHarnessForm(page, "Backup Harness");
 
     // The project picker now offers both compatible OBS instances.
     await openProject(page, mainName);
-    const picker = obsRequirement(page).getByTestId("project-connection-picker");
+    const picker = harnessRequirement(page).getByTestId("project-connection-picker");
     await expect(picker).toHaveValue(studioId);
 
     // Rebinding a running project warns and restarts it.
     await picker.selectOption(backupId);
     await expect(page.getByRole("dialog")).toContainText("restart");
     await page.getByRole("dialog").getByRole("button", { name: "Rebind" }).click();
-    await expect(obsRequirement(page)).toHaveAttribute("data-bound-instance", backupId, {
+    await expect(harnessRequirement(page)).toHaveAttribute("data-bound-instance", backupId, {
       timeout: 20_000,
     });
     await expectRunning(page, { timeout: 20_000 });
@@ -385,7 +379,7 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     }
     expect(refused).toBe(true);
 
-    // With two OBS instances there is no proposal, so a new project needs connections.
+    // With two harness instances there is no proposal, so a new project needs connections.
     const needsName = "E2E Needs";
     await createProject(page, needsName);
     await writeBundle(info.projectsDir, needsName, projectBundle(needsName));
@@ -436,9 +430,6 @@ test("real service: connection instances, project bindings, workers, artifacts, 
     ).toBeChecked();
 
     expect(errors).toEqual([]);
-  } finally {
-    await obs.close();
-  }
 });
 
 test("real service: a topic tab lists the events a running project records", async ({ page }) => {
@@ -457,16 +448,20 @@ test("real service: a topic tab lists the events a running project records", asy
   await page.reload();
   await appReady(page);
 
-  // A fake connection: its local driver emits a tick a second and a chat
+  // A harness connection: its local driver emits a tick a second and a chat
   // message every few seconds.
   await goConnections(page);
   await page.getByTestId("add-connection").click();
-  await page.getByTestId("connection-integration").selectOption("fake");
-  await page.getByTestId("connection-label").fill("E2E Fake");
+  await page.getByTestId("connection-integration").selectOption("harness");
+  await page.getByTestId("connection-label").fill("E2E Harness");
   await page.getByTestId("create-connection-submit").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Connected", { exact: true })).toBeVisible({ timeout: 20_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
+  const harnessId = await page
+    .getByTestId("connection-row")
+    .filter({ hasText: "E2E Harness" })
+    .getAttribute("data-connection-id");
 
   const name = "E2E Ticks";
   await createProject(page, name);
@@ -474,7 +469,14 @@ test("real service: a topic tab lists the events a running project records", asy
   const tick = unit(page, "tick");
   await expect(tick).toBeVisible({ timeout: 20_000 });
 
-  // Set up (consent for the proposed binding) or Start, then wait for ticks.
+  // Earlier in this file left several harness instances behind, so bind this
+  // project explicitly instead of relying on a sole-instance proposal.
+  const picker = harnessRequirement(page).getByTestId("project-connection-picker");
+  await expect(picker).toBeVisible({ timeout: 20_000 });
+  if (harnessId === null) throw new Error("E2E Harness connection has no id");
+  await picker.selectOption(harnessId);
+
+  // Set up (consent for the binding) or Start, then wait for ticks.
   const action = page.getByTestId("toggle-project");
   await expect(action).toHaveText(/Set up…|Start/, { timeout: 20_000 });
   if ((await action.textContent())?.includes("Set up") === true) {

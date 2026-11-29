@@ -30,7 +30,7 @@ const row: ShareRow = {
 };
 
 /** Only what the routes call in these tests; everything else is unused. */
-const fakeApi = (): SharesApiRpc => ({
+const testApi = (): SharesApiRpc => ({
   createShare: (input) => Effect.succeed({ ...row, ownerAccountId: input.ownerAccountId, name: input.name }),
   getShare: (id) => Effect.succeed(id === row.id ? row : null),
   findShareByCode: (code) => Effect.succeed(code.replaceAll("-", "").toUpperCase() === row.shareCode ? row : null),
@@ -58,7 +58,7 @@ describe("share routes", () => {
   it("lets only the signed-in owner publish and anyone with the code read", async () => {
     const buckets: Array<string> = [];
     const routes = makeShareRoutes({
-      api: fakeApi(),
+      api: testApi(),
       enforceRateLimit: (bucket) => Effect.sync(() => void buckets.push(bucket)),
     });
     const call = async (who: AuthPrincipal | undefined, method: string, path: string, body?: unknown) => {

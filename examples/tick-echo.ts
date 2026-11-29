@@ -1,13 +1,13 @@
 import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect } from "effect";
 
 export default Effect.gen(function* () {
   const prefix = yield* Ballast.Param.string("prefix", { title: "Prefix", default: ">" });
-  const fake = yield* Fake.Connection("main");
-  yield* Fake.Tick.subscribe("tick", fake, (tick) =>
+  const harness = yield* Harness.Connection("main");
+  yield* Harness.Tick.subscribe("tick", harness, (tick) =>
     Effect.gen(function* () {
-      const { text } = yield* fake.echo({ text: `${yield* prefix} tick ${tick.n}` });
+      const { text } = yield* harness.echo({ text: `${yield* prefix} tick ${tick.n}` });
       yield* Effect.log(text);
     }),
   );

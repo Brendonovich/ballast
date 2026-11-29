@@ -6,7 +6,6 @@ import { agentError } from "@ballast/agent-protocol";
 import { connectionRequestError } from "@ballast/core";
 import type { DriverInstance, IntegrationDriver } from "@ballast/integration-sdk";
 import { Driver as MidiDriver, layer as midiLayer } from "./driver/index.ts";
-import { devMidiLayer } from "./driver/dev.ts";
 
 export { connectionIntegrations as descriptors } from "./manifest.ts";
 
@@ -14,10 +13,7 @@ export const drivers: Readonly<Record<string, IntegrationDriver>> = {
   midi: {
     start: (input, host) =>
       Effect.gen(function* () {
-        const devInput = yield* host.env(["BALLAST_DEV_FAKE_INPUT"]);
-        const built = yield* Layer.build(
-          devInput["BALLAST_DEV_FAKE_INPUT"] === "1" ? devMidiLayer : midiLayer,
-        );
+        const built = yield* Layer.build(midiLayer);
         const driver = Context.get(built, MidiDriver);
         yield* driver
           .connect({

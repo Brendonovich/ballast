@@ -239,10 +239,10 @@ const consent: ProjectConsentRequest = {
   projectName: summary.name,
   createdAt: 0,
   reason: "scopes",
-  summary: "Adds scopes: fake:read",
+  summary: "Adds scopes: twitch:chat:read",
   diff: {
     requiresConsent: true,
-    added: { connections: [], topics: [], requests: [], scopes: ["fake:read"], params: [] },
+    added: { connections: [], topics: [], requests: [], scopes: ["twitch:chat:read"], params: [] },
     removed: { connections: [], topics: [], requests: [], scopes: [], params: [] },
   },
   bindings: [],
@@ -369,7 +369,7 @@ describe("requirement views", () => {
           location: "local",
           proposedInstanceId: "conn_obs",
         },
-        { integration: "fake", slot: "main", location: "local" },
+        { integration: "websocket-client", slot: "main", location: "local" },
         {
           integration: "midi",
           slot: "controller",
@@ -514,25 +514,25 @@ describe("status vocabulary", () => {
 describe("catalog", () => {
   it("is an index by default and does not dump every topic", () => {
     const selection = selectCatalog({});
-    expect(selection.integrations).toHaveLength(9);
+    expect(selection.integrations).toHaveLength(8);
     expect(selection.integrations.every((integration) => integration.topics.length === 0)).toBe(true);
     expect(selection.integrations.every((integration) => integration.requests.length === 0)).toBe(true);
     expect(selection.connectionKinds).toHaveLength(4);
   });
 
   it("lists topics and requests for one integration", () => {
-    const selection = selectCatalog({ integration: "fake" });
-    const fake = selection.integrations[0];
-    expect(fake?.topics.map((topic) => topic.topic).sort()).toEqual(["fake/chat", "fake/tick"]);
-    expect(fake?.requests.map((request) => request.name)).toEqual(["fake/echo"]);
-    expect(fake?.requests[0]?.scopes).toEqual([]);
-    expect(fake?.requests[0]?.grantedBy).toContain("fake/*");
+    const selection = selectCatalog({ integration: "obs" });
+    const obs = selection.integrations[0];
+    expect(obs?.topics.length).toBeGreaterThan(0);
+    expect(obs?.requests.length).toBeGreaterThan(0);
+    expect(obs?.requests.every((request) => request.scopes.length === 0)).toBe(true);
+    expect(obs?.requests[0]?.grantedBy).toContain("obs/*");
   });
 
   it("includes Effect-Schema-derived JSON Schemas on request", () => {
-    const selection = selectCatalog({ integration: "fake", includeSchemas: true });
-    const tick = selection.integrations[0]?.topics.find((topic) => topic.topic === "fake/tick");
-    expect(tick?.schema).toMatchObject({ type: "object" });
+    const selection = selectCatalog({ integration: "obs", includeSchemas: true });
+    const request = selection.integrations[0]?.requests[0];
+    expect(request?.input).toMatchObject({ type: "object" });
   });
 
   it("filters to connection kinds", () => {

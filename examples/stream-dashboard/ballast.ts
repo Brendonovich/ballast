@@ -1,12 +1,12 @@
 import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect, Stream } from "effect";
 import { DashboardApi, DashboardEvent } from "./src/api.ts";
 
 export const title = "Stream dashboard";
 
 const toDashboardEvent = (
-  entry: Ballast.HistoryEntry<Fake.ChatPayload>,
+  entry: Ballast.HistoryEntry<Harness.ChatPayload>,
 ): DashboardEvent =>
   entry._tag === "Event"
     ? {
@@ -23,7 +23,7 @@ const toDashboardEvent = (
       };
 
 export default Effect.gen(function* () {
-  const fake = yield* Fake.Connection("main");
+  const harness = yield* Harness.Connection("main");
   const sceneSwitches = yield* Ballast.Store.counter("sceneSwitches", { initial: 0 });
   const messages = yield* Ballast.Store.counter("messages", { initial: 0 });
 
@@ -33,9 +33,9 @@ export default Effect.gen(function* () {
     entry: "./artifacts/dashboard/main.tsx",
   });
 
-  const chat = yield* Fake.Chat.subscribe(
+  const chat = yield* Harness.Chat.subscribe(
     "chat-log",
-    fake,
+    harness,
     () =>
       Effect.gen(function* () {
         yield* messages.increment(1);
@@ -64,7 +64,7 @@ export default Effect.gen(function* () {
     Chat: () => chat.watch().pipe(Stream.map((entry) => toDashboardEvent(entry))),
   });
 
-  yield* Fake.Tick.subscribe("scene-tick", fake, () =>
+  yield* Harness.Tick.subscribe("scene-tick", harness, () =>
     Effect.gen(function* () {
       yield* sceneSwitches.increment(1);
     }),

@@ -10,7 +10,7 @@ import { startRuntimeSession } from "../../../apps/cli/src/runtime-session.ts";
 import type { RuntimeSettings } from "../../../apps/cli/src/runtime-session.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/tick-report.ts", import.meta.url));
-const tickKey = "fake/main/fake/tick";
+const tickKey = "harness/main/harness/tick";
 
 const settings: RuntimeSettings = {
   get: (key) => (key === "prefix" ? "test" : undefined),

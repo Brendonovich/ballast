@@ -31,8 +31,8 @@ describe("stream dashboard artifact", () => {
           (client) =>
             Effect.gen(function* () {
               const connection = yield* client.CreateConnection({
-                integration: "fake",
-                label: "E2E Fake",
+                integration: "harness",
+                label: "E2E Harness",
                 config: {},
               });
               const added = yield* client.AddProject({
@@ -48,7 +48,7 @@ describe("stream dashboard artifact", () => {
               const id = added.summary.id;
               yield* client.SetProjectBinding({
                 projectId: id,
-                integration: "fake",
+                integration: "harness",
                 slot: "main",
                 instanceId: connection.id,
               });

@@ -7,12 +7,12 @@ import { startService } from "./support/process.ts";
 import { withAgentClient } from "./support/rpc.ts";
 
 const source = [
-  'import * as Fake from "@ballast/fake";',
+  'import * as Harness from "@ballast/harness";',
   'import { Effect } from "effect";',
   "",
   "export default Effect.gen(function* () {",
-  '  const fake = yield* Fake.Connection("main");',
-  '  yield* Fake.Tick.subscribe("tick", fake, (event) =>',
+  '  const harness = yield* Harness.Connection("main");',
+  '  yield* Harness.Tick.subscribe("tick", harness, (event) =>',
   '    Effect.log("project tick " + event.n),',
   "  );",
   "});",
@@ -34,8 +34,8 @@ describe("project bundle service", () => {
         const result = await withAgentClient(service.registration, (client) =>
           Effect.gen(function* () {
             const connection = yield* client.CreateConnection({
-              integration: "fake",
-              label: "E2E Fake",
+              integration: "harness",
+              label: "E2E Harness",
               config: {},
             });
             const added = yield* client.AddProject({
@@ -45,7 +45,7 @@ describe("project bundle service", () => {
             const projectId = added.summary.id;
             yield* client.SetProjectBinding({
               projectId,
-              integration: "fake",
+              integration: "harness",
               slot: "main",
               instanceId: connection.id,
             });

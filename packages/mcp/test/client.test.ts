@@ -83,7 +83,7 @@ describe("stale service RPCs", () => {
 
     const fiber = Effect.runFork(
       Layer.launch(layer).pipe(
-        Effect.tapCause((cause) => Effect.logError("fake server stopped", cause)),
+        Effect.tapCause((cause) => Effect.logError("harness server stopped", cause)),
       ),
     );
 

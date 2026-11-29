@@ -1,5 +1,5 @@
 import type { ConnectionIntegration } from "@ballast/agent-protocol";
-import { connectionIntegrations as fake } from "@ballast/fake/manifest";
+import { connectionIntegrations as harness } from "@ballast/harness/manifest";
 import { connectionIntegrations as http } from "@ballast/module-http/manifest";
 import { connectionIntegrations as keyboard } from "@ballast/module-keyboard/manifest";
 import { connectionIntegrations as midi } from "@ballast/module-midi/manifest";
@@ -9,14 +9,14 @@ import { connectionIntegrations as vts } from "@ballast/module-vtube-studio/mani
 import { connectionIntegrations as websocket } from "@ballast/module-websocket/manifest";
 
 /**
- * The real integration descriptors, fed to the in-browser mock so standalone
- * `pnpm dev` shows the same Add connection dialog as a live service. The
- * manifest modules are pure data, so nothing Node-only is bundled.
+ * Integration descriptors for the development harness. Harness tests feed
+ * these to the mock agent so it lists the same connections as a live service.
+ * They are never bundled into the app.
  */
-export const demoIntegrations: ReadonlyArray<ConnectionIntegration> = [
+export const harnessIntegrations: ReadonlyArray<ConnectionIntegration> = [
   ...obs(),
   ...twitch(),
-  ...fake(),
+  ...harness(),
   ...vts(),
   ...keyboard(),
   ...midi(),

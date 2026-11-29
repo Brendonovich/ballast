@@ -22,9 +22,6 @@
       "path": "../planner"
     },
     {
-      "path": "../integrations/fake"
-    },
-    {
       "path": "../integrations/obs"
     },
     {

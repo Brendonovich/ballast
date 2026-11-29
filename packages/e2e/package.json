@@ -13,7 +13,6 @@
     "@ballast/cloud-client": "workspace:*",
     "@ballast/cloud-protocol": "workspace:*",
     "@ballast/core": "workspace:*",
-    "@ballast/fake": "workspace:*",
     "@ballast/integration-sdk": "workspace:*",
     "@ballast/module-http": "workspace:*",
     "@ballast/module-keyboard": "workspace:*",
@@ -27,7 +26,8 @@
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "effect": "catalog:",
-    "ws": "catalog:"
+    "ws": "catalog:",
+    "@ballast/harness": "workspace:*"
   },
   "devDependencies": {
     "@playwright/test": "catalog:",

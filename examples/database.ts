@@ -1,5 +1,5 @@
 import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect } from "effect";
 
 export default Effect.gen(function* () {
@@ -13,9 +13,9 @@ export default Effect.gen(function* () {
     yield* Effect.log("database table ready");
   }).pipe(Effect.catchTag("SqlError", (error) => Effect.logError("database init failed", error))));
 
-  const fake = yield* Fake.Connection("main");
+  const harness = yield* Harness.Connection("main");
 
-  yield* Fake.Tick.subscribe("tick", fake, (tick) =>
+  yield* Harness.Tick.subscribe("tick", harness, (tick) =>
     Effect.gen(function* () {
       const sql = yield* db.client;
       yield* sql`INSERT OR REPLACE INTO ticks (n, at) VALUES (${tick.n}, ${Date.now()})`;

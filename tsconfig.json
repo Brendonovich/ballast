@@ -26,7 +26,10 @@
       "path": "packages/mcp"
     },
     {
-      "path": "packages/integrations/fake"
+      "path": "packages/dev-harness"
+    },
+    {
+      "path": "packages/dev-harness/integration"
     },
     {
       "path": "packages/integrations/obs"

@@ -1,0 +1,31 @@
+{
+  "name": "@ballast/dev-harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsgo -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ballast/agent-protocol": "workspace:*",
+    "@ballast/harness": "workspace:*",
+    "@ballast/module-http": "workspace:*",
+    "@ballast/module-keyboard": "workspace:*",
+    "@ballast/module-midi": "workspace:*",
+    "@ballast/module-obs": "workspace:*",
+    "@ballast/module-twitch": "workspace:*",
+    "@ballast/module-vtube-studio": "workspace:*",
+    "@ballast/module-websocket": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vitest": "catalog:"
+  }
+}

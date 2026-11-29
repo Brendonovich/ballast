@@ -37,66 +37,10 @@ const waitForHealth = async (url: string, timeout = 20_000): Promise<void> => {
   throw new Error("Timed out waiting for the service /health");
 };
 
-interface VtsFixtureProcess {
-  readonly pid: number;
-  readonly url: string;
-}
-
-const startVtsFixture = (): Promise<VtsFixtureProcess> =>
-  new Promise((resolveFixture, rejectFixture) => {
-    const child = spawn(
-      process.execPath,
-      ["--experimental-strip-types", join(webRoot, "e2e/vts-fixture-server.ts")],
-      {
-        cwd: webRoot,
-        env: process.env,
-        stdio: ["ignore", "pipe", "inherit"],
-      },
-    );
-    let buffer = "";
-    const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      rejectFixture(new Error("Timed out starting the VTube Studio fixture"));
-    }, 10_000);
-    child.stdout?.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString();
-      const newline = buffer.indexOf("\n");
-      if (newline === -1) return;
-      const line = buffer.slice(0, newline);
-      try {
-        const value: unknown = JSON.parse(line);
-        if (
-          typeof value === "object" &&
-          value !== null &&
-          "url" in value &&
-          typeof value.url === "string" &&
-          child.pid !== undefined
-        ) {
-          clearTimeout(timer);
-          resolveFixture({ pid: child.pid, url: value.url });
-          return;
-        }
-      } catch {
-        // Wait for the complete JSON line.
-      }
-      clearTimeout(timer);
-      child.kill("SIGTERM");
-      rejectFixture(new Error("VTube Studio fixture printed an unexpected line: " + line));
-    });
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      rejectFixture(error);
-    });
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      rejectFixture(new Error("VTube Studio fixture exited with " + String(code)));
-    });
-  });
-
 const connectionApprovalKind = async (
   runtime: AgentRuntime,
   connectionId: string,
-  kind: "vtuber-studio" | "accessibility",
+  kind: "accessibility",
   timeout = 15_000,
 ): Promise<boolean> => {
   const started = Date.now();
@@ -124,7 +68,6 @@ export default async function globalSetup(): Promise<void> {
   }
 
   let service: ChildProcess | undefined;
-  let vtsFixture: VtsFixtureProcess | undefined;
   let runtime: AgentRuntime | undefined;
   let tempRoot: string | undefined;
   try {
@@ -134,7 +77,6 @@ export default async function globalSetup(): Promise<void> {
     const projectsDir = join(tempRoot, "projects");
     const logPath = join(tempRoot, "service.log");
 
-    vtsFixture = await startVtsFixture();
     const log = openSync(logPath, "w");
     service = spawn(
       process.execPath,
@@ -165,6 +107,10 @@ export default async function globalSetup(): Promise<void> {
           // Keep the in-app view token short so the artifact viewer must renew
           // several times during the real-service spec.
           BALLAST_ARTIFACT_EMBED_TTL_MS: "4000",
+          BALLAST_INTEGRATION_PATH: [
+            join(repoRoot, "packages", "integrations"),
+            join(repoRoot, "packages", "dev-harness"),
+          ].join(":"),
         },
         stdio: ["ignore", log, log],
       },
@@ -180,8 +126,6 @@ export default async function globalSetup(): Promise<void> {
     if (url === undefined || token === undefined) throw new Error("service.json has no url/token");
     await waitForHealth(url);
 
-    if (vtsFixture === undefined) throw new Error("VTube Studio fixture did not start");
-
     const rpc = new URL("/rpc", url);
     rpc.protocol = rpc.protocol === "https:" ? "wss:" : "ws:";
     rpc.searchParams.set("token", token);
@@ -192,27 +136,8 @@ export default async function globalSetup(): Promise<void> {
       token,
     });
 
-    let vtuberStudio = false;
     let accessibility = false;
-    let vtsConnectionId: string | undefined;
     let keyboardConnectionId: string | undefined;
-    try {
-      const vts = await runtime.run(
-        runtime.client.CreateConnection({
-          integration: "vts",
-          label: "VTube Studio",
-          config: { url: vtsFixture.url, pluginName: "Ballast" },
-        }),
-      );
-      vtsConnectionId = vts.id;
-      await runtime.run(runtime.client.ConnectConnection({ connectionId: vts.id }));
-      vtuberStudio = await connectionApprovalKind(runtime, vts.id, "vtuber-studio");
-    } catch (error) {
-      console.warn(
-        "[real-service e2e] VTube Studio connection fixture failed:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
     try {
       const keyboard = await runtime.run(
         runtime.client.CreateConnection({
@@ -232,9 +157,6 @@ export default async function globalSetup(): Promise<void> {
     }
     await runtime.dispose();
     runtime = undefined;
-    if (!vtuberStudio) {
-      console.warn("[real-service e2e] VTube Studio approval fixture was not observed.");
-    }
     if (!accessibility) {
       console.warn("[real-service e2e] keyboard accessibility approval was not observed.");
     }
@@ -245,9 +167,8 @@ export default async function globalSetup(): Promise<void> {
       pid: service.pid ?? 0,
       projectsDir,
       tempRoot,
-      vtsPid: vtsFixture.pid,
-      approvals: { vtuberStudio, accessibility },
-      connections: { vts: vtsConnectionId, keyboard: keyboardConnectionId },
+      approvals: { accessibility },
+      connections: { keyboard: keyboardConnectionId },
     };
     await mkdir(join(webRoot, "test-results"), { recursive: true });
     await writeFile(realServiceInfoPath, JSON.stringify(info));
@@ -260,13 +181,6 @@ export default async function globalSetup(): Promise<void> {
     if (tempRoot !== undefined) console.warn(`[real-service e2e] service log: ${join(tempRoot, "service.log")}`);
     if (runtime !== undefined) await runtime.dispose();
     if (service !== undefined) await stopProcess(service);
-    if (vtsFixture !== undefined) {
-      try {
-        process.kill(vtsFixture.pid, "SIGTERM");
-      } catch {
-        // Already gone.
-      }
-    }
     if (tempRoot !== undefined) await rm(tempRoot, { recursive: true, force: true });
   }
 }

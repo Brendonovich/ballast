@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RpcTest } from "effect/rpc";
 
-import { AgentRpcs, ConnectionSummary, MockAgentLayer, ProjectDetail } from "../src/index.ts";
+import { AgentRpcs, ConnectionSummary, ProjectDetail } from "@ballast/agent-protocol";
+import { MockAgentLayer } from "../src/index.ts";
 
 const client = RpcTest.makeClient(AgentRpcs).pipe(
   Effect.provide(MockAgentLayer),

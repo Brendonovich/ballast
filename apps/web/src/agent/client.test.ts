@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { resolveTransport } from "./client.ts";
 
 describe("resolveTransport", () => {
-  it("uses the in-browser mock when no service is configured", () => {
+  it("reports an unavailable transport when no service is configured", () => {
     const transport = resolveTransport({ search: "", env: {}, baseHref: "http://localhost:5173/" });
-    expect(transport.kind).toBe("mock");
+    expect(transport.kind).toBe("unavailable");
   });
 
   it("prefers query parameters over the Vite environment", () => {
@@ -43,12 +43,12 @@ describe("resolveTransport", () => {
     expect(transport.rpcUrl).toBe("ws://127.0.0.1:53124/rpc");
   });
 
-  it("falls back to the mock for an invalid service URL", () => {
+  it("reports an unavailable transport for an invalid service URL", () => {
     const transport = resolveTransport({
       search: "?service=http://%zz",
       env: {},
       baseHref: "http://localhost:5173/",
     });
-    expect(transport.kind).toBe("mock");
+    expect(transport.kind).toBe("unavailable");
   });
 });

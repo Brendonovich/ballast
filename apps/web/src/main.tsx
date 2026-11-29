@@ -7,13 +7,8 @@ import { createAgentRuntime, resolvePageTransport } from "./agent/client.ts";
 import type { TransportConfig } from "./agent/client.ts";
 import { errorMessage } from "./agent/errors.ts";
 import { createAgentStore } from "./state/store.ts";
-import type { AgentStore } from "./state/store.ts";
-import type { LogLevel } from "@ballast/agent-protocol";
-import { ProjectConsentRequest } from "@ballast/agent-protocol";
-import { Schema } from "effect";
 import { toast } from "./ui/toast.tsx";
 import { initialiseTheme } from "./ui/theme.ts";
-import { resetOnboarding, testOnboarding } from "./lib/onboarding.ts";
 
 const rootElement = document.getElementById("root");
 if (rootElement === null) {
@@ -32,49 +27,12 @@ const projectIdFromHash = (): string | undefined => {
   }
 };
 
-const logLevels: ReadonlyArray<LogLevel> = ["debug", "info", "warn", "error"];
-const isLogLevel = (value: unknown): value is LogLevel =>
-  logLevels.some((level) => level === value);
-
-/** What `ballastMock.project` may attach; validated so a bad fixture fails loudly. */
-const ProjectFixtureInput = Schema.Struct({
-  pendingConsent: Schema.optionalKey(ProjectConsentRequest),
-});
-const decodeFixture = Schema.decodeUnknownSync(ProjectFixtureInput);
-
-/**
- * Mock mode only: `window.ballastMock.log({ level, message })` appends a line
- * to the current project's logs, so e2e tests can exercise live log UI.
- */
-const installMockHooks = (store: AgentStore): void => {
-  Reflect.set(window, "ballastMock", {
-    /**
-     * `ballastMock.project(id, { pendingConsent })` attaches the consent the
-     * mock lists but leaves off the detail; `null` clears it.
-     */
-    project: (projectId: unknown, input: unknown): void => {
-      if (typeof projectId !== "string") throw new Error("a project id is required");
-      store.setProjectFixture(projectId, input === null ? undefined : decodeFixture(input));
-    },
-    log: (input: unknown): void => {
-      const projectId = projectIdFromHash();
-      if (projectId === undefined || typeof input !== "object" || input === null) return;
-      const level: unknown = Reflect.get(input, "level");
-      const message: unknown = Reflect.get(input, "message");
-      if (!isLogLevel(level) || typeof message !== "string") return;
-      const seq = (store.logs().at(-1)?.seq ?? 0) + 1;
-      store.receiveLog({ seq, at: Date.now(), level, source: "worker", message, projectId });
-    },
-  });
-};
-
 const mount = (view: () => JSX.Element): void => {
   rootElement.replaceChildren();
   render(view, rootElement);
 };
 
 const boot = async (): Promise<void> => {
-  if (testOnboarding) resetOnboarding();
   const transport = await resolvePageTransport();
   try {
     const runtime = await createAgentRuntime(transport);
@@ -84,7 +42,6 @@ const boot = async (): Promise<void> => {
       ...(logProjectId === undefined ? {} : { logProjectId }),
     });
     store.start();
-    if (transport.kind === "mock") installMockHooks(store);
     mount(() => <App store={store} />);
   } catch (error) {
     mount(() => <BootError transport={transport} message={errorMessage(error)} />);

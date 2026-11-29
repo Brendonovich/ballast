@@ -56,6 +56,7 @@ const startService = (root: string): Effect.Effect<Service, Error> =>
         BALLAST_DATA_DIR: join(root, "data"),
         BALLAST_LOG_DIR: join(root, "logs"),
         BALLAST_ARTIFACT_PORT: "0",
+          BALLAST_INTEGRATION_PATH: [join(repoRoot, "packages", "integrations"), join(repoRoot, "packages", "dev-harness")].join(":"),
         BALLAST_PROJECTS_DIR: join(root, "projects"),
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -131,12 +132,12 @@ describe("project scaffolding and checks", () => {
       expect(check.units.some((unit) => unit.kind === "run" && unit.name === "ready")).toBe(true);
 
       const withScope = [
-        'import * as Fake from "@ballast/fake";',
+        'import * as Harness from "@ballast/harness";',
         'import { Effect } from "effect";',
         "",
         "export default Effect.gen(function* () {",
-        '  const fake = yield* Fake.Connection("main");',
-        '  yield* Fake.Tick.subscribe("tick", fake, () => Effect.void);',
+        '  const harness = yield* Harness.Connection("main");',
+        '  yield* Harness.Tick.subscribe("tick", harness, () => Effect.void);',
         "});",
         "",
       ].join("\n");
@@ -146,7 +147,7 @@ describe("project scaffolding and checks", () => {
       );
       expect(needsConsent.requiresConsent).toBe(true);
       expect(needsConsent.summary.status).toBe("needs-user");
-      expect(needsConsent.missingScopes).toContain("fake:read");
+      expect(needsConsent.missingScopes).toContain("harness:read");
       expect(needsConsent.changes.some((change) => change.kind === "topic" && change.change === "added")).toBe(true);
       expect(needsConsent.appliedManifest?.topics).toEqual([]);
 

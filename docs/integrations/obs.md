@@ -38,8 +38,8 @@ export default Effect.gen(function* () {
 - Every event is a topic object, e.g. `OBS.CurrentProgramSceneChanged`, with
   `subscribe(connection, handler)`. Subscribing records `obs/<EventName>` as a
   topic and infers the handler payload from the generated schema. The core
-  `Topic` type keeps the integration literal, so passing a Fake connection to
-  an OBS topic (or vice versa) is a type error.
+  `Topic` type keeps the integration literal, so passing a connection from
+  another integration to an OBS topic (or vice versa) is a type error.
 - Generated event payload types are named `<EventName>Payload` (schema
   `<EventName>PayloadSchema`) so the topic object can use the event name
   itself without collisions.
@@ -165,7 +165,7 @@ prints the available OBS scenes when `--param scene=...` is not in
   `obs/CurrentProgramSceneChanged`, dynamic scene options) and plan-client
   death.
 - `apps/cli/test/topic-types.test.ts`: asserts that an OBS topic only accepts
-  an OBS connection (the Fake connection case is a `@ts-expect-error`).
+  an OBS connection (the mismatched-connection case is a `@ts-expect-error`).
 
 Real OBS was not running on 127.0.0.1:4455 during development, so verification
 against a physical OBS instance is still pending; the mock server exercises the

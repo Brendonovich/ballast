@@ -39,6 +39,16 @@ const isLoopback = (url: string): boolean => {
   }
 };
 
+/** A registration is written by the service itself into a 0600 file, so its URL is trusted. */
+const isServiceUrl = (url: string): boolean => {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 const environmentKeys = [
   "BALLAST_SERVICE_URL",
   "BALLAST_SERVICE_TOKEN",
@@ -75,7 +85,7 @@ export const discoverService = (
     for (const stateDir of candidates) {
       const registration = yield* readServiceRegistration(stateDir);
       if (registration === undefined) continue;
-      if (!isLoopback(registration.url)) continue;
+      if (!isServiceUrl(registration.url)) continue;
       return {
         url: registration.url.replace(/\/$/, ""),
         token: registration.token,

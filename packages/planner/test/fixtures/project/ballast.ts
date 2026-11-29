@@ -3,8 +3,8 @@ import { Effect } from "effect";
 import { subscribeTicks } from "./src/a.ts";
 
 export default Effect.gen(function* () {
-  const connection = yield* Ballast.Connection<"fake">({
-    integration: "fake",
+  const connection = yield* Ballast.Connection<"harness">({
+    integration: "harness",
     slot: "main",
     location: "local",
   });

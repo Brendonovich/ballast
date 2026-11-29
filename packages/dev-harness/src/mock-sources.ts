@@ -72,7 +72,7 @@ export default Effect.gen(function* () {
 }) satisfies Ballast.Project;
 `],
   ["scripts/tick-echo.ts", `import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect } from "effect";
 
 export default Effect.gen(function* () {
@@ -81,12 +81,12 @@ export default Effect.gen(function* () {
       default: ">",
     });
 
-    const fake = yield* Fake.Connection("main");
+    const harness = yield* Harness.Connection("main");
 
-    yield* Fake.Tick.subscribe("tick", fake, (tick) =>
+    yield* Harness.Tick.subscribe("tick", harness, (tick) =>
       Effect.gen(function* () {
         const text = (yield* prefix) + " tick " + tick.n;
-        const { text: echoed } = yield* fake.echo({ text });
+        const { text: echoed } = yield* harness.echo({ text });
         yield* Effect.log(echoed);
       }),
     );

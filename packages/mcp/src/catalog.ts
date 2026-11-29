@@ -1,7 +1,6 @@
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import * as Fake from "@ballast/fake";
 import * as Keyboard from "@ballast/module-keyboard";
 import * as Midi from "@ballast/module-midi";
 import * as OBS from "@ballast/module-obs";
@@ -400,27 +399,6 @@ const websocketServerRequests: ReadonlyArray<CatalogRequest> = [
 type CatalogIntegrationInput = Omit<CatalogIntegration, "topicCount" | "requestCount">;
 
 const integrationCatalog: ReadonlyArray<CatalogIntegrationInput> = [
-  {
-    id: "fake",
-    package: "@ballast/fake",
-    title: "Fake",
-    description:
-      "Deterministic tick/chat/echo integration for examples and tests. The agent's dev driver emits a tick once a second and a chat message roughly every three seconds.",
-    connectionKinds: ["local-socket"],
-    connection: { location: "local", auth: "none", notes: "In-process test driver; no real service." },
-    topics: topicsFromModule("fake", Fake),
-    requests: [
-      {
-        integration: "fake",
-        name: "fake/echo",
-        description: "Echo text back. The plan client dies if called during init.",
-        scopes: [],
-        grantedBy: "Fake.Connection(slot) grants fake/*; call fake.echo",
-        input: toJsonSchema(Fake.EchoInputSchema),
-        output: toJsonSchema(Fake.EchoOutputSchema),
-      },
-    ],
-  },
   {
     id: "obs",
     package: "@ballast/module-obs",

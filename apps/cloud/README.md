@@ -59,7 +59,7 @@ pnpm typecheck
 pnpm test
 pnpm dev        # alchemy dev, remote: stage dev-brendonovich, real D1 + DO + Worker
 pnpm dev:local  # alchemy dev, fully local: local state + workerd, no Cloudflare account
-pnpm demo       # fake Twitch + signed EventSub + relay WebSocket, against dev:local
+pnpm demo       # test Twitch provider + signed EventSub + relay WebSocket, against dev:local
 pnpm deploy     # alchemy deploy (the only command that contacts Cloudflare)
 ```
 
@@ -97,7 +97,7 @@ pnpm dev:local
 pnpm demo
 ```
 
-The demo starts a fake Twitch provider on `:4010`, runs OAuth → pairing → reconcile, sends a
+The demo starts a test Twitch provider on `:4010`, runs OAuth → pairing → reconcile, sends a
 signed EventSub notification while the agent is offline (buffered by the relay), then connects
 a WebSocket and sends a live notification. Override the cloud URL with `BALLAST_CLOUD_URL` when
 the dev server is on another port, and `BALLAST_DEV_PORT` to move it.

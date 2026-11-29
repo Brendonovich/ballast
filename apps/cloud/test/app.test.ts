@@ -5,13 +5,13 @@ import { Effect, Option } from "effect";
 import { hashMachineToken } from "../src/secrets.ts";
 
 import { makeOidcIdentityProvider } from "../src/shares/oidc.ts";
-import { startFakeIssuer } from "./support/fake-issuer.ts";
+import { startTestIssuer } from "./support/test-issuer.ts";
 import { makeTestApp } from "./support/test-app.ts";
 
 const json = (body: string | undefined) =>
   body === undefined ? undefined : JSON.parse(body) as unknown;
 
-/** Drive the device grant the agent performs, against the fake issuer. */
+/** Drive the device grant the agent performs, against the test issuer. */
 const signIn = async (
   test: Awaited<ReturnType<typeof makeTestApp>>,
   options: {
@@ -117,7 +117,7 @@ const postSignedNotification = async (
 
 describe("OAuth and machine API", () => {
   it("pairs with Sign in with Anomaly, connects Twitch, and serves tokens and Helix", async () => {
-    const issuer = await startFakeIssuer();
+    const issuer = await startTestIssuer();
     const test = await makeTestApp({
       identity: makeOidcIdentityProvider({
         issuer: issuer.issuer,
@@ -231,7 +231,7 @@ describe("OAuth and machine API", () => {
   });
 
   it("gives a signed-in machine and a share sign-in the same account", async () => {
-    const issuer = await startFakeIssuer();
+    const issuer = await startTestIssuer();
     const test = await makeTestApp({
       identity: makeOidcIdentityProvider({
         issuer: issuer.issuer,
@@ -356,7 +356,7 @@ describe("OAuth and machine API", () => {
   });
 
   it("rotates refresh tokens, rejects reuse and revokes the family", async () => {
-    const issuer = await startFakeIssuer();
+    const issuer = await startTestIssuer();
     const test = await makeTestApp({
       identity: makeOidcIdentityProvider({
         issuer: issuer.issuer,

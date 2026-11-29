@@ -220,6 +220,10 @@ export const startService = async (options: {
     BALLAST_DATA_DIR: dataDir,
     BALLAST_LOG_DIR: join(options.root, "logs"),
     BALLAST_ARTIFACT_PORT: "0",
+    BALLAST_INTEGRATION_PATH: [
+      join(repoRoot, "packages", "integrations"),
+      join(repoRoot, "packages", "dev-harness"),
+    ].join(":"),
   };
   const child = spawnLogged(
     [

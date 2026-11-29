@@ -13,7 +13,7 @@ export interface MidiOutputPort {
 }
 
 /**
- * The native surface the driver needs. Tests inject a fake backend; `native.ts`
+ * The native surface the driver needs. Tests inject a test backend; `native.ts`
  * owns the lazy `@julusian/midi` import and port lifetime.
  */
 export interface MidiBackendService {

@@ -2,6 +2,7 @@ packages:
   - "apps/*"
   - "packages/*"
   - "packages/integrations/*"
+  - "packages/dev-harness/integration"
   - "examples"
 
 allowBuilds:

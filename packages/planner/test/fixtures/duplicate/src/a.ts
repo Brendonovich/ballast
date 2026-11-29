@@ -1,12 +1,12 @@
 import * as Ballast from "@ballast/core";
 import { Effect } from "effect";
 
-const tick = Ballast.Topic<{ n: number }, "fake">({
-  integration: "fake",
-  topic: "fake/tick",
+const tick = Ballast.Topic<{ n: number }, "harness">({
+  integration: "harness",
+  topic: "harness/tick",
 });
 
-export const a = (connection: Ballast.ConnectionRef<"fake">) =>
+export const a = (connection: Ballast.ConnectionRef<"harness">) =>
   Effect.gen(function* () {
     yield* tick.subscribe("same-name", connection, () => Effect.void);
   });

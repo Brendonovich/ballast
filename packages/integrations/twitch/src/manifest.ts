@@ -23,7 +23,7 @@ export const twitchRedirectUrl = (env: IntegrationEnvironment = {}): string => {
 
 /**
  * Connection descriptors for the Add connection dialog. Pure data with only
- * type imports, so the service, the web dev mock and a future integration
+ * type imports, so the service, the development harness and a future integration
  * registry can load this without pulling in the driver or Effect.
  */
 export const connectionIntegrations = (

@@ -140,9 +140,7 @@ export const SettingsScreen = (): JSX.Element => {
                 {store.health() === undefined ? "—" : formatDuration(store.health()?.uptimeMs ?? 0)}
               </SettingRow>
               <SettingRow label="Transport">
-                <span class="font-mono">
-                  {store.transport.kind === "mock" ? "in-browser mock" : store.transport.label}
-                </span>
+                <span class="font-mono">{store.transport.label}</span>
               </SettingRow>
               <SettingRow label="Data">
                 <span class="truncate font-mono text-[11px]">{store.info()?.dataDir ?? "—"}</span>
@@ -177,9 +175,7 @@ export const SettingsScreen = (): JSX.Element => {
                 </span>
               </SettingRow>
               <SettingRow label="Transport">
-                <span class="font-mono">
-                  {store.transport.kind === "mock" ? "in-browser mock" : store.transport.label}
-                </span>
+                <span class="font-mono">{store.transport.label}</span>
               </SettingRow>
               <SettingRow label="Data">
                 <span class="truncate font-mono text-[11px]">{status().paths.dataDir}</span>
@@ -206,11 +202,6 @@ export const SettingsScreen = (): JSX.Element => {
             Stop service
           </Button>
         </div>
-        <Show when={bridge === undefined && store.transport.kind === "mock"}>
-          <p class="mt-2 text-[11px] text-faint">
-            Mock service: stop is a no-op.
-          </p>
-        </Show>
       </Section>
 
       <SharingSection />

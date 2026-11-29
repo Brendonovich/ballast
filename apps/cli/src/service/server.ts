@@ -28,6 +28,7 @@ import {
   clearServiceFiles,
   makeServiceToken,
   resolveServiceVersion,
+  serviceUrl,
   writeServiceRegistration,
 } from "./config.ts";
 import type { ServeOptions, ServiceRegistration } from "./config.ts";
@@ -188,7 +189,7 @@ const makeLayers = (
     Layer.provideMerge(projects),
   );
   const server = NodeHttpServer.layer(() => createServer(), {
-    host: "127.0.0.1",
+    host: options.host,
     port: options.port,
   });
   return handlers.pipe(Layer.provideMerge(server));
@@ -232,7 +233,7 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
       }
       const port = address.port;
       yield* Ref.set(portRef, port);
-      const url = `http://127.0.0.1:${port}`;
+      const url = serviceUrl(options.host, port);
 
       const projects = yield* ProjectManager;
       const runtime = yield* ProjectRuntime;
@@ -296,6 +297,7 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
         });
       yield* registerHttpRoutes(router, {
         token,
+        host: options.host,
         dev: options.dev,
         devToken: devToken === undefined || devToken === "" ? undefined : devToken,
         trustedOrigins: options.trustedOrigins,

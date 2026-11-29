@@ -19,14 +19,14 @@ const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const bin = fileURLToPath(new URL("../../../apps/cli/src/bin.ts", import.meta.url));
 
 const tickSource = [
-  'import * as Fake from "@ballast/fake";',
+  'import * as Harness from "@ballast/harness";',
   'import { Effect } from "effect";',
   "",
   'export const title = "Tick Echo";',
   "",
   "export default Effect.gen(function* () {",
-  '  const fake = yield* Fake.Connection("main");',
-  '  yield* Fake.Tick.subscribe("tick", fake, (tick) =>',
+  '  const harness = yield* Harness.Connection("main");',
+  '  yield* Harness.Tick.subscribe("tick", harness, (tick) =>',
   '    Effect.log("tick " + tick.n),',
   "  );",
   "});",
@@ -130,12 +130,12 @@ const bindFake = (
 ) =>
   Effect.gen(function* () {
     const connection = yield* call((client) =>
-      client.CreateConnection({ integration: "fake", label: "Fake", config: {} }),
+      client.CreateConnection({ integration: "harness", label: "Harness", config: {} }),
     );
     yield* call((client) =>
       client.SetProjectBinding({
         projectId,
-        integration: "fake",
+        integration: "harness",
         slot: "main",
         instanceId: connection.id,
       }),
@@ -159,6 +159,7 @@ describe("ballast serve", () => {
           BALLAST_STATE_DIR: stateDir,
           BALLAST_DATA_DIR: dataDir,
           BALLAST_ARTIFACT_PORT: "0",
+          BALLAST_INTEGRATION_PATH: [join(repoRoot, "packages", "integrations"), join(repoRoot, "packages", "dev-harness")].join(":"),
           BALLAST_WEB_DIR: join(root, "missing-web"),
         };
         const service = yield* Effect.acquireRelease(spawnService(env), (process) => process.kill);
@@ -233,7 +234,7 @@ describe("ballast serve", () => {
         ).pipe(Effect.timeout("20 seconds"));
 
         const connection = yield* call((client) => client.ListConnections());
-        expect(connection.connections.some((entry) => entry.integration === "fake")).toBe(true);
+        expect(connection.connections.some((entry) => entry.integration === "harness")).toBe(true);
 
         const health = yield* call((client) => client.GetHealth());
         expect(health.projects.total).toBe(2);
@@ -309,6 +310,7 @@ describe("ballast serve", () => {
             BALLAST_DATA_DIR: dataDir,
             BALLAST_LOG_DIR: logDir,
             BALLAST_ARTIFACT_PORT: "0",
+          BALLAST_INTEGRATION_PATH: [join(repoRoot, "packages", "integrations"), join(repoRoot, "packages", "dev-harness")].join(":"),
             BALLAST_SERVICE_VERSION: "9.9.9-desktop-test",
             BALLAST_WEB_DIR: join(root, "missing-web"),
           }),
@@ -392,6 +394,7 @@ describe("ballast serve", () => {
           BALLAST_STATE_DIR: stateDir,
           BALLAST_DATA_DIR: dataDir,
           BALLAST_ARTIFACT_PORT: "0",
+          BALLAST_INTEGRATION_PATH: [join(repoRoot, "packages", "integrations"), join(repoRoot, "packages", "dev-harness")].join(":"),
           BALLAST_WEB_DIR: join(root, "missing-web"),
         };
         const service = yield* Effect.acquireRelease(spawnService(env), (process) => process.kill);
@@ -423,7 +426,7 @@ describe("ballast serve", () => {
         );
         const projectId = detail.summary.id;
         const planned = yield* call((client) => client.GetProject({ projectId }));
-        expect(planned.manifest.topics[0]?.topic).toBe("fake/tick");
+        expect(planned.manifest.topics[0]?.topic).toBe("harness/tick");
         yield* bindFake(call, projectId);
         yield* startProject(call, projectId);
         yield* call((client) =>

@@ -153,7 +153,7 @@ $ pnpm --filter @ballast/module-obs typecheck && pnpm --filter @ballast/module-o
 2 tests passed
 $ pnpm --filter @ballast/module-twitch typecheck && pnpm --filter @ballast/module-twitch test
 39 tests passed
-$ pnpm --filter @ballast/fake typecheck
+$ pnpm --filter @ballast/harness typecheck
 $ pnpm --filter @ballast/examples typecheck
 
 $ ballast plan examples/tick-echo.ts     # byte-identical to the 0001 output

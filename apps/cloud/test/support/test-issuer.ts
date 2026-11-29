@@ -8,20 +8,20 @@ import type { AddressInfo } from "node:net";
  * challenges the first one with a nonce), PKCE is S256, and ID tokens are
  * ES256. It signs in `user` without a login page.
  */
-export interface FakeUser {
+export interface TestUser {
   readonly sub: string;
   readonly name: string | null;
   readonly preferred_username: string | null;
 }
 
-export interface FakeIssuer {
+export interface TestIssuer {
   readonly issuer: string;
   readonly clientId: string;
   /** The client's private JWK, as the cloud's ANOMALY_CLIENT_KEY. */
   readonly clientKey: string;
-  readonly user: () => FakeUser;
+  readonly user: () => TestUser;
   /** Who the next sign-in is (there is no login page). */
-  readonly setUser: (user: FakeUser) => void;
+  readonly setUser: (user: TestUser) => void;
   /** Requests the issuer refused, for assertions. */
   readonly rejected: Array<string>;
   readonly close: () => Promise<void>;
@@ -79,13 +79,13 @@ const readBody = (request: IncomingMessage): Promise<URLSearchParams> =>
     request.on("error", reject);
   });
 
-export const startFakeIssuer = async (options: {
-  readonly user?: FakeUser;
+export const startTestIssuer = async (options: {
+  readonly user?: TestUser;
   readonly clientId?: string;
   readonly port?: number;
-} = {}): Promise<FakeIssuer> => {
+} = {}): Promise<TestIssuer> => {
   const clientId = options.clientId ?? "ballast-test";
-  let user: FakeUser = options.user ?? { sub: "pairwise-sub-1", name: "Ada Lovelace", preferred_username: "ada" };
+  let user: TestUser = options.user ?? { sub: "pairwise-sub-1", name: "Ada Lovelace", preferred_username: "ada" };
   const signing = await keyPair();
   const signingJwk = { ...(await crypto.subtle.exportKey("jwk", signing.publicKey)), kid: "issuer-1", alg: "ES256", use: "sig" };
   const client = await keyPair();

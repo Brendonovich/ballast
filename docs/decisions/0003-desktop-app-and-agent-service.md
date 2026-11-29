@@ -337,8 +337,10 @@ Locations, in discovery order for CLI/other clients:
    `resolveDataDir()` in `apps/cli/src/twitch/config.ts`.
 
 This mirrors the opencode-kit rule: clients look in state, then config/data, and validate the
-`url` is loopback before using it. The Electron shell reads the same file and checks
-`GetServiceInfo.apiVersion` before adopting a running service.
+`url` is an http(s) URL; the registration file is written by the service in a `0600` file, so
+the address it names is trusted, while an explicit `BALLAST_SERVICE_URL` must still be
+loopback. The Electron shell reads the same file and checks `GetServiceInfo.apiVersion` before
+adopting a running service.
 
 A `<state>/ballast/service.lock` contains `{ pid, startedAt }` and is created exclusively
 (`wx`). A live lock pid means the service is running or still starting (`service.json` is only
@@ -365,11 +367,11 @@ harmless; the next client just cannot discover it until restart.
 
 | Concern | Rule |
 |---|---|
-| Network exposure | Bind **explicitly** to `127.0.0.1`; never `0.0.0.0` or `::`. The port is random by default. |
+| Network exposure | Bind **explicitly** to `127.0.0.1` by default. `--host` / `BALLAST_SERVICE_HOST` (or a saved `ballast service config`) is an explicit opt-in to one interface (for example a Tailscale IP); a wildcard bind is accepted but only advertises loopback. The port is random by default. |
 | Authentication | Per-run 32-byte token in `service.json` (`0600`), compared in constant time. CLI/MCP send `Authorization: Bearer <token>`. |
 | Browser session | The shell loads `http://127.0.0.1:<port>/?token=<token>`; the service validates it, sets an `HttpOnly; SameSite=Strict; Path=/` session cookie, and redirects to `/`. The token never appears in the UI or in JS. |
 | Authorization | All RPCs require the bearer token or session cookie. `/health` is the only unauthenticated endpoint. |
-| DNS rebinding / CSRF | Check `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`. Reject foreign `Origin` on WebSocket upgrades and state-changing HTTP requests. No CORS by default; no `Access-Control-Allow-Origin: *`. |
+| DNS rebinding / CSRF | Check `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, or exactly the bound address / a trusted proxy origin. Reject foreign `Origin` on WebSocket upgrades and state-changing HTTP requests. No CORS by default; no `Access-Control-Allow-Origin: *`. |
 | Dev UI | Only with `--dev`, allow `http://localhost:5173` (Vite) as an origin and a `BALLAST_DEV_TOKEN`; never in a packaged build. |
 | Secrets | `service.json`, `service.lock` and connection secrets are `0600` in a `0700` directory. v1 stores connection secrets in `<data>/ballast/secrets.json` (as the Twitch code already does); Phase 2 moves them to the OS keychain. Cloud machine tokens are stored the same way. |
 | Logging | Redact the token, `Authorization`, cookie and secret fields from logs and error details. `service.json` is never copied into logs or telemetry. |
@@ -518,7 +520,7 @@ Modules:
 | `src/events.ts` | `ServiceSnapshot` and `ServiceEvent` (snapshot, project, script, connection, cloud, consent, health) |
 | `src/requests.ts` | Shared payload structs (`{ projectId, scriptId }`, param, enabled, reject consent) |
 | `src/rpc.ts` | The `AgentRpcs` group, `AGENT_RPC_PATH`, `AgentClient` type |
-| `src/mock.ts` | `MockAgentLayer`/`MockAgentRpcs`: full in-memory implementation with realistic data |
+| `packages/dev-harness` | Mock agent for UI tests; not part of the protocol package or the app bundle |
 | `test/rpc.test.ts` | In-process client tests through the real Effect RPC machinery |
 
 RPCs: `GetServiceInfo`, `GetHealth`, `ShutdownService`; `ListProjects`,
@@ -578,25 +580,25 @@ the contract; nobody imports another workstream's source.
 
 | Boundary | Contract |
 |---|---|
-| **A (shell + UI) ↔ B (service)** | `AgentRpcs` from `@ballast/agent-protocol`; `service.json` discovery; `/rpc` WebSocket; bearer token/session cookie. A uses `MockAgentLayer` until B answers `/health`. No direct imports from `apps/cli`. |
+| **A (shell + UI) ↔ B (service)** | `AgentRpcs` from `@ballast/agent-protocol`; `service.json` discovery; `/rpc` WebSocket; bearer token/session cookie. A uses the dev harness mock agent until B answers `/health`. No direct imports from `apps/cli`. |
 | **B (service) ↔ C (spawn/update)** | `ballast serve [--port 0] [--dev] [--supervised]`; `service.json` (apiVersion, version, pid, url, token, defaultProjectId) + `service.lock`; shutdown always exits 0; `GetServiceInfo`/`GetHealth`/`ShutdownService`; service stage layout below. C never changes service state files. |
 | **A (shell) ↔ C (spawn/update)** | Electron IPC: `service.status` (phase/running/version), `service.start`, `service.stop`, `service.restart`, `update.install`. UI Settings/tray call these; the renderer never spawns processes. |
 | **Stage layout** | `<userData>/service/<version>/{main.mjs,plan-worker.mjs,web/}`; the running stage is never overwritten; `service.json` lives in `<state>/ballast/`. |
 
-### A — `apps/desktop` (Electron) + `apps/web` (Solid UI) against `MockAgentLayer`
+### A — `apps/desktop` (Electron) + `apps/web` (Solid UI) against the dev harness mock agent
 
 Can start now; independent of the in-flight engine work.
 
 | Task | Notes | Gate |
 |---|---|---|
 | A1 Electron skeleton | Single instance, `--background`, window loads `BALLAST_UI_URL` (dev) or the discovered service URL; tray menu; update stub; fallback “Starting Ballast…” page; no product data. | — |
-| A2 UI scaffold | Solid + Vite; project switcher; Scripts, Projects, Connections, Cloud, Settings routes; `AgentClient` context; `WatchService` store; mock transport from `MockAgentLayer` in the browser/test harness. | A1 |
+| A2 UI scaffold | Solid + Vite; project switcher; Scripts, Projects, Connections, Cloud, Settings routes; `AgentClient` context; `WatchService` store; mock transport from the dev harness mock agent in the browser/test harness. | A1 |
 | A3 Full v1 screens | Projects add/remove; script manifest/params/consent/logs/events; connection fields/auth; cloud pairing; service Settings. Use the two-project mock. | A2 |
 | A4 Real transport switch | If `VITE_SERVICE_URL`/`?service=` is present use WS + token; otherwise mock. New-script “not started” state and enabled semantics tested against the mock. | A2 |
 | A5 Shell checks | Quit UI vs stop service menu items; service status IPC; update banner; tray notification for pending consent. | A1/C4 |
 | A6 Tests/stories | Component stories per screen against the mock; a Playwright smoke (or Electron test) that loads the UI with the mock and adds/removes a project. | A2–A4 |
 
-Acceptance: the whole UI works in a browser against `MockAgentLayer`; the packaged shell opens
+Acceptance: the whole UI works in a browser against the dev harness mock agent; the packaged shell opens
 that UI, and quitting the window leaves the service process alive.
 
 ### B — `ballast serve` real service in `apps/cli`
@@ -687,14 +689,3 @@ UI can be finished before the service is.
 | `pnpm test` (root) | all workspace tests passed, including 13 agent-protocol tests |
 | `du -sh .../OpenCode Beta.app` | 655 MB (Frameworks 276 MB, app.asar 203 MB, opencode-cli 174 MB) |
 | `ls -lh $(which node)` | 112 MB |
-| Rune browser engine sizes | `installer.rs`: 128 MB macOS, 142 MB Windows; CEF `156.4.0` |
-
-**What this change did not do:** no Electron or Rune app was built or run. The shell decision is
-based on the repos, the shipped OpenCode app and the OS API surface above. A1/C1 should start with a one-day packaging spike (unsigned app, tray, `ELECTRON_RUN_AS_NODE` service spawn,
-update feed) before the full shell work is planned as done.
-
-Files added by this decision:
-
-- `packages/agent-protocol/{package.json,tsconfig.json,src/*.ts,test/rpc.test.ts}`
-- `docs/decisions/0003-desktop-app-and-agent-service.md` (this file)
-- root `tsconfig.json` reference to `packages/agent-protocol` (append only)

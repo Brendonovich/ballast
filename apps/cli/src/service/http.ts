@@ -5,7 +5,7 @@ import * as Ref from "effect/Ref";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { AGENT_NAME, hostAllowed, originAllowed, tokenEquals } from "./config.ts";
+import { AGENT_NAME, hostAllowed, originAllowed, serviceOrigin, tokenEquals } from "./config.ts";
 import type { LifecycleService } from "./lifecycle.ts";
 import { fileExists } from "./fs.ts";
 
@@ -134,6 +134,8 @@ const staticResponse = (
 
 export interface HttpRoutesOptions {
   readonly token: string;
+  /** Interface the server bound; its origin is admitted in addition to loopback. */
+  readonly host: string;
   readonly dev: boolean;
   readonly devToken: string | undefined;
   /** Reverse-proxy origins whose hosts are accepted in Host and Origin (BALLAST_TRUSTED_ORIGINS). */
@@ -156,13 +158,16 @@ export const registerHttpRoutes = (
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const port = yield* Ref.get(options.port);
+        // Binding beyond loopback is an explicit opt-in: admit exactly the
+        // address that was bound, never whatever Host or Origin a client sends.
+        const trustedOrigins = [...options.trustedOrigins, serviceOrigin(options.host, port)];
         const host = request.headers["host"];
         if (
           !hostAllowed(
             Array.isArray(host) ? host[0] : host,
             port,
             options.dev,
-            options.trustedOrigins,
+            trustedOrigins,
           )
         ) {
           return forbidden();
@@ -173,7 +178,7 @@ export const registerHttpRoutes = (
             Array.isArray(origin) ? origin[0] : origin,
             port,
             options.dev,
-            options.trustedOrigins,
+            trustedOrigins,
           )
         ) {
           return forbidden();

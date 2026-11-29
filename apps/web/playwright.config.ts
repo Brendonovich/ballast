@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 /**
  * The e2e suite runs against the real Vite dev server and the in-browser
- * MockAgentLayer (real-service specs use the service started by globalSetup).
+ * real service started by globalSetup.
  */
 export default defineConfig({
   testDir: "./e2e",

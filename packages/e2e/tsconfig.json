@@ -37,7 +37,7 @@
       "path": "../integration-sdk"
     },
     {
-      "path": "../integrations/fake"
+      "path": "../dev-harness/integration"
     },
     {
       "path": "../integrations/obs"

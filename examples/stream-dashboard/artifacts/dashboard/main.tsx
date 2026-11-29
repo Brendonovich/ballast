@@ -52,7 +52,7 @@ export default createArtifact(DashboardApi, (client, root) => {
           <header>
             <div>
               <h1>Stream dashboard</h1>
-              <p>Fake chat history is queried and watched over RPC; ticks drive the scene counter.</p>
+              <p>Harness chat history is queried and watched over RPC; ticks drive the scene counter.</p>
             </div>
             <button type="button" onClick={() => void reset()}>
               Reset counters

@@ -181,6 +181,16 @@ export const discoveryCandidates = (
   return candidates;
 };
 
+/** Any http(s) URL; a service registration file is written by the service itself. */
+export const isServiceUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 export const isLoopbackUrl = (value: string): boolean => {
   try {
     const url = new URL(value);

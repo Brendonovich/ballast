@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listIntegrationPackages, resolvePackageImport } from "@ballast/integration-sdk";
 import * as Effect from "effect/Effect";
@@ -634,7 +635,11 @@ const ensureConfigs = async (
   projectRoot: string,
   resolveDir: string | undefined,
 ): Promise<ProjectConfigs> => {
+  const configuredRoots = (process.env["BALLAST_INTEGRATION_PATH"] ?? "")
+    .split(delimiter)
+    .filter((entry) => entry !== "");
   const integrations = await listIntegrationPackages([
+    ...configuredRoots,
     ...(resolveDir === undefined ? [] : [path.join(resolveDir, "integrations")]),
     fileURLToPath(new URL("../../../packages/integrations", import.meta.url)),
   ]);

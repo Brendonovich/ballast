@@ -8,26 +8,26 @@ const manifest = (overrides: Partial<Manifest> = {}): Manifest => ({
 });
 
 const tickTopic = {
-  integration: "fake",
+  integration: "harness",
   slot: "main",
-  topic: "fake/tick",
+  topic: "harness/tick",
   name: "tick",
-  scopes: ["fake:read"],
+  scopes: ["harness:read"],
   onStale: "drop",
   maxAgeMs: 60_000,
 } as const;
 
 const echoRequest = {
-  integration: "fake",
+  integration: "harness",
   slot: "main",
-  request: "fake/echo",
-  scopes: ["fake:write"],
+  request: "harness/echo",
+  scopes: ["harness:write"],
 } as const;
 
 describe("diff", () => {
   it("reports no changes for identical manifests", () => {
     const previous = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       topics: [tickTopic],
       requests: [echoRequest],
     });
@@ -41,10 +41,10 @@ describe("diff", () => {
 
   it("requires consent when a topic brings a new scope", () => {
     const previous = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
     });
     const next = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       topics: [tickTopic],
     });
 
@@ -52,16 +52,16 @@ describe("diff", () => {
 
     expect(result.requiresConsent).toBe(true);
     expect(result.topics.added).toEqual([tickTopic]);
-    expect(result.scopes.added).toEqual(["fake:read"]);
+    expect(result.scopes.added).toEqual(["harness:read"]);
   });
 
   it("requires consent when an existing topic gains a scope", () => {
     const previous = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       topics: [{ ...tickTopic, scopes: [] }],
     });
     const next = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       topics: [tickTopic],
     });
 
@@ -69,19 +69,19 @@ describe("diff", () => {
 
     expect(result.requiresConsent).toBe(true);
     expect(result.topics.added).toEqual([]);
-    expect(result.scopes.added).toEqual(["fake:read"]);
+    expect(result.scopes.added).toEqual(["harness:read"]);
   });
 
   it("does not require consent for a topic whose scope is already granted", () => {
     const previous = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       requests: [echoRequest],
-      topics: [{ ...tickTopic, topic: "fake/other" }],
+      topics: [{ ...tickTopic, topic: "harness/other" }],
     });
     const next = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       requests: [echoRequest],
-      topics: [{ ...tickTopic, topic: "fake/other" }, tickTopic],
+      topics: [{ ...tickTopic, topic: "harness/other" }, tickTopic],
     });
 
     const result = diff(previous, next);
@@ -107,12 +107,12 @@ describe("diff", () => {
 
   it("reports removals without requiring consent", () => {
     const previous = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       topics: [tickTopic],
       requests: [echoRequest],
     });
     const next = manifest({
-      connections: [{ integration: "fake", slot: "main", location: "local" }],
+      connections: [{ integration: "harness", slot: "main", location: "local" }],
       requests: [echoRequest],
     });
 
@@ -120,7 +120,7 @@ describe("diff", () => {
 
     expect(result.requiresConsent).toBe(false);
     expect(result.topics.removed).toEqual([tickTopic]);
-    expect(result.scopes.removed).toEqual(["fake:read"]);
+    expect(result.scopes.removed).toEqual(["harness:read"]);
   });
 
   it("diffs timers without requiring consent", () => {
@@ -173,7 +173,7 @@ describe("diff", () => {
       runs: [{ name: "loop" }],
     });
     const next = manifest({
-      topics: [{ ...tickTopic, scopes: ["fake:read", "fake:extra"] }],
+      topics: [{ ...tickTopic, scopes: ["harness:read", "harness:extra"] }],
       timers: [
         {
           name: "cooldown",

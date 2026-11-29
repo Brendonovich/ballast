@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import * as OBS from "@ballast/module-obs";
 import * as Twitch from "@ballast/module-twitch";
 import * as Effect from "effect/Effect";
@@ -9,16 +9,16 @@ import * as Effect from "effect/Effect";
  * invalid and must stay a type error.
  */
 export const topicConnectionTypes = Effect.gen(function* () {
-  const fake = yield* Fake.Connection("main");
+  const harness = yield* Harness.Connection("main");
   const obs = yield* OBS.Connection("main");
 
-  yield* Fake.Tick.subscribe("tick", fake, (tick) => Effect.log(String(tick.n)));
+  yield* Harness.Tick.subscribe("tick", harness, (tick) => Effect.log(String(tick.n)));
   yield* OBS.CurrentProgramSceneChanged.subscribe("scene-changed", obs, (event) =>
     Effect.log(event.sceneName),
   );
 
-  // @ts-expect-error an OBS topic requires an OBS connection, not a Fake one
-  yield* OBS.CurrentProgramSceneChanged.subscribe("wrong", fake, (event) =>
+  // @ts-expect-error an OBS topic requires an OBS connection, not a Harness one
+  yield* OBS.CurrentProgramSceneChanged.subscribe("wrong", harness, (event) =>
     Effect.log(event.sceneName),
   );
 
@@ -26,8 +26,8 @@ export const topicConnectionTypes = Effect.gen(function* () {
   yield* Twitch.ChannelPointsRedemption.subscribe("redemption", broadcaster, (event) =>
     Effect.log(event.reward.title),
   );
-  // @ts-expect-error a Twitch topic requires a Twitch connection, not a Fake one
-  yield* Twitch.ChannelPointsRedemption.subscribe("wrong", fake, (event) =>
+  // @ts-expect-error a Twitch topic requires a Twitch connection, not a Harness one
+  yield* Twitch.ChannelPointsRedemption.subscribe("wrong", harness, (event) =>
     Effect.log(event.reward.title),
   );
 

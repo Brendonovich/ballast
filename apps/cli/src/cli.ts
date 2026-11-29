@@ -29,13 +29,16 @@ import {
 import type { RunningService } from "./service/background.ts";
 import {
   readEnvironment,
+  readServiceConfig,
   resolveServeOptions,
   resolveServiceDirectories,
   resolveServiceVersion,
   resolveStateDir,
+  saveServiceConfig,
+  serviceConfigPath,
   serviceJsonPath,
 } from "./service/config.ts";
-import type { Environment, ServiceRegistration } from "./service/config.ts";
+import type { Environment, ServiceConfigUpdate, ServiceRegistration } from "./service/config.ts";
 import { runServe } from "./service/server.ts";
 import { parseAssignment } from "./connection-config.ts";
 import type { ConnectionOptions } from "./connection-config.ts";
@@ -217,7 +220,12 @@ const serve = Command.make(
   "serve",
   {
     port: Flag.Int("port").pipe(
-      Flag.withDescription("Port to listen on (0 picks a free port)"),
+      Flag.withDescription("Port to listen on; overrides the saved config (0 picks a free port)"),
+      Flag.optional,
+    ),
+    host: Flag.String("host").pipe(
+      Flag.withDescription("Interface to bind; overrides the saved config (default 127.0.0.1)"),
+      Flag.withMetavar("host"),
       Flag.optional,
     ),
     dev: Flag.Boolean("dev").pipe(
@@ -262,6 +270,7 @@ const serve = Command.make(
     Effect.gen(function* () {
       const options = yield* resolveServeOptions({
         ...(valueOf(input.port) === undefined ? {} : { port: valueOf(input.port) }),
+        ...(valueOf(input.host) === undefined ? {} : { host: valueOf(input.host) }),
         dev: input.dev,
         supervised: input.supervised,
         ...(valueOf(input.stateDir) === undefined ? {} : { stateDir: valueOf(input.stateDir) }),
@@ -931,11 +940,57 @@ const ServiceDirFlags = {
   ),
 } as const;
 
+const ServiceConfigFlags = {
+  host: Flag.String("host").pipe(
+    Flag.withDescription("Bind this interface (saved, used when no flag or env overrides it)"),
+    Flag.optional,
+  ),
+  port: Flag.Int("port").pipe(
+    Flag.withDescription("Listen on this port (saved; 0 picks a free port)"),
+    Flag.optional,
+  ),
+  reset: Flag.Boolean("reset").pipe(
+    Flag.withDescription("Remove the saved host and port"),
+    Flag.withDefault(false),
+  ),
+} as const;
+
+const ServiceStartFlags = { ...ServiceDirFlags, ...ServiceConfigFlags } as const;
+
+/** Persist --host/--port for start/restart; config on disk is read by `serve`. */
+const saveConfigFlags = (
+  stateDir: string,
+  input: {
+    readonly host?: Option.Option<string> | undefined;
+    readonly port?: Option.Option<number> | undefined;
+    readonly reset?: boolean | undefined;
+  },
+): Effect.Effect<boolean, Error, CliServices> =>
+  Effect.gen(function* () {
+    const host = input.host === undefined ? undefined : valueOf(input.host);
+    const port = input.port === undefined ? undefined : valueOf(input.port);
+    if (host === undefined && port === undefined && input.reset !== true) return false;
+    const path = yield* Path.Path;
+    const update: ServiceConfigUpdate = {
+      ...(host === undefined ? {} : { host }),
+      ...(port === undefined ? {} : { port }),
+      ...(input.reset === true ? { reset: true } : {}),
+    };
+    yield* saveServiceConfig(stateDir, update).pipe(
+      Effect.mapError((error) => new Error(formatError(error))),
+    );
+    console.log("saved service config " + serviceConfigPath(path, stateDir));
+    return true;
+  });
+
 const serviceAction = (
   sub: "start" | "stop" | "restart" | "status",
   input: {
     readonly stateDir: Option.Option<string>;
     readonly dataDir: Option.Option<string>;
+    readonly host?: Option.Option<string> | undefined;
+    readonly port?: Option.Option<number> | undefined;
+    readonly reset?: boolean | undefined;
   },
 ): Effect.Effect<void, Error, CliServices> =>
   Effect.gen(function* () {
@@ -948,6 +1003,10 @@ const serviceAction = (
       ...(stateArg === undefined ? {} : { BALLAST_STATE_DIR: path.resolve(stateArg) }),
       ...(dataArg === undefined ? {} : { BALLAST_DATA_DIR: path.resolve(dataArg) }),
     };
+    const saved =
+      sub === "start" || sub === "restart"
+        ? yield* saveConfigFlags(resolveStateDir(path, env), input)
+        : false;
     const describe = (registration: ServiceRegistration): string =>
       `Ballast ${registration.version} pid ${registration.pid} at ${registration.url}`;
     const describeTarget = (service: RunningService): string =>
@@ -971,6 +1030,7 @@ const serviceAction = (
       const target = yield* requireOne();
       if (target !== undefined) {
         console.log("already running: " + describeTarget(target));
+        if (saved) console.log("run `ballast service restart` to apply the saved settings");
         return;
       }
       console.log("starting service (service.json " + serviceJsonPath(path, resolveStateDir(path, env)) + ")");
@@ -1011,13 +1071,59 @@ const serviceAction = (
     }
   }).pipe(Effect.mapError((error) => new Error(formatError(error))));
 
+const serviceConfigShow = Command.make(
+  "config",
+  { ...ServiceDirFlags, ...ServiceConfigFlags },
+  (input) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const base = yield* readEnvironment(serviceEnvironmentKeys);
+      const stateArg = valueOf(input.stateDir);
+      const dataArg = valueOf(input.dataDir);
+      const env: Environment = {
+        ...base,
+        ...(stateArg === undefined ? {} : { BALLAST_STATE_DIR: path.resolve(stateArg) }),
+        ...(dataArg === undefined ? {} : { BALLAST_DATA_DIR: path.resolve(dataArg) }),
+      };
+      const stateDir = resolveStateDir(path, env);
+      const file = serviceConfigPath(path, stateDir);
+      const host = valueOf(input.host);
+      const port = valueOf(input.port);
+      const writing = input.reset || host !== undefined || port !== undefined;
+      const saved = writing
+        ? yield* saveServiceConfig(stateDir, {
+            ...(host === undefined ? {} : { host }),
+            ...(port === undefined ? {} : { port }),
+            ...(input.reset ? { reset: true } : {}),
+          })
+        : yield* readServiceConfig(stateDir);
+      console.log((writing ? "saved " : "config ") + file);
+      console.log(
+        "host " +
+          (saved.host === undefined ? "127.0.0.1 (default)" : saved.host) +
+          (env["BALLAST_SERVICE_HOST"] === undefined
+            ? ""
+            : " (BALLAST_SERVICE_HOST=" + env["BALLAST_SERVICE_HOST"] + " overrides)"),
+      );
+      console.log(
+        "port " +
+          (saved.port === undefined ? "0 (default, a free port)" : String(saved.port)) +
+          (env["BALLAST_SERVICE_PORT"] === undefined
+            ? ""
+            : " (BALLAST_SERVICE_PORT=" + env["BALLAST_SERVICE_PORT"] + " overrides)"),
+      );
+      if (writing) console.log("run `ballast service restart` to apply");
+    }).pipe(Effect.mapError((error) => new Error(formatError(error)))),
+);
+
 const service = Command.make("service", {}).pipe(
   Command.withDescription("Manage the background service"),
   Command.withSubcommands([
-    Command.make("start", ServiceDirFlags, (input) => serviceAction("start", input)),
+    Command.make("start", ServiceStartFlags, (input) => serviceAction("start", input)),
     Command.make("stop", ServiceDirFlags, (input) => serviceAction("stop", input)),
-    Command.make("restart", ServiceDirFlags, (input) => serviceAction("restart", input)),
+    Command.make("restart", ServiceStartFlags, (input) => serviceAction("restart", input)),
     Command.make("status", ServiceDirFlags, (input) => serviceAction("status", input)),
+    serviceConfigShow,
   ]),
 );
 

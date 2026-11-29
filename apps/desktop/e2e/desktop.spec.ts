@@ -8,7 +8,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = path.resolve(desktopRoot, "..", "..");
-const agentRoot = path.join(repoRoot, "apps", "agent");
+const agentRoot = path.join(repoRoot, "apps", "cli");
 const electronPath = createRequire(import.meta.url)("electron") as string;
 const cliPath = path.join(agentRoot, "src", "bin.ts");
 
@@ -229,21 +229,21 @@ const readHealth = async (url: string): Promise<HealthPayload | undefined> => {
 };
 
 const tickScript = `import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect } from "effect";
 
 export const title = "E2E Tick";
 
 export default Effect.gen(function* () {
   const prefix = yield* Ballast.Param.string("prefix", { title: "Prefix", default: ">" });
-  const fake = yield* Fake.Connection("main");
+  const harness = yield* Harness.Connection("main");
   yield* Ballast.Artifact("dashboard", {
     title: "Stream dashboard",
     entry: "./artifacts/dashboard/main.ts",
   });
-  yield* Fake.Tick.subscribe("tick", fake, (tick) =>
+  yield* Harness.Tick.subscribe("tick", harness, (tick) =>
     Effect.gen(function* () {
-      const { text } = yield* fake.echo({ text: \`\${yield* prefix} tick \${tick.n}\` });
+      const { text } = yield* harness.echo({ text: \`\${yield* prefix} tick \${tick.n}\` });
       yield* Effect.log(text);
     }),
   );
@@ -273,6 +273,10 @@ test("real service + Electron UI survives quitting the window", async () => {
     BALLAST_DATA_DIR: dataDir,
     BALLAST_ARTIFACT_PORT: "0",
     BALLAST_LOG_DIR: logDir,
+    BALLAST_INTEGRATION_PATH: [
+      path.join(repoRoot, "packages", "integrations"),
+      path.join(repoRoot, "packages", "dev-harness"),
+    ].join(":"),
     BALLAST_SERVICE_BUILD_DIR: path.join(agentRoot, "dist-service"),
     BALLAST_START_TIMEOUT_MS: "30000",
   };
@@ -315,12 +319,12 @@ test("real service + Electron UI survives quitting the window", async () => {
       [thirdProject, tickScript.replace("E2E Tick", "E2E Third")],
     ] as const) {
       await mkdir(path.join(directory, "node_modules", "@ballast"), { recursive: true });
-      for (const pkg of ["core", "fake"]) {
-        await symlink(
-          path.join(agentRoot, "node_modules", "@ballast", pkg),
-          path.join(directory, "node_modules", "@ballast", pkg),
-          "dir",
-        );
+      for (const pkg of ["core", "harness"]) {
+        const source =
+          pkg === "harness"
+            ? path.join(repoRoot, "packages", "dev-harness", "integration")
+            : path.join(agentRoot, "node_modules", "@ballast", pkg);
+        await symlink(source, path.join(directory, "node_modules", "@ballast", pkg), "dir");
       }
       await symlink(
         path.join(agentRoot, "node_modules", "effect"),
@@ -378,7 +382,7 @@ test("real service + Electron UI survives quitting the window", async () => {
       addedThird.stdout,
     ).summary.id;
 
-    const configured = await runCli(["connections", "configure", "fake/main"], env);
+    const configured = await runCli(["connections", "configure", "harness/main"], env);
     expect(configured.code, configured.stderr).toBe(0);
 
     const started = await runCli(["projects", "start", projectId], env);

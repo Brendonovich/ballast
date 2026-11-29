@@ -1,11 +1,11 @@
 import * as Ballast from "@ballast/core";
-import * as Fake from "@ballast/fake";
+import * as Harness from "@ballast/harness";
 import { Effect, Schema } from "effect";
 
 const CooldownEnded = Schema.Struct({ user: Schema.String });
 
 export default Effect.gen(function* () {
-  const fake = yield* Fake.Connection("main");
+  const harness = yield* Harness.Connection("main");
 
   const cooldown = yield* Ballast.Timer.subscribe(
     "cooldown",
@@ -23,7 +23,7 @@ export default Effect.gen(function* () {
     },
   );
 
-  yield* Fake.Tick.subscribe("tick", fake, (tick) =>
+  yield* Harness.Tick.subscribe("tick", harness, (tick) =>
     Effect.gen(function* () {
       const user = `tick-${tick.n}`;
       // The key is idempotent: a new tick replaces the pending cooldown instead

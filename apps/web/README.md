@@ -13,7 +13,7 @@ It is a pure client of `@ballast/agent-protocol` and `@ballast/desktop/bridge`
 | Vite | `8.3.8` | Dev server + small build, `base: "./"`. |
 | Tailwind CSS | `4.3.5` | Layout utilities only; colour, type and elevation come from OpenCode tokens. |
 | highlight.js | `11.12.0` | Core + TypeScript/JSON grammars for the Source pane. |
-| Vitest / Playwright | workspace / `1.65.1` | Store/client tests, mock UI smoke, real-service smoke, screenshots. |
+| Vitest / Playwright | workspace / `1.65.1` | Store/client tests and real-service smoke journeys. |
 
 ## Theme
 
@@ -143,16 +143,15 @@ bundled at runtime.
 
 ## Data layer
 
-`src/agent/client.ts` builds one Effect `ManagedRuntime`:
+`src/agent/client.ts` builds one Effect `ManagedRuntime` over a WebSocket:
+`RpcClient.make(AgentRpcs)` using `RpcClient.layerProtocolSocket` +
+`Socket.layerWebSocket("/rpc")`.
 
-- **Mock** (default in Vite dev): `RpcTest.makeClient(AgentRpcs)` + `MockAgentLayer`.
-- **WebSocket**: `RpcClient.make(AgentRpcs)` over `RpcClient.layerProtocolSocket` +
-  `Socket.layerWebSocket("/rpc")`.
-
-Transport selection: `?service=<url>&token=<token>`, then `VITE_SERVICE_URL`/`VITE_SERVICE_TOKEN`,
-then the mock. When the service itself serves a **production build**, there is no query parameter;
-the UI probes same-origin `/health` and uses a same-origin WebSocket with the session cookie. Vite
-dev never probes, so mock mode stays quiet.
+Transport selection: `?service=<url>&token=<token>`, then `VITE_SERVICE_URL`/`VITE_SERVICE_TOKEN`.
+When the service itself serves a **production build**, there is no query parameter; the UI probes
+same-origin `/health` and uses a same-origin WebSocket with the session cookie. Without a
+configured service the page reports an unavailable transport; it never substitutes an in-process
+agent.
 
 `src/state/store.ts` keeps one `WatchService` subscription and one `StreamLogs` subscription
 (started after the snapshot). Project details are cached per id and refreshed on
@@ -171,10 +170,10 @@ The web app uses **no legacy script RPC**. `ListScripts`, `GetScript`, `GetScrip
 
 ```sh
 pnpm dev                              # desktop + Vite HMR against the real service
-pnpm --filter @ballast/web dev          # standalone mock UI at http://localhost:5173
+pnpm --filter @ballast/web dev          # Vite UI; add ?service=...&token=... for a live agent
 pnpm --filter @ballast/web typecheck
 pnpm --filter @ballast/web test         # Vitest: store, transport, formatting
-pnpm --filter @ballast/web test:e2e     # builds dist, then Playwright (mock + real service)
+pnpm --filter @ballast/web test:e2e     # builds dist, then Playwright against a real service
 pnpm --filter @ballast/web build        # -> apps/web/dist
 ```
 
@@ -183,12 +182,9 @@ Point dev at a live agent with `VITE_SERVICE_URL`/`VITE_SERVICE_TOKEN`, or open
 `--dev`.
 
 `test:e2e` uses `e2e/global-setup.ts` to spawn the real service with temp state/data dirs,
-`BALLAST_PROJECTS_DIR`, and `BALLAST_WEB_DIR=apps/web/dist`. It starts a VTube Studio fixture
-(`e2e/vts-fixture-server.ts`) that leaves AuthenticationToken pending, creates VTube Studio and
-Keyboard connection instances through the service RPC, and records their ids plus the approval
-states. The real-service spec creates projects through the UI; no fixture project is pre-added.
-Teardown calls `/shutdown`, stops the VTS fixture, and removes the temp dirs. The mock specs run
-against Vite.
+`BALLAST_PROJECTS_DIR`, and `BALLAST_WEB_DIR=apps/web/dist`. It records the service URL/token;
+the spec creates projects through the UI and no fixture project is pre-added. Teardown calls
+`/shutdown` and removes the temp dirs.
 
 ### Serving contract for the agent service
 
@@ -206,13 +202,9 @@ against Vite.
 Tests follow the policy in the root `AGENTS.md`: unit tests that pin down specific invariants, plus
 full-flow Playwright journeys. No presentation, layout or copy tests.
 
-- `src/state/store.test.ts` — store against `MockAgentLayer`: rejected actions, changes from other clients.
-- `src/agent/client.test.ts` — transport resolution: mock default, query/env precedence, ws/wss, invalid URLs.
+- `src/state/store.test.ts` — store against the dev harness: rejected actions, changes from other clients.
+- `src/agent/client.test.ts` — transport resolution: query/env precedence, ws/wss, invalid URLs.
 - `src/lib/routes.test.ts` — route encoding round-trips.
-- `e2e/workspace.spec.ts` — mock: tabs, topic events, View mode, Open in.
-- `e2e/bridge.spec.ts` — fake `window.ballast`: service actions and window routing through the bridge.
-- `e2e/health.spec.ts` — each project issue leads to where it can be seen or fixed.
-- `e2e/onboarding.spec.ts` — creator and consumer onboarding journeys (writes `screenshots/onboarding-*.png`).
 - `e2e/real-service.spec.ts` — real service: connection instances, bindings, workers, artifacts,
   logs, failed changes and topic events.
 

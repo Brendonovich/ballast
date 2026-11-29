@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { hostname } from "node:os";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
@@ -43,6 +44,12 @@ export const defaultCloudUrl = "https://ballast-cloud-dev-brendonovich.brendonov
 
 export interface ServeOptions {
   readonly port: number;
+  /**
+   * Interface the HTTP server binds. Loopback unless the operator explicitly
+   * exposes the service (BALLAST_SERVICE_HOST / --host); the Host and Origin
+   * checks then admit exactly that address.
+   */
+  readonly host: string;
   readonly dev: boolean;
   readonly supervised: boolean;
   readonly stateDir: string;
@@ -63,6 +70,17 @@ export interface ServeOptions {
 export class ServeConfigError extends Data.TaggedError("ServeConfigError")<{
   readonly message: string;
 }> {}
+
+const parseHost = (raw: string, source: string): string => {
+  const host = raw.trim();
+  const name = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+  if (host.length === 0 || host.length > 253 || (isIP(host) === 0 && !name.test(host))) {
+    throw new ServeConfigError({
+      message: `${source} needs a host such as 127.0.0.1 or 100.88.38.104, not "${raw}"`,
+    });
+  }
+  return host;
+};
 
 const parsePort = (raw: string): number => {
   const port = Number(raw);
@@ -167,6 +185,8 @@ export const resolveWebDir = (
 export interface ServeOptionsInput {
   /** Explicit --port, already parsed as an integer. */
   readonly port?: number | undefined;
+  /** Explicit --host interface to bind. */
+  readonly host?: string | undefined;
   readonly dev?: boolean | undefined;
   readonly supervised?: boolean | undefined;
   readonly stateDir?: string | undefined;
@@ -198,6 +218,7 @@ export const resolveServeOptions = (
       "BALLAST_CLOUD_URL",
       "BALLAST_SHARE_SERVER",
       "BALLAST_SERVICE_PORT",
+      "BALLAST_SERVICE_HOST",
       "BALLAST_TRUSTED_ORIGINS",
       "XDG_STATE_HOME",
       "XDG_DATA_HOME",
@@ -205,12 +226,25 @@ export const resolveServeOptions = (
       "HOME",
     ]);
 
+    const stateDir =
+      input.stateDir === undefined
+        ? resolveStateDir(path, env)
+        : path.resolve(input.stateDir);
+    // Explicit flag, then environment, then the saved service config; a fresh
+    // install with neither stays on a random loopback port.
+    const saved = yield* readServiceConfig(stateDir);
     const port =
       input.port === undefined
         ? env["BALLAST_SERVICE_PORT"] === undefined
-          ? 0
+          ? (saved.port ?? 0)
           : parsePort(env["BALLAST_SERVICE_PORT"])
         : parsePort(String(input.port));
+    const host =
+      input.host === undefined
+        ? env["BALLAST_SERVICE_HOST"] === undefined
+          ? (saved.host ?? "127.0.0.1")
+          : parseHost(env["BALLAST_SERVICE_HOST"], "BALLAST_SERVICE_HOST")
+        : parseHost(input.host, "--host");
     const trustedOrigins = (env["BALLAST_TRUSTED_ORIGINS"] ?? "")
       .split(",")
       .map((value) => value.trim())
@@ -226,12 +260,10 @@ export const resolveServeOptions = (
 
     return {
       port,
+      host,
       dev: input.dev ?? false,
       supervised: input.supervised ?? false,
-      stateDir:
-        input.stateDir === undefined
-          ? resolveStateDir(path, env)
-          : path.resolve(input.stateDir),
+      stateDir,
       dataDir:
         input.dataDir === undefined
           ? resolveDataDir(path, env)
@@ -278,6 +310,94 @@ export const serviceJsonPath = (path: Path.Path, stateDir: string): string =>
   path.join(stateDir, "service.json");
 export const serviceLockPath = (path: Path.Path, stateDir: string): string =>
   path.join(stateDir, "service.lock");
+
+/**
+ * Persisted `ballast service config` settings, in the state directory next to
+ * service.json. Only values the operator set are stored; everything else keeps
+ * its default. Removed on reset, never on service shutdown.
+ */
+export interface ServiceConfig {
+  readonly schemaVersion: 1;
+  readonly host?: string;
+  readonly port?: number;
+}
+
+export interface ServiceConfigUpdate {
+  readonly host?: string | undefined;
+  readonly port?: number | undefined;
+  /** Start from an empty config, then apply host/port. */
+  readonly reset?: boolean | undefined;
+}
+
+export const serviceConfigPath = (path: Path.Path, stateDir: string): string =>
+  path.join(stateDir, "service-config.json");
+
+/** Missing file means "no saved settings"; a malformed one names itself. */
+export const readServiceConfig = (
+  stateDir: string,
+): Effect.Effect<ServiceConfig, ServeConfigError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const file = serviceConfigPath(path, stateDir);
+    const value = yield* readJson(file).pipe(
+      Effect.mapError((cause) => new ServeConfigError({ message: cause.message })),
+    );
+    if (value === undefined) return { schemaVersion: 1 };
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return yield* Effect.fail(
+        new ServeConfigError({ message: `${file} must contain a JSON object` }),
+      );
+    }
+    const record = value as Record<string, unknown>;
+    const host = record["host"];
+    const port = record["port"];
+    if (host !== undefined && typeof host !== "string") {
+      return yield* Effect.fail(
+        new ServeConfigError({ message: `${file}: "host" must be a string` }),
+      );
+    }
+    if (port !== undefined && typeof port !== "number") {
+      return yield* Effect.fail(
+        new ServeConfigError({ message: `${file}: "port" must be a number` }),
+      );
+    }
+    return {
+      schemaVersion: 1,
+      ...(typeof host === "string" ? { host: parseHost(host, file) } : {}),
+      ...(typeof port === "number" ? { port: parsePort(String(port)) } : {}),
+    };
+  });
+
+/** Merge host/port into the saved config; `reset` drops everything first. */
+export const saveServiceConfig = (
+  stateDir: string,
+  update: ServiceConfigUpdate,
+): Effect.Effect<
+  ServiceConfig,
+  ServeConfigError,
+  SecureRandom.SecureRandom | FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const current = update.reset ? { schemaVersion: 1 as const } : yield* readServiceConfig(stateDir);
+    const host = update.host === undefined ? current.host : parseHost(update.host, "--host");
+    const port =
+      update.port === undefined ? current.port : parsePort(String(update.port));
+    const next: ServiceConfig = {
+      schemaVersion: 1,
+      ...(host === undefined ? {} : { host }),
+      ...(port === undefined ? {} : { port }),
+    };
+    yield* writeJsonAtomic(serviceConfigPath(path, stateDir), next, 0o600).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ServeConfigError({
+            message: `Could not write the service config: ${cause.message}`,
+          }),
+      ),
+    );
+    return next;
+  });
 
 export const makeServiceToken = (): Effect.Effect<string, never, SecureRandom.SecureRandom> =>
   Effect.gen(function* () {
@@ -495,6 +615,23 @@ export const parseTrustedOrigin = (raw: string, source: string): string => {
 
 const trustedHosts = (origins: ReadonlyArray<string>): ReadonlyArray<string> =>
   origins.map((origin) => new URL(origin).host);
+
+/** Bare IPv6 literals take brackets in a host header or URL. */
+const formattedHost = (host: string): string => (isIP(host) === 6 ? `[${host}]` : host);
+
+const wildcardHosts = new Set(["0.0.0.0", "::", "[::]"]);
+
+/** The address a local client can use; a wildcard bind advertises loopback. */
+export const serviceHost = (host: string): string =>
+  wildcardHosts.has(host) ? "127.0.0.1" : host;
+
+/** `http://host:port` as a browser spells the bound interface (default port omitted). */
+export const serviceOrigin = (host: string, port: number): string =>
+  "http://" + formattedHost(host) + (port === 80 ? "" : `:${port}`);
+
+/** The URL written to service.json for local clients. */
+export const serviceUrl = (host: string, port: number): string =>
+  serviceOrigin(serviceHost(host), port);
 
 export const hostAllowed = (
   host: string | undefined,

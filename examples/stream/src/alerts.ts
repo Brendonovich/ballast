@@ -1,19 +1,19 @@
 import * as Ballast from "@ballast/core";
 import { Effect, Schema } from "effect";
 
-const Tick = Ballast.Topic<{ n: number }, "fake">({
-  integration: "fake",
-  topic: "fake/tick",
-  scopes: ["fake:read"],
+const Tick = Ballast.Topic<{ n: number }, "harness">({
+  integration: "harness",
+  topic: "harness/tick",
+  scopes: ["harness:read"],
 });
 
-const Chat = Ballast.Topic<{ text: string }, "fake">({
-  integration: "fake",
-  topic: "fake/chat",
-  scopes: ["fake:chat"],
+const Chat = Ballast.Topic<{ text: string }, "harness">({
+  integration: "harness",
+  topic: "harness/chat",
+  scopes: ["harness:chat"],
 });
 
-export const startAlerts = (connection: Ballast.ConnectionRef<"fake">) =>
+export const startAlerts = (connection: Ballast.ConnectionRef<"harness">) =>
   Effect.gen(function* () {
     const prefixParam = yield* Ballast.Param.string("prefix", {
       title: "Prefix",

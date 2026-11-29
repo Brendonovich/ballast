@@ -8,7 +8,6 @@ import { connectionRequestError } from "@ballast/core";
 import type { DriverInstance, DriverPatch, IntegrationDriver } from "@ballast/integration-sdk";
 import type { ConnectionStatus } from "@ballast/agent-protocol";
 import { Driver as KeyboardDriver, layer as keyboardLayer } from "./driver/index.ts";
-import { devKeyboardLayer } from "./driver/dev.ts";
 import type { DriverStatus } from "./driver/driver.ts";
 import type { DriverTopic } from "./driver/driver.ts";
 
@@ -59,10 +58,7 @@ export const drivers: Readonly<Record<string, IntegrationDriver>> = {
   keyboard: {
     start: (input, host) =>
       Effect.gen(function* () {
-        const devInput = yield* host.env(["BALLAST_DEV_FAKE_INPUT"]);
-        const built = yield* Layer.build(
-          devInput["BALLAST_DEV_FAKE_INPUT"] === "1" ? devKeyboardLayer : keyboardLayer,
-        );
+        const built = yield* Layer.build(keyboardLayer);
         const driver = Context.get(built, KeyboardDriver);
         const topics: ReadonlyArray<DriverTopic> = input.scripts.flatMap((script) =>
           script.manifest.topics

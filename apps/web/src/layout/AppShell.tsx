@@ -339,7 +339,7 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
                   <StatusDot tone={serviceTone()} pulse={reconnecting()} />
                   <span>{reconnecting() ? "Reconnecting" : "Connected"}</span>
                   <span class="ml-auto truncate font-mono" title={store.transport.note}>
-                    {store.transport.kind === "mock" ? "mock" : store.transport.label}
+                    {store.transport.label}
                   </span>
                 </div>
                 <Show when={store.info()}>
@@ -463,12 +463,11 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
 
 const ConnectionFailed = (): JSX.Element => {
   const store = useAgent();
-  const mockHref = `${window.location.pathname}${window.location.hash}`;
   return (
     <div class="py-20 text-center" data-testid="agent-unavailable">
       <p class="text-[13px] font-medium text-strong">Can't reach the Ballast agent</p>
       <p class="mx-auto mt-1 max-w-sm text-[12px] text-muted">
-        Trying to connect to {store.transport.label}. Start the service or open mock mode.
+        Trying to connect to {store.transport.label}. Start the service and try again.
       </p>
       <Show when={store.transport.rpcUrl}>
         <p class="mx-auto mt-3 max-w-md break-all font-mono text-[10px] text-faint">
@@ -479,12 +478,6 @@ const ConnectionFailed = (): JSX.Element => {
         <Button size="normal" variant="neutral" onClick={() => void store.refresh()}>
           Retry
         </Button>
-        <a
-          href={mockHref}
-          class="inline-flex h-7 items-center rounded-md border border-edge-strong px-2.5 text-[13px] text-body hover:bg-hover"
-        >
-          Open mock mode
-        </a>
       </div>
     </div>
   );

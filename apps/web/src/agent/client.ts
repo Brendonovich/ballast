@@ -1,17 +1,11 @@
-import {
-  AGENT_RPC_PATH,
-  AgentRpcs,
-  makeMockAgentLayer,
-} from "@ballast/agent-protocol";
-import { demoIntegrations } from "./demo-integrations.ts";
-import { testOnboarding } from "../lib/onboarding.ts";
+import { AGENT_RPC_PATH, AgentRpcs } from "@ballast/agent-protocol";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import { RpcClient, RpcSerialization, RpcTest } from "effect/rpc";
+import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
@@ -20,29 +14,13 @@ import * as Socket from "effect/socket/Socket";
  * transports below produce the same `AgentClient`; the store never knows which
  * one is active.
  */
-/**
- * The protocol's client shape, widened with the transport error the WebSocket
- * client can add. The in-browser mock never produces it, but both transports
- * satisfy this type.
- */
+/** The protocol's client shape, widened with the WebSocket transport error. */
 export type WebAgentClient = RpcClient.FromGroup<typeof AgentRpcs, RpcClientError>;
 
 export class AgentClientService extends Context.Service<
   AgentClientService,
   WebAgentClient
 >()("ballast/web/AgentClient") {}
-
-const MockClientLive: Layer.Layer<AgentClientService> = Layer.effect(
-  AgentClientService,
-  RpcTest.makeClient(AgentRpcs).pipe(
-    Effect.provide(
-      makeMockAgentLayer({
-        integrations: demoIntegrations,
-        ...(testOnboarding ? { fresh: true } : {}),
-      }),
-    ),
-  ),
-);
 
 const websocketClientLive = (rpcUrl: string): Layer.Layer<AgentClientService> => {
   const socket = Socket.layerWebSocket(rpcUrl).pipe(
@@ -57,7 +35,7 @@ const websocketClientLive = (rpcUrl: string): Layer.Layer<AgentClientService> =>
   );
 };
 
-export type TransportKind = "mock" | "websocket";
+export type TransportKind = "websocket" | "unavailable";
 
 /**
  * How the UI reached (or failed to reach) an agent. `note` is user-facing and
@@ -104,11 +82,12 @@ const normalizeServiceUrl = (raw: string, baseHref: string): URL | undefined => 
  * 1. `?service=<url>&token=<token>` — used by the desktop shell and by hand
  *    while developing.
  * 2. `VITE_SERVICE_URL` / `VITE_SERVICE_TOKEN`.
- * 3. The in-browser mock (`MockAgentLayer`), so `pnpm dev` works alone.
  *
- * Browsers cannot set an `Authorization` header on a WebSocket upgrade, so the
- * token is appended to the RPC URL. The service can also authenticate the
- * WebSocket with the `HttpOnly` session cookie set by `/?token=…`.
+ * Without a configured service the page reports `unavailable`; it never
+ * substitutes an in-process agent. Browsers cannot set an `Authorization`
+ * header on a WebSocket upgrade, so the token is appended to the RPC URL. The
+ * service can also authenticate the WebSocket with the `HttpOnly` session
+ * cookie set by `/?token=…`.
  */
 export const resolveTransport = (
   options: ResolveTransportOptions = {},
@@ -124,17 +103,17 @@ export const resolveTransport = (
 
   if (service === undefined || service.trim() === "") {
     return {
-      kind: "mock",
-      label: "In-browser mock",
-      note: "Using MockAgentLayer. Add ?service=http://127.0.0.1:PORT&token=… to connect to a live service.",
+      kind: "unavailable",
+      label: "No Ballast service",
+      note: "Open the Ballast app, or add ?service=http://127.0.0.1:PORT&token=… to connect to a running service.",
     };
   }
 
   const base = normalizeServiceUrl(service, baseHref);
   if (base === undefined) {
     return {
-      kind: "mock",
-      label: "In-browser mock",
+      kind: "unavailable",
+      label: "No Ballast service",
       note: `Ignoring invalid service URL "${service}".`,
     };
   }
@@ -163,13 +142,13 @@ export const resolveTransport = (
  * When the service serves the UI itself there is no `?service=` parameter:
  * the page origin is the agent. Probe the unauthenticated `/health` endpoint
  * and use a same-origin WebSocket (the session cookie authorized it) when it
- * identifies a Ballast agent. Vite dev and the standalone mock fall through to
- * `MockAgentLayer`.
+ * identifies a Ballast agent. Vite dev without an explicit service stays
+ * unavailable.
  */
 export const probeSameOriginService = async (): Promise<TransportConfig | undefined> => {
   if (!isBrowser()) return undefined;
-  // Vite dev is always the mock unless an explicit service URL is configured;
-  // do not let a missing /health show up as a console 404.
+  // Vite dev without an explicit service URL has no service to probe; do not
+  // let a missing /health show up as a console 404.
   if (import.meta.env.DEV) return undefined;
   const { protocol, host, origin } = window.location;
   if (protocol !== "http:" && protocol !== "https:") return undefined;
@@ -243,11 +222,10 @@ export interface AgentRuntime {
 export const createAgentRuntime = async (
   config: TransportConfig = resolveTransport(),
 ): Promise<AgentRuntime> => {
-  const layer =
-    config.kind === "mock" || config.rpcUrl === undefined
-      ? MockClientLive
-      : websocketClientLive(config.rpcUrl);
-  const runtime = ManagedRuntime.make(layer);
+  if (config.kind !== "websocket" || config.rpcUrl === undefined) {
+    throw new Error(config.note ?? "No Ballast service is available.");
+  }
+  const runtime = ManagedRuntime.make(websocketClientLive(config.rpcUrl));
   const client = await runtime.runPromise(Effect.service(AgentClientService));
 
   return {

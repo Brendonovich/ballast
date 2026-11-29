@@ -28,7 +28,7 @@
       "path": "../packages/core"
     },
     {
-      "path": "../packages/integrations/fake"
+      "path": "../packages/dev-harness/integration"
     },
     {
       "path": "../packages/integrations/keyboard"
