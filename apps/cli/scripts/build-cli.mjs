@@ -232,9 +232,10 @@ if (windows) {
 await mkdir(out, { recursive: true });
 await rm(archive, { force: true });
 if (windows) {
-  // Windows' tar is bsdtar: it writes zip and, unlike Expand-Archive, handles the
-  // paths past MAX_PATH that the staged node_modules contains.
-  await run("tar", ["--format", "zip", "-cf", archive, name], work);
+  // Use Windows' bsdtar, not Git Bash's GNU tar (which cannot write zip).
+  // Unlike Expand-Archive, bsdtar handles paths past MAX_PATH.
+  const systemTar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  await run(systemTar, ["--format", "zip", "-cf", archive, name], work);
 } else {
   await run("tar", ["-czf", archive, name], work);
 }
