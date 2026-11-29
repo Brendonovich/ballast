@@ -1451,7 +1451,7 @@ const handlers = Effect.gen(function* () {
   const mockShareServer = "https://cloud.ballast.stream";
   const shareServers = yield* Ref.make<ShareServersStatus>({
     defaultServer: mockShareServer,
-    servers: [{ url: mockShareServer, default: true, projects: 0 }],
+    servers: [{ url: mockShareServer, default: true, viaCloud: true, projects: 0 }],
   });
   const requireShareSignIn = (server: string) =>
     Effect.flatMap(Ref.get(shareServers), (status) =>
@@ -1684,6 +1684,7 @@ const handlers = Effect.gen(function* () {
             {
               url: server,
               default: server === current.defaultServer,
+              ...(server === mockShareServer ? { viaCloud: true } : {}),
               projects: 0,
               user: { id: "usr_mock", issuer: "https://account.anoma.ly", name: "Streamer", username: "streamer" },
               signedInAt: Date.now(),
@@ -1722,7 +1723,14 @@ const handlers = Effect.gen(function* () {
           defaultServer: server,
           servers: [
             ...current.servers.filter((entry) => entry.url !== server).map((entry) => ({ ...entry, default: false })),
-            { ...(current.servers.find((entry) => entry.url === server) ?? { url: server, projects: 0 }), default: true },
+            {
+              ...(current.servers.find((entry) => entry.url === server) ?? {
+                url: server,
+                ...(server === mockShareServer ? { viaCloud: true } : {}),
+                projects: 0,
+              }),
+              default: true,
+            },
           ],
         }));
         yield* publish(store, [{ _tag: "share-servers", status }]);

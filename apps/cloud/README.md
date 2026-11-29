@@ -35,8 +35,10 @@ See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
 | `GET /api/shares/code/:code/diff?from=&to=` | Changed files between two deploys by commit SHA (no `from` = full snapshot); no sign-in |
 | `GET /s/:code` | Share link page for browsers |
 
-Publishing `/api/shares/*` routes use `Authorization: Bearer blst_s_…` from Sign in with Anomaly;
-the share code is the only credential for `/api/shares/code/*` (rate-limited per client IP); every other `/api/*` route except browser sign-in and pairing claim uses `Authorization: Bearer blst_m_…`.
+Publishing `/api/shares/*` routes need an access token with `shares:write` — normally
+the machine's one cloud sign-in (decision 0018), or a `ballast-cli` token for another share
+server; the share code is the only credential for `/api/shares/code/*` (rate-limited per client
+IP); every other `/api/*` route uses a machine access token with `machine`.
 
 `POST /api/twitch/authorize` takes `{ scopes }` and returns the Twitch URL. When `scopes` is empty it requests the cloud's default scopes. The cloud
 has no project-consent-driven incremental authorization yet, so that default is currently a
@@ -104,9 +106,10 @@ the dev server is on another port, and `BALLAST_DEV_PORT` to move it.
 
 ## Project sharing (decisions 0013, 0014)
 
-The cloud is the front door for `/api/shares/*`: publishers sign in with Anomaly and only a
-share's owner may deploy it; subscribers never sign in, the share code (or its `/s/<code>`
-link) is their read capability. Sign-ins, new shares and share-code reads are rate-limited.
+The cloud is the front door for `/api/shares/*`: publishing uses the machine's one cloud
+sign-in with Anomaly (0018) and only a share's owner may deploy it; subscribers never sign in,
+the share code (or its `/s/<code>` link) is their read capability. Sign-ins, new shares and
+share-code reads are rate-limited.
 Subscribers poll for deploys; nothing is pushed over the relay. Storage lives in the shares API,
 `packages/shares-api` (`@ballast/shares-api`): its own D1 database, a Cloudflare Artifacts namespace (one git
 repo per share) and a Worker the cloud calls over a service binding

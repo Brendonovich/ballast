@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const desktopRoot = path.resolve(here, "..");
 export const repoRoot = path.resolve(desktopRoot, "..", "..");
-export const agentRoot = path.join(repoRoot, "apps", "agent");
+export const cliRoot = path.join(repoRoot, "apps", "cli");
 
 const run = (command, args, cwd) =>
   new Promise((resolve, reject) => {
@@ -31,5 +31,5 @@ export async function buildAgentService(options = {}) {
   if (options.web !== false && process.env.BALLAST_SERVICE_SKIP_WEB_BUILD !== "1") {
     await run("pnpm", ["--filter", "@ballast/web", "build"], repoRoot);
   }
-  await run(process.execPath, [path.join(agentRoot, "scripts", "build-service.mjs")], repoRoot);
+  await run(process.execPath, [path.join(cliRoot, "scripts", "build-service.mjs")], repoRoot);
 }

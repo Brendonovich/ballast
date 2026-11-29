@@ -3,6 +3,7 @@ import {
   MACHINE_SCOPE,
   OFFLINE_SCOPE,
   REFRESH_TOKEN_TTL_SECONDS,
+  SHARES_SCOPE,
 } from "@ballast/cloud-protocol";
 import { agentError } from "@ballast/agent-protocol";
 import type { AgentError, CloudLoginSession, CloudStatus } from "@ballast/agent-protocol";
@@ -50,6 +51,8 @@ export interface CloudLinkService {
   readonly beginLogin: (machineName: string) => Effect.Effect<CloudLoginSession, AgentError>;
   readonly signOut: () => Effect.Effect<CloudStatus>;
   readonly accessToken: Effect.Effect<string | undefined>;
+  /** Force a token refresh; false when the sign-in cannot be refreshed. */
+  readonly refreshAccessToken: Effect.Effect<boolean>;
   readonly baseUrl: Effect.Effect<string | undefined>;
   readonly noteEvent: (at: number) => Effect.Effect<void>;
   readonly fail: (message: string) => Effect.Effect<void>;
@@ -325,6 +328,7 @@ export const CloudLinkLive = (options: {
         api: Effect.map(Ref.get(current), (runtime) => runtime?.api),
         relay: Effect.map(Ref.get(current), (runtime) => runtime?.relay),
         accessToken: tokens.accessToken,
+        refreshAccessToken: refreshSession(true).pipe(Effect.catch(() => Effect.succeed(false))),
         baseUrl: Effect.map(Ref.get(session), (value) => value?.url),
         beginLogin: (machineName) =>
           Effect.gen(function* () {
@@ -335,7 +339,7 @@ export const CloudLinkLive = (options: {
             const started = yield* beginDeviceAuthorization({
               baseUrl: url,
               clientId: AGENT_CLIENT_ID,
-              scope: MACHINE_SCOPE + " " + OFFLINE_SCOPE,
+              scope: MACHINE_SCOPE + " " + SHARES_SCOPE + " " + OFFLINE_SCOPE,
               machineName,
               platform: process.platform,
               machineKey,

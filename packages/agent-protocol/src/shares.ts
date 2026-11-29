@@ -7,9 +7,9 @@ import { Schema } from "effect";
  * action. Named "share" because "artifact" means project UI pages (0011).
  *
  * A share server is any URL that speaks the share protocol: the hosted
- * Ballast cloud by default, or a custom one. People sign in to each server
- * ("Sign in with Anomaly" on the hosted one); every shared or subscribed
- * project remembers its server.
+ * Ballast cloud by default, or a custom one. The Ballast cloud uses the
+ * machine's cloud sign-in (decision 0018); other servers need their own.
+ * Every shared or subscribed project remembers its server.
  */
 
 /** The person signed in to a share server. */
@@ -29,6 +29,11 @@ export const ShareServerSummary = Schema.Struct({
   signedInAt: Schema.optionalKey(Schema.Number),
   /** True for the server new shares and subscriptions use. */
   default: Schema.Boolean,
+  /**
+   * True when this server is the machine's cloud: its shares use the cloud
+   * sign-in (decision 0018) instead of a separate share session.
+   */
+  viaCloud: Schema.optionalKey(Schema.Boolean),
   /** Projects that share to or subscribe from this server. */
   projects: Schema.Number,
 });

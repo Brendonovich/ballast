@@ -42,7 +42,10 @@ export const REFRESH_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60;
 
 /** Scopes each first-party client may ask for. */
 export const CLIENT_SCOPES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  [AGENT_CLIENT_ID]: [MACHINE_SCOPE, OFFLINE_SCOPE],
+  // The agent is this machine's one sign-in: it holds the machine credential and
+  // can publish shares to the same server (decision 0018).
+  [AGENT_CLIENT_ID]: [MACHINE_SCOPE, SHARES_SCOPE, OFFLINE_SCOPE],
+  // Standalone tooling and share servers other than this one.
   [CLI_CLIENT_ID]: [SHARES_SCOPE, OFFLINE_SCOPE],
 };
 

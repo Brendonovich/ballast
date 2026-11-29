@@ -42,6 +42,7 @@ import {
 } from "./service/config.ts";
 import type { Environment, ServiceConfigUpdate, ServiceRegistration } from "./service/config.ts";
 import { runServe } from "./service/server.ts";
+import { normalizeShareServer } from "./service/share-servers.ts";
 import { parseAssignment } from "./connection-config.ts";
 import type { ConnectionOptions } from "./connection-config.ts";
 import { runScript } from "./run.ts";
@@ -842,7 +843,7 @@ const cloud = Command.make("cloud", {}, () =>
     yield* printJson(yield* useService((client) => client.GetCloudStatus()));
   }),
 ).pipe(
-  Command.withDescription("Sign this machine in to the Ballast cloud"),
+  Command.withDescription("Sign this machine in to the Ballast cloud (Twitch, webhooks, relay and sharing)"),
   Command.withSubcommands([cloudStatus, cloudLogin, cloudLogout]),
 );
 
@@ -868,6 +869,19 @@ const sharesLogin = Command.make(
   (input) =>
     Effect.gen(function* () {
       const server = valueOf(input.server);
+      const current = yield* useService((client) => client.GetShareServers());
+      const wanted = server === undefined ? current.defaultServer : normalizeShareServer(server);
+      const entry = wanted === undefined ? undefined : current.servers.find((candidate) => candidate.url === wanted);
+      if (entry?.user !== undefined) {
+        console.log(
+          "already signed in to " +
+            entry.url +
+            " as " +
+            (entry.user.username ?? entry.user.name ?? entry.user.id) +
+            (entry.viaCloud === true ? " (sharing uses your cloud sign-in)" : ""),
+        );
+        return;
+      }
       const target = server === undefined ? {} : { server };
       const started = yield* useService((client) => client.BeginShareSignIn(target));
       console.log(
@@ -923,7 +937,7 @@ const shares = Command.make("shares", {}, () =>
     yield* printJson(yield* useService((client) => client.GetShareServers()));
   }),
 ).pipe(
-  Command.withDescription("Manage share servers"),
+  Command.withDescription("Manage share servers (the Ballast cloud uses your cloud sign-in)"),
   Command.withSubcommands([sharesStatus, sharesLogin, sharesLogout, sharesDefault]),
 );
 

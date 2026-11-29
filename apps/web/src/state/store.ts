@@ -573,7 +573,16 @@ export const createAgentStore = (
         return;
       }
       case "cloud": {
+        const before = cloud();
         setCloud(event.cloud);
+        // A cloud-backed share server follows the cloud sign-in (decision 0018).
+        if (
+          before?.state !== event.cloud.state ||
+          before?.account?.id !== event.cloud.account?.id ||
+          before?.cloudUrl !== event.cloud.cloudUrl ||
+          (before?.token?.scopes ?? []).join(" ") !== (event.cloud.token?.scopes ?? []).join(" ")
+        )
+          void loadShareServers();
         return;
       }
       case "share-servers": {

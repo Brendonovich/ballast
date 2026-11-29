@@ -345,8 +345,9 @@ export const GetShareServers = Rpc.make("GetShareServers", {
 });
 
 /**
- * Start signing in to a share server in the browser. The service receives
- * the result on its loopback callback and publishes `share-servers-changed`.
+ * Start a device sign-in to a share server. The Ballast cloud delegates to
+ * the machine's cloud sign-in (decision 0018); another server runs its own
+ * device flow. Completion is published as a `share-servers` event.
  */
 export const BeginShareSignIn = Rpc.make("BeginShareSignIn", {
   payload: ShareServerRequest,
@@ -354,7 +355,11 @@ export const BeginShareSignIn = Rpc.make("BeginShareSignIn", {
   error: AgentError,
 });
 
-/** Forget this machine's session with a share server (revoked on the server when reachable). */
+/**
+ * Forget this machine's session with a share server (revoked on the server
+ * when reachable). For the Ballast cloud this signs the machine out of the
+ * cloud too, because they share one credential.
+ */
 export const SignOutShareServer = Rpc.make("SignOutShareServer", {
   payload: Schema.Struct({ server: Schema.String }),
   success: ShareServersStatus,

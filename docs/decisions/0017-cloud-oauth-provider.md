@@ -2,7 +2,8 @@
 
 *Status: accepted and implemented · supersedes the pairing half of 0015 and
 the machine-token half of 0002, and replaces the share sign-in handoff of
-0014 · 2026-11-29*
+0014 · 2026-11-29 · amended by 0018: the agent's one sign-in also grants
+`shares:write`, and the hosted cloud's share server reuses it*
 
 ## Context
 
@@ -190,11 +191,15 @@ and token expiry. `ballast cloud login|status|logout` replaces
 
 ### Share sign-in
 
-Sharing uses the same server with a second first-party client, `ballast-cli`
-(scope `shares:write`), and the same device grant. That retires
-`blst_s_…` sessions, `/api/shares/auth/*`, the `share_sign_ins` /
-`share_auth_codes` tables, and the agent's `/share-auth/callback`.
-`GET /api/account` tells either client which account its token belongs to.
+Sharing uses the same server. Originally it ran a second device grant with a
+second first-party client, `ballast-cli` (scope `shares:write`); decision
+0018 folds the hosted cloud into the agent's one sign-in by letting
+`ballast-agent` request `shares:write` too. A share server that is not this
+machine's cloud still uses the `ballast-cli` device grant, because it is a
+different authorization server. That retires `blst_s_…` sessions,
+`/api/shares/auth/*`, the `share_sign_ins` / `share_auth_codes` tables, and
+the agent's `/share-auth/callback`. `GET /api/account` tells either client
+which account its token belongs to.
 
 ## Consequences
 

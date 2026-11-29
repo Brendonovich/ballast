@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventSub } from "@ballast/module-twitch";
+import type { ShareRow, SharesApiRpc } from "@ballast/shares-api";
 import { Effect, Option } from "effect";
 
 import { hashMachineToken } from "../src/secrets.ts";
@@ -77,6 +78,31 @@ const signInMachine = (test: Awaited<ReturnType<typeof makeTestApp>>, machineKey
     machineName: "Studio PC",
     machineKey,
   });
+
+/** Only the share call this test makes; everything else is unused. */
+const fakeShares = (): SharesApiRpc => {
+  const row: ShareRow = {
+    id: "shr_test",
+    ownerAccountId: "",
+    name: "Demo",
+    repo: "ballast-test",
+    shareCode: "ABCDEFGHJKLM",
+    currentSha: null,
+    manifestHash: null,
+    message: null,
+    deployedAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  return {
+    createShare: (input) => Effect.succeed({ ...row, ownerAccountId: input.ownerAccountId, name: input.name }),
+    getShare: () => Effect.succeed(null),
+    findShareByCode: () => Effect.succeed(null),
+    deployToken: () => Effect.die("unused"),
+    recordDeploy: () => Effect.die("unused"),
+    diff: () => Effect.die("unused"),
+  };
+};
 
 const tokenRow = async (
   test: Awaited<ReturnType<typeof makeTestApp>>,
@@ -256,6 +282,41 @@ describe("OAuth and machine API", () => {
       const second = await tokenRow(test, secondTokens.access_token);
       expect(second.accountId).toBe(machine.accountId);
       expect(second.machineId).not.toBe(machine.machineId);
+    } finally {
+      await issuer.close();
+    }
+  });
+
+  it("lets the machine's one cloud sign-in publish shares", async () => {
+    const issuer = await startTestIssuer();
+    const test = await makeTestApp({
+      shares: fakeShares(),
+      identity: makeOidcIdentityProvider({
+        issuer: issuer.issuer,
+        clientId: issuer.clientId,
+        signingKey: JSON.parse(issuer.clientKey),
+        insecure: true,
+      }),
+    });
+    try {
+      const tokens = await signIn(test, {
+        clientId: "ballast-agent",
+        scope: "machine shares:write offline_access",
+      });
+      const row = await tokenRow(test, tokens.access_token);
+      expect(row.scopes).toEqual(expect.arrayContaining(["machine", "shares:write", "offline_access"]));
+
+      const created = await test.request({
+        method: "POST",
+        path: "/api/shares",
+        headers: { authorization: "Bearer " + tokens.access_token },
+        body: { name: "Demo" },
+      });
+      expect(created.status).toBe(201);
+      expect(json(created.body)).toMatchObject({
+        share: { owner: true, name: "Demo" },
+        shareCode: "ABCD-EFGH-JKLM",
+      });
     } finally {
       await issuer.close();
     }

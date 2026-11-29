@@ -213,8 +213,47 @@ export const ShareServersLive = (options: {
           );
         });
 
+      /**
+       * The cloud this machine signs in to. A share server with this URL uses
+       * the cloud session (decision 0018) instead of its own share sign-in.
+       */
+      const cloudServer: Effect.Effect<string | undefined> = Effect.gen(function* () {
+        for (const candidate of [options.cloudUrl, (yield* cloud.status).cloudUrl, defaultCloudUrl]) {
+          const normalized = candidate === undefined ? undefined : normalizeShareServer(candidate);
+          if (normalized !== undefined) return normalized;
+        }
+        return undefined;
+      });
+
+      const isCloudServer = (server: string): Effect.Effect<boolean> =>
+        Effect.map(cloudServer, (url) => url === server);
+
+      /**
+       * The cloud account a cloud-backed share server speaks for. Undefined
+       * when signed out, or when the stored token predates decision 0018 and
+       * does not grant shares:write yet.
+       */
+      const cloudShareSession = (
+        server: string,
+      ): Effect.Effect<{ readonly user: ShareServerUser; readonly signedInAt: number } | undefined> =>
+        Effect.gen(function* () {
+          if (!(yield* isCloudServer(server))) return undefined;
+          const status = yield* cloud.status;
+          if (status.state !== "signed-in" || status.account === undefined) return undefined;
+          if (!(status.token?.scopes.includes(SHARES_SCOPE) ?? false)) return undefined;
+          return {
+            user: {
+              id: status.account.id,
+              issuer: server,
+              name: status.account.displayName,
+              username: status.account.login,
+            },
+            signedInAt: status.signedInAt ?? Date.now(),
+          };
+        });
+
       const builtInDefault = Effect.gen(function* () {
-        for (const candidate of [options.shareServer, options.cloudUrl, (yield* cloud.status).cloudUrl, defaultCloudUrl]) {
+        for (const candidate of [options.shareServer, yield* cloudServer]) {
           const normalized = candidate === undefined ? undefined : normalizeShareServer(candidate);
           if (normalized !== undefined) return normalized;
         }
@@ -238,15 +277,23 @@ export const ShareServersLive = (options: {
           ...Object.keys(current.sessions),
           ...counts.keys(),
         ]);
-        const servers: Array<ShareServerSummary> = [...urls].sort().map((url) => {
-          const session = current.sessions[url];
-          return {
+        const servers: Array<ShareServerSummary> = [];
+        for (const url of [...urls].sort()) {
+          const viaCloud = yield* isCloudServer(url);
+          const session = viaCloud
+            ? yield* cloudShareSession(url)
+            : (() => {
+                const value = current.sessions[url];
+                return value === undefined ? undefined : { user: value.user, signedInAt: value.signedInAt };
+              })();
+          servers.push({
             url,
             default: url === fallback,
+            ...(viaCloud ? { viaCloud: true } : {}),
             projects: counts.get(url) ?? 0,
             ...(session === undefined ? {} : { user: session.user, signedInAt: session.signedInAt }),
-          };
-        });
+          });
+        }
         return { ...(fallback === undefined ? {} : { defaultServer: fallback }), servers };
       });
 
@@ -369,11 +416,53 @@ export const ShareServersLive = (options: {
           yield* failed("The sign-in code expired; start again");
         });
 
+      /** Follow a delegated cloud sign-in and report it as this server's result. */
+      const watchCloudSignIn = (server: string, expiresAt: number): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          while (Date.now() < expiresAt) {
+            yield* Effect.sleep("1 second");
+            const next = yield* cloud.status;
+            if (next.state === "signed-in") {
+              if ((yield* cloudShareSession(server)) !== undefined) {
+                yield* publish({ server, ok: true });
+                return;
+              }
+              continue;
+            }
+            if (next.state === "error") {
+              yield* publish({ server, ok: false, error: next.error ?? "The cloud sign-in failed" });
+              return;
+            }
+            if (next.state === "signed-out") {
+              yield* publish({ server, ok: false, error: "The cloud sign-in was cancelled" });
+              return;
+            }
+          }
+          yield* publish({ server, ok: false, error: "The sign-in code expired; start again" });
+        });
+
       const beginSignIn = (server?: string) =>
         Effect.gen(function* () {
           const target = yield* resolve(server);
           const previous = (yield* Ref.get(signInFibers)).get(target);
           if (previous !== undefined) yield* Fiber.interrupt(previous);
+          // The cloud is this machine's one sign-in: sharing it reuses the
+          // agent device grant rather than asking for a second code (0018).
+          if (yield* isCloudServer(target)) {
+            const started = yield* cloud.beginLogin(machineName());
+            const fiber = yield* watchCloudSignIn(target, started.expiresAt).pipe(Effect.forkIn(scope));
+            yield* Ref.update(signInFibers, (current) => new Map(current).set(target, fiber));
+            return {
+              server: target,
+              userCode: started.userCode,
+              verificationUri: started.verificationUri,
+              ...(started.verificationUriComplete === undefined
+                ? {}
+                : { verificationUriComplete: started.verificationUriComplete }),
+              expiresAt: started.expiresAt,
+              interval: started.interval,
+            };
+          }
           const started = yield* beginDeviceAuthorization({
             baseUrl: target,
             clientId: CLI_CLIENT_ID,
@@ -402,6 +491,13 @@ export const ShareServersLive = (options: {
       const signOut = (server: string) =>
         Effect.gen(function* () {
           const target = yield* resolve(server);
+          if (yield* isCloudServer(target)) {
+            // One credential: signing out of the cloud also ends sharing.
+            yield* cloud.signOut();
+            yield* forget(target);
+            yield* publish();
+            return yield* status;
+          }
           const session = (yield* Ref.get(stored)).sessions[target];
           if (session !== undefined)
             yield* revokeCloudToken({ baseUrl: target, token: session.refreshToken }).pipe(Effect.ignore);
@@ -430,6 +526,28 @@ export const ShareServersLive = (options: {
         body?: unknown,
       ): Effect.Effect<A, AgentError> =>
         Effect.gen(function* () {
+          if (yield* isCloudServer(server)) {
+            let token = yield* cloud.accessToken;
+            if (token === undefined || (yield* cloudShareSession(server)) === undefined)
+              return yield* Effect.fail(
+                agentError(
+                  "unauthorized",
+                  "Sign in to the cloud to publish projects (ballast cloud login)",
+                ),
+              );
+            const first = yield* Effect.result(request(server, schema, method, route, body, token));
+            if (first._tag === "Success") return first.success.value;
+            if (first.failure.status !== 401) return yield* Effect.fail(withoutStatus(first.failure));
+            if (!(yield* cloud.refreshAccessToken))
+              return yield* Effect.fail(agentError("unauthorized", "Your cloud sign-in ended; sign in again"));
+            token = yield* cloud.accessToken;
+            if (token === undefined)
+              return yield* Effect.fail(agentError("unauthorized", "Your cloud sign-in ended; sign in again"));
+            return yield* request(server, schema, method, route, body, token).pipe(
+              Effect.map((response) => response.value),
+              Effect.mapError(withoutStatus),
+            );
+          }
           let session = (yield* Ref.get(stored)).sessions[server];
           if (session === undefined)
             return yield* Effect.fail(
@@ -464,7 +582,11 @@ export const ShareServersLive = (options: {
             Effect.map((response) => response.value),
             Effect.mapError(withoutStatus),
           ),
-        isSignedIn: (server) => Effect.map(Ref.get(stored), (current) => current.sessions[server] !== undefined),
+        isSignedIn: (server) =>
+          Effect.gen(function* () {
+            if (yield* isCloudServer(server)) return (yield* cloudShareSession(server)) !== undefined;
+            return (yield* Ref.get(stored)).sessions[server] !== undefined;
+          }),
         call,
       });
     }),

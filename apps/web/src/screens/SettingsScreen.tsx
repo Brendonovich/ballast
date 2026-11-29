@@ -208,7 +208,7 @@ export const SettingsScreen = (): JSX.Element => {
 
       <Section
         title="Cloud"
-        description="Sign in to use Ballast's Twitch app, cloud webhooks and the event relay."
+        description="Sign in once to use Ballast's Twitch app, cloud webhooks, the event relay and sharing to the Ballast cloud."
       >
         <div class="border-t border-edge">
           <SettingRow label="State">
@@ -283,6 +283,7 @@ export const SettingsScreen = (): JSX.Element => {
                     </div>
                     <p class="mt-1 text-[11px] text-muted">
                       Open the page on any device, sign in with Anomaly and approve this machine.
+                      This also signs it in for sharing to the Ballast cloud.
                     </p>
                   </div>
                 )}

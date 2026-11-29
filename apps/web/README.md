@@ -98,8 +98,8 @@ The app follows a VS Code-like window model.
   is the only control.
 - **Projects** also show **Needs connections** when an explicit binding or sole-instance proposal
   is missing; Review opens the project's connection picker.
-- **Settings** — service/desktop state, stop (restart in the desktop app), cloud pair/unpair and
-  appearance.
+- **Settings** — service/desktop state, stop (restart in the desktop app), cloud sign-in/out,
+  share servers and appearance.
 
 Event inspection, graph view, stat cards and success/info toasts remain removed. Logs and Source
 are always visible together; there are no tabs.

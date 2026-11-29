@@ -84,20 +84,22 @@ still open, and what to build next.
 - **Cloud.** Cloudflare Worker/Alchemy app for accounts, Twitch OAuth/EventSub and webhook
   ingress, machine sign-in/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; it has
   been exercised end to end against the deployed dev Worker and a real Anomaly sign-in.
-- **Cloud OAuth server (0017).** The cloud is an OAuth 2.0 authorization server for its own
-  APIs. Machines and the CLI sign in with the device grant (`ballast cloud login`,
-  `ballast shares login`), receive a 15-minute opaque access token and a rotating refresh
-  token, and the relay authenticates with the access token. Twitch is a linked connection
-  through the machine-authenticated `POST /api/twitch/authorize`, not a login. This replaces
-  the loopback + PKCE pairing handoff, so sign-in works from any browser, including over
-  Tailscale. See `docs/decisions/0017-cloud-oauth-provider.md`.
-- **Share sign-in (0014, via 0017).** Publishing uses the same device grant with the
-  `ballast-cli` client and `shares:write` scope; subscribing needs only the share link
-  (`{server}/s/{code}`), no sign-in.
-  `ballast shares login` (or Settings → Sharing) signs this machine in to a share server
-  (the cloud by default, `BALLAST_SHARE_SERVER`/`--share-server` or `ballast shares default`
-  for another); projects remember their server. Register the cloud with
-  `apps/cloud/scripts/anomaly-client.mjs` and set `ANOMALY_CLIENT_ID`/`ANOMALY_CLIENT_KEY`.
+- **Cloud OAuth server (0017, 0018).** The cloud is an OAuth 2.0 authorization server for
+  its own APIs. A machine signs in with the device grant (`ballast cloud login`) and receives
+  a 15-minute opaque access token and a rotating refresh token; the relay authenticates with
+  the access token. That one sign-in requests `machine shares:write offline_access`, so it
+  also publishes to the hosted cloud. Twitch is a linked connection through the
+  machine-authenticated `POST /api/twitch/authorize`, not a login. This replaces the
+  loopback + PKCE pairing handoff, so sign-in works from any browser, including over
+  Tailscale. See `docs/decisions/0017-cloud-oauth-provider.md` and
+  `0018-one-cloud-sign-in.md`.
+- **Share sign-in (0014, via 0017/0018).** Publishing to the Ballast cloud reuses the
+  machine's cloud sign-in; subscribing needs only the share link (`{server}/s/{code}`), no
+  sign-in. A different share server is a different authorization server, so
+  `ballast shares login` (or Settings → Sharing) runs a device grant with the
+  `ballast-cli` client and `shares:write` scope for it. Projects remember their server.
+  Register the cloud with `apps/cloud/scripts/anomaly-client.mjs` and set
+  `ANOMALY_CLIENT_ID`/`ANOMALY_CLIENT_KEY`.
 - **Project sharing (0013).** An author runs `ballast projects share <id>` (or the
   Share action / MCP `ballast_share`) to push the project to a Cloudflare Artifacts repo
   through the cloud and get an unlisted share code; `deploy` pushes new versions with
@@ -155,6 +157,7 @@ still open, and what to build next.
 | 0014 | Share servers + Sign in with Anomaly for publishers (subscribers use share links only): the share server is the OIDC client (PAR, private_key_jwt, DPoP), loopback handoff to the agent, per-project servers, polling instead of relay push | Implemented; verified locally against a strict test issuer; not yet against account.anoma.ly (needs client registration) |
 | 0015 | One account root: Sign in with Anomaly creates accounts, pairing uses the 0014 loopback handoff, Twitch is a linked connection via machine-authenticated authorize, share users/sessions merge into accounts | Implemented; cloud/agent/protocol tests and the black-box e2e pass (Anomaly pairing, Twitch attach, relay, webhooks) |
 | 0013 | Project sharing: one-way shares (share/deploy/subscribe/update) over Cloudflare Artifacts, manifest diffs, staged atomic apply; shares API in `packages/shares-api` behind the cloud | Implemented; verified locally with the wrangler Artifacts simulator bridge; deployed Artifacts untested |
+| 0018 | One cloud sign-in: the agent's device grant also asks for `shares:write`, and the hosted cloud share server reuses that session; other share servers keep their own `ballast-cli` sign-in | Implemented; cloud test creates a share with the agent token |
 
 ## 3. Packages and apps
 

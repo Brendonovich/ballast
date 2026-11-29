@@ -10,6 +10,7 @@ import type {
 import { valueOf } from "@ballast/agent-protocol";
 
 import { useAgent } from "../../state/context.tsx";
+import { openExternal } from "../../lib/open-external.ts";
 import {
   connectionStatusLabel,
   connectionStatusTone,
@@ -182,11 +183,19 @@ export const ConnectionDialog = (props: {
   const linkAnotherAccount = async (): Promise<void> => {
     const current = active();
     if (current === undefined) return;
+    setError(undefined);
     const scopes = [
       ...new Set([...(current.scopes.granted ?? []), ...(current.scopes.required ?? [])]),
     ];
     const result = await store.startConnectionAuth(current.id, "cloud", scopes);
-    if (result?._tag === "browser") window.open(result.url, "_blank", "noreferrer");
+    if (result === undefined) {
+      setError(store.lastActionError() ?? "Could not start linking another account.");
+      return;
+    }
+    // Keep the URL in the dialog too: a popup blocked in a plain browser tab
+    // still leaves an "Open page" link and the check-again button.
+    setAuth(result);
+    if (result._tag === "browser") openExternal(result.url);
   };
 
   const cloudSelectionReady = (): boolean => {
@@ -657,8 +666,9 @@ export const ConnectionDialog = (props: {
                 </Show>
                 <button
                   type="button"
+                  disabled={store.isPending(`connection:${active()?.id}:auth`)}
                   onClick={() => void linkAnotherAccount()}
-                  class="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+                  class="inline-flex items-center gap-1 text-[11px] text-accent hover:underline disabled:opacity-50"
                 >
                   Link another account <ExternalLinkIcon size={11} />
                 </button>

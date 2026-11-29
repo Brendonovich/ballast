@@ -14,7 +14,10 @@ const who = (server: ShareServerSummary): string | undefined => {
   return user.username === null ? (user.name ?? user.id) : "@" + user.username;
 };
 
-/** Start a browser sign-in to a share server (Sign in with Anomaly on the hosted one). */
+/**
+ * Start a browser sign-in to a share server. The Ballast cloud uses the
+ * machine's cloud sign-in; another server runs its own Anomaly sign-in.
+ */
 export const useShareSignIn = () => {
   const store = useAgent();
   return async (server?: string): Promise<void> => {
@@ -28,8 +31,9 @@ export const useShareSignIn = () => {
 };
 
 /**
- * Settings → Sharing (decision 0014): the default share server and this
- * machine's sign-in to each server a project uses.
+ * Settings → Sharing (decisions 0014, 0018): the default share server and this
+ * machine's sign-in to each server a project uses. The cloud reuses the
+ * machine's cloud sign-in; other share servers get their own.
  */
 export const SharingSection = (): JSX.Element => {
   const store = useAgent();
@@ -52,7 +56,7 @@ export const SharingSection = (): JSX.Element => {
   return (
     <Section
       title="Sharing"
-      description="Publishing a project needs you signed in to its share server; your Anomaly account, not this machine, owns your shares. Subscribing only needs a share link."
+      description="Publishing a project needs you signed in to its share server; your Anomaly account, not this machine, owns your shares. The Ballast cloud uses your cloud sign-in, so there is no second code; other share servers ask separately. Subscribing only needs a share link."
     >
       <div class="border-t border-edge">
         <div class="flex min-h-9 items-center justify-between gap-6 border-b border-edge py-1.5 text-[12px]">
@@ -110,6 +114,7 @@ export const SharingSection = (): JSX.Element => {
                 <p class="text-[11px] text-faint">
                   {server.default ? "Default · " : ""}
                   {server.projects === 1 ? "1 project" : `${server.projects} projects`}
+                  <Show when={server.viaCloud}> · uses your cloud sign-in</Show>
                   <Show when={server.signedInAt}>{(at) => <> · signed in {formatDateTime(at())}</>}</Show>
                 </p>
               </div>
@@ -130,15 +135,17 @@ export const SharingSection = (): JSX.Element => {
                 {(name) => (
                   <span class="flex items-center gap-3">
                     <Status tone="success">{name()}</Status>
-                    <Button
-                      variant="ghost"
-                      size="small"
-                      data-testid="share-sign-out"
-                      loading={store.isPending(`shares:sign-out:${server.url}`)}
-                      onClick={() => void store.signOutShareServer(server.url)}
-                    >
-                      Sign out
-                    </Button>
+                    <Show when={!server.viaCloud}>
+                      <Button
+                        variant="ghost"
+                        size="small"
+                        data-testid="share-sign-out"
+                        loading={store.isPending(`shares:sign-out:${server.url}`)}
+                        onClick={() => void store.signOutShareServer(server.url)}
+                      >
+                        Sign out
+                      </Button>
+                    </Show>
                   </span>
                 )}
               </Show>
