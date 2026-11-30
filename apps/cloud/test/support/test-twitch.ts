@@ -21,7 +21,7 @@ export interface TestTwitchOptions {
 
 export interface TestTwitch {
   readonly service: TwitchApiService;
-  readonly eventsub: Twitch.EventSub.EventSubConsumer<Twitch.EventSub.SubscriptionType>;
+  readonly eventsub: Twitch.EventSub.ConduitSubscriptions;
   readonly conduitId: string;
   readonly createdSubscriptions: Array<CreateEventSubSubscription & { id: string }>;
   readonly deletedSubscriptions: string[];
