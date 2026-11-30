@@ -478,6 +478,27 @@ layer(NodePath.layer)("plan", (it) => {
     }),
   );
 
+  it.effect("reports an effect apply that implicitly returns a value", () =>
+    Effect.gen(function* () {
+      const error = yield* planProject(
+        fileURLToPath(new URL("./fixtures/artifact-effect-return", import.meta.url)),
+      ).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(ProjectPlanError);
+      if (!(error instanceof ProjectPlanError)) return;
+      expect(error.message).toContain("SOLID_EFFECT_RETURN");
+      const diagnostic = error.diagnostics.find((entry) =>
+        entry.message.startsWith("SOLID_EFFECT_RETURN:"),
+      );
+      expect(diagnostic).toMatchObject({
+        file: "artifacts/bad/main.tsx",
+        line: 7,
+        column: 3,
+        kind: "artifact",
+      });
+    }),
+  );
+
   it.effect("rejects a second Api.serve", () =>
     Effect.gen(function* () {
       const error = yield* planProject(

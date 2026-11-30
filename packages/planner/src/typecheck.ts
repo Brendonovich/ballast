@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { listIntegrationPackages, resolvePackageImport } from "@ballast/integration-sdk";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import { artifactEffectDiagnostics } from "./artifact-effects.ts";
 import {
   GENERATED_CONFIG_NOTICE,
   parseConfigText,
@@ -913,11 +914,27 @@ export const typecheckProject = (
 
     const artifactDiagnostics =
       artifactResult === undefined ? [] : artifactDiagnosticsFor(path, artifactResult.output, root);
+    // Artifact effect applies: Solid treats an effect's return value as its
+    // cleanup, so a concise arrow handing back a call's result halts the page.
+    const artifactEffectChecks =
+      artifactConfig === undefined
+        ? []
+        : yield* Effect.tryPromise({
+            try: () => artifactEffectDiagnostics(root),
+            catch: (cause) =>
+              new TypecheckError(`artifact check failed to run: ${String(cause)}`),
+          });
     const checked: TypecheckResult = {
       ok:
         result.code === 0 &&
-        (artifactResult === undefined || artifactResult.code === 0),
-      diagnostics: [...workerDiagnostics, ...artifactDiagnostics, ...configs.warnings],
+        (artifactResult === undefined || artifactResult.code === 0) &&
+        artifactEffectChecks.length === 0,
+      diagnostics: [
+        ...workerDiagnostics,
+        ...artifactDiagnostics,
+        ...artifactEffectChecks,
+        ...configs.warnings,
+      ],
       raw: [result.output, artifactResult?.output].filter((value) => value !== undefined).join("\n"),
     };
     if (cacheable(checked)) cache.set(key, checked);
