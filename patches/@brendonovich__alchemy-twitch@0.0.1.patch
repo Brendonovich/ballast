@@ -39,6 +39,35 @@ index 0000000000000000000000000000000000000000..409105827bc870a64b714ba60663ae66
 +        unsubscribe: consumer.unsubscribe,
 +    };
 +});
+diff --git a/dist/eventsub/EventSourceLive.js b/dist/eventsub/EventSourceLive.js
+index a0e48e86a82912810a70ed86a91d3865dfc6dc59..4a8a9351c73670c69939cdedb86fba1233391d08 100644
+--- a/dist/eventsub/EventSourceLive.js
++++ b/dist/eventsub/EventSourceLive.js
+@@ -1,11 +1,10 @@
+-import { AlchemyContext } from "alchemy/AlchemyContext";
++import { defaultProviderMode } from "alchemy/ProviderMode";
+ import * as Namespace from "alchemy/Namespace";
+ import * as Output from "alchemy/Output";
+ import { Random } from "alchemy/Random";
+ import { WebhookHost } from "alchemy/WebhookHost";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+-import * as Option from "effect/Option";
+ import { FetchHttpClient } from "effect/http";
+ import { credentialsConfig, make as makeTwitchApp } from "../app.js";
+ import { ConduitShard } from "./ConduitShard.js";
+@@ -69,9 +68,8 @@ export const EventSubSourceLive = Layer.effect(EventSubSource, Effect.gen(functi
+         const random = yield* Namespace.push(host.LogicalId, withoutProviders(Random(`${conduit.LogicalId}EventSubSecret`)));
+         if (!globalThis.__ALCHEMY_RUNTIME__) {
+             yield* Namespace.push(host.LogicalId, Effect.gen(function* () {
+-                const context = yield* Effect.serviceOption(AlchemyContext);
+-                if (Option.isSome(context) && context.value.dev) {
+-                    yield* Effect.logWarning(`Twitch.EventSub.consume: no conduit shard for ${path} under alchemy dev; Twitch only delivers to public HTTPS URLs, so deploy to receive events.`);
++                if ((yield* defaultProviderMode) === "local") {
++                    yield* Effect.logWarning(`Twitch.EventSub.consume: no conduit shard for ${path} under a local provider; Twitch only delivers to public HTTPS URLs, so use remote resources to receive events.`);
+                     return;
+                 }
+                 yield* withoutProviders(ConduitShard(`${conduit.LogicalId}Shard`, {
 diff --git a/dist/eventsub/index.d.ts b/dist/eventsub/index.d.ts
 index c8e31a95c5d9bead15c5b69a5ae8daa0fd882f91..5eb49d9b4bcbf4ea2b3cb89e65f1cc4ef145a0ca 100644
 --- a/dist/eventsub/index.d.ts
@@ -144,6 +173,37 @@ index 0000000000000000000000000000000000000000..9ad2b47e673fdc05ca9f42799618523a
 +      unsubscribe: consumer.unsubscribe,
 +    };
 +  });
+diff --git a/src/eventsub/EventSourceLive.ts b/src/eventsub/EventSourceLive.ts
+index 4cf497c2961905d50ddcf6ccef1957047ab95a3e..4b96de5a31e4b42b618691b41adeb816882bda5b 100644
+--- a/src/eventsub/EventSourceLive.ts
++++ b/src/eventsub/EventSourceLive.ts
+@@ -1,4 +1,4 @@
+-import { AlchemyContext } from "alchemy/AlchemyContext";
++import { defaultProviderMode } from "alchemy/ProviderMode";
+ import type {} from "alchemy/Phase";
+ import * as Namespace from "alchemy/Namespace";
+ import * as Output from "alchemy/Output";
+@@ -7,7 +7,6 @@ import { Random } from "alchemy/Random";
+ import { WebhookHost } from "alchemy/WebhookHost";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+-import * as Option from "effect/Option";
+ import { FetchHttpClient } from "effect/http";
+ 
+ import { credentialsConfig, make as makeTwitchApp, type TwitchAppService } from "../app.ts";
+@@ -124,10 +123,9 @@ export const EventSubSourceLive = Layer.effect(
+           yield* Namespace.push(
+             host.LogicalId,
+             Effect.gen(function* () {
+-              const context = yield* Effect.serviceOption(AlchemyContext);
+-              if (Option.isSome(context) && context.value.dev) {
++              if ((yield* defaultProviderMode) === "local") {
+                 yield* Effect.logWarning(
+-                  `Twitch.EventSub.consume: no conduit shard for ${path} under alchemy dev; Twitch only delivers to public HTTPS URLs, so deploy to receive events.`,
++                  `Twitch.EventSub.consume: no conduit shard for ${path} under a local provider; Twitch only delivers to public HTTPS URLs, so use remote resources to receive events.`,
+                 );
+                 return;
+               }
 diff --git a/src/eventsub/index.ts b/src/eventsub/index.ts
 index 306fb7b2579589dbdadb50b2d81d54d00cad642c..911b7107485c0a41c3a93fea5c66db0969d2224f 100644
 --- a/src/eventsub/index.ts

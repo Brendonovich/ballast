@@ -1,9 +1,8 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Twitch from "@brendonovich/alchemy-twitch";
 import * as Alchemy from "alchemy";
-import { AlchemyContext } from "alchemy/AlchemyContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Effect, Option, Result } from "effect";
+import { Effect, Result } from "effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { FetchHttpClient } from "effect/http";
@@ -128,7 +127,7 @@ export default BallastCloudWorker.make(
       }),
     );
 
-    const consume = Twitch.EventSub.consume(
+    yield* Twitch.EventSub.consume(
       conduit,
       Twitch.EventSub.subscriptionTypes,
       (notification) =>
@@ -143,16 +142,6 @@ export default BallastCloudWorker.make(
           }),
         ),
     );
-    // alchemy-twitch skips the shard under AlchemyContext.dev; dev has a public URL.
-    const alchemyContext = yield* Effect.serviceOption(AlchemyContext);
-    yield* (Option.isSome(alchemyContext)
-      ? consume.pipe(
-          Effect.provideService(AlchemyContext, {
-            ...alchemyContext.value,
-            dev: false,
-          }),
-        )
-      : consume);
 
     return {
       fetch: Effect.gen(function* () {
