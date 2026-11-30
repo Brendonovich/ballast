@@ -14,6 +14,23 @@ const repoRoot = resolve(agentRoot, "../..");
 const outDir = join(agentRoot, "dist-service");
 const requireFromAgent = createRequire(join(agentRoot, "package.json"));
 
+// The cloud a packaged service defaults to when nothing is configured (config.ts
+// defaultCloudUrl). CI passes the URL of the deployment made from the dev branch;
+// local builds leave it unset and fall back to the dev cloud in source.
+const cloudUrl = (process.env.BALLAST_CLOUD_URL ?? "").trim().replace(/\/+$/, "");
+if (cloudUrl !== "") {
+  let parsed;
+  try {
+    parsed = new URL(cloudUrl);
+  } catch {
+    throw new Error("BALLAST_CLOUD_URL must be an http(s) URL, not " + cloudUrl);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+    throw new Error("BALLAST_CLOUD_URL must be an http(s) URL, not " + cloudUrl);
+}
+const cloudDefine =
+  cloudUrl === "" ? {} : { __BALLAST_CLOUD_URL__: JSON.stringify(cloudUrl) };
+
 const exists = async (path) => {
   try {
     await access(path);
@@ -104,6 +121,7 @@ const bundle = async (input, output, options = {}) => {
     input,
     platform: "node",
     external: options.external ?? [],
+    ...(Object.keys(cloudDefine).length === 0 ? {} : { transform: { define: cloudDefine } }),
     onwarn(warning) {
       if (warning.code === "UNRESOLVED_IMPORT" || warning.code === "CIRCULAR_DEPENDENCY") return;
       console.warn(`[build-service] ${warning.message}`);
@@ -428,5 +446,6 @@ await writeFile(
 );
 
 console.log(
-  `[build-service] ${outDir} (main ${mainBytes} bytes, plan-worker ${workerBytes} bytes, version ${version})`,
+  `[build-service] ${outDir} (main ${mainBytes} bytes, plan-worker ${workerBytes} bytes, version ${version})` +
+    (cloudUrl === "" ? "" : `, cloud ${cloudUrl}`),
 );

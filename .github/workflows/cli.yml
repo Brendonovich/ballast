@@ -109,6 +109,9 @@ jobs:
       BALLAST_VERSION: ${{ needs.plan.outputs.version }}
       BALLAST_CHANNEL: ${{ needs.plan.outputs.channel }}
       BALLAST_RELEASE_ORIGIN: ${{ vars.BALLAST_RELEASE_ORIGIN || 'https://ballast-release.brendonovich.workers.dev/release' }}
+      # The cloud deployed from dev (.github/workflows/cloud.yml); build-service bakes it in
+      # as the default a packaged machine signs in to.
+      BALLAST_CLOUD_URL: ${{ vars.BALLAST_CLOUD_ORIGIN || 'https://ballast-cloud-dev-brendonovich.brendonovich.workers.dev' }}
     outputs:
       digest: ${{ steps.upload.outputs.digest }}
     steps:

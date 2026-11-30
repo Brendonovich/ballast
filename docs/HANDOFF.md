@@ -84,6 +84,8 @@ still open, and what to build next.
 - **Cloud.** Cloudflare Worker/Alchemy app for accounts, Twitch OAuth/EventSub and webhook
   ingress, machine sign-in/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; it has
   been exercised end to end against the deployed dev Worker and a real Anomaly sign-in.
+  `.github/workflows/cloud.yml` deploys the dev stage from the `dev` branch, and desktop/CLI
+  builds bake that URL in as the default cloud (`BALLAST_CLOUD_ORIGIN`).
 - **Cloud OAuth server (0017, 0018).** The cloud is an OAuth 2.0 authorization server for
   its own APIs. A machine signs in with the device grant (`ballast cloud login`) and receives
   a 15-minute opaque access token and a rotating refresh token; the relay authenticates with

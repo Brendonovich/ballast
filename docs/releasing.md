@@ -88,6 +88,36 @@ then the same test) → `sign-windows-setup`. Then `publish` (both platforms in 
    requirement, which includes the bundle id and team. Changing either later strands existing
    installs on their current version.
 
+## Cloud deployments
+
+`.github/workflows/cloud.yml` deploys the cloud from `dev` on every push (and on manual
+dispatch). It applies the remote-dev stack once against the Ballast-owned state store, so it
+updates the existing dev stage in place rather than creating a second set of resources. The same
+run locally is `pnpm --filter @ballast/cloud run deploy:dev`.
+
+The stage and its public URL come from repository variables:
+
+- `BALLAST_CLOUD_STAGE` (default `dev-brendonovich`)
+- `BALLAST_CLOUD_ORIGIN` (default `https://ballast-cloud-dev-brendonovich.brendonovich.workers.dev`)
+
+Desktop and CLI builds stamp `BALLAST_CLOUD_ORIGIN` as `BALLAST_CLOUD_URL`;
+`apps/cli/scripts/build-service.mjs` bakes it into the service as `defaultCloudUrl`, so a CI
+build signs in to the cloud deployed from `dev` without any user configuration.
+
+Create the `cloud` environment (Settings → Environments) with the Cloudflare credentials and
+cloud secrets — the same values as `apps/cloud/.env`:
+
+- Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TWITCH_CLIENT_ID`,
+  `TWITCH_CLIENT_SECRET`, `BALLAST_TOKEN_KEY`, `BALLAST_TOKEN_PEPPER`, and
+  `ANOMALY_CLIENT_KEY` (optional only if Anomaly sign-in should answer 503).
+- Variables: `ANOMALY_ISSUER`, `ANOMALY_CLIENT_ID` (optional), and optionally
+  `BALLAST_CLOUD_STAGE` / `BALLAST_CLOUD_ORIGIN`.
+
+The API token must be able to manage the account's Workers, D1 databases, Durable Object
+namespaces, the Arc/Artifacts namespace used by sharing, and the `alchemy-state-store-ballast`
+state Worker. After each deploy the workflow checks `/health` and repeats the agent's device
+authorization request, so a stale scope table fails the run instead of breaking sign-in.
+
 ## CLI releases
 
 The `ballast` CLI is a self-contained service distribution: the bundled CLI (`main.mjs`), the

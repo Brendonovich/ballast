@@ -37,10 +37,20 @@ export const readEnvironment = (
   });
 
 /**
+ * Baked in by apps/cli/scripts/build-service.mjs from BALLAST_CLOUD_URL. CI
+ * builds pass the URL of the deployment made from the dev branch; when it is
+ * absent (a local build) the fallback below applies.
+ */
+declare const __BALLAST_CLOUD_URL__: string | undefined;
+
+/**
  * The cloud a machine pairs with when neither --cloud nor BALLAST_CLOUD_URL is
  * set and it has no stored pairing, so packaged builds can link out of the box.
  */
-export const defaultCloudUrl = "https://ballast-cloud-dev-brendonovich.brendonovich.workers.dev";
+export const defaultCloudUrl =
+  typeof __BALLAST_CLOUD_URL__ === "string" && __BALLAST_CLOUD_URL__ !== ""
+    ? __BALLAST_CLOUD_URL__
+    : "https://ballast-cloud-dev-brendonovich.brendonovich.workers.dev";
 
 export interface ServeOptions {
   readonly port: number;

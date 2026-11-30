@@ -17,7 +17,8 @@
     "dev:local": "alchemy dev",
     "demo": "node scripts/local-demo.mjs",
     "shares:bridge": "pnpm --filter @ballast/shares-api bridge",
-    "deploy": "alchemy deploy"
+    "deploy": "alchemy deploy",
+    "deploy:dev": "BALLAST_CLOUD_REMOTE_DEV=1 ALCHEMY_DEV_ONCE=1 alchemy dev --stage ${BALLAST_CLOUD_STAGE:-dev-$USER}"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",

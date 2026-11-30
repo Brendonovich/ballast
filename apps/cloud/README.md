@@ -60,6 +60,7 @@ Alchemy reads `.env` itself; variables set in the shell take precedence.
 pnpm typecheck
 pnpm test
 pnpm dev        # alchemy dev, remote: stage dev-brendonovich, real D1 + DO + Worker
+pnpm deploy:dev # alchemy dev, remote, one-shot (ALCHEMY_DEV_ONCE): the CI deployment path
 pnpm dev:local  # alchemy dev, fully local: local state + workerd, no Cloudflare account
 pnpm demo       # test Twitch provider + signed EventSub + relay WebSocket, against dev:local
 pnpm deploy     # alchemy deploy (the only command that contacts Cloudflare)
@@ -79,6 +80,13 @@ a custom domain, or the local dev server), so OAuth `redirect_uri`, EventSub cal
 `/hooks/...` and the share sign-in callback all use it; nothing is configured. Secrets still
 come from the gitignored `.env`. The `dev-*` stage guard in `alchemy.run.ts`
 keeps remote dev away from production.
+
+`.github/workflows/cloud.yml` deploys from `dev` on every push. It runs `pnpm deploy:dev`,
+which is the remote-dev stack applied once against the same `alchemy-state-store-ballast` state
+store, so it updates the existing stage and exits instead of watching. CI sets
+`BALLAST_CLOUD_STAGE` (default `dev-brendonovich`) and `BALLAST_CLOUD_ORIGIN`; desktop and CLI
+builds bake that URL in as their default cloud. See `docs/releasing.md` for the environment
+variables and secrets.
 
 ## Local development without Cloudflare
 
