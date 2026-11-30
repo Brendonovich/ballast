@@ -63,7 +63,13 @@ jobs:
           ANOMALY_ISSUER: ${{ vars.ANOMALY_ISSUER || 'https://account.anoma.ly' }}
           ANOMALY_CLIENT_ID: ${{ vars.ANOMALY_CLIENT_ID }}
           ANOMALY_CLIENT_KEY: ${{ secrets.ANOMALY_CLIENT_KEY }}
-        run: pnpm --filter @ballast/cloud run deploy:dev
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN is not set on the cloud environment; add it in Settings → Environments → cloud." >&2
+            exit 1
+          fi
+          pnpm --filter @ballast/cloud run deploy:dev
       - name: Verify the deployment
         run: |
           set -euo pipefail
