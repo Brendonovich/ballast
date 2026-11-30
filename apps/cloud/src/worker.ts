@@ -107,16 +107,7 @@ export default BallastCloudWorker.make(
     // Project sharing: the shares API Worker over a service binding.
     const shares = yield* Cloudflare.Workers.bindWorker(SharesApi);
 
-    // One app-wide conduit. Its shard points at this Worker; every account's
-    // subscriptions are fanned out from the conduit route.
     const conduit = yield* Twitch.EventSub.Conduit("BallastEventSub");
-    const eventSubTypes = Object.keys(
-      Twitch.EventSub.subscriptions,
-    ) as ReadonlyArray<Twitch.EventSub.SubscriptionType>;
-
-    // Subscriptions belong to the conduit, not to the ingress route.
-    // manage() declares the Twitch app credentials and conduit-id binding
-    // during init and leaves the Helix calls to the runtime methods.
     const eventSub = yield* Twitch.EventSub.manage(conduit);
 
     // The URL binding is only readable at request time, so the app is built on first use.
@@ -137,22 +128,22 @@ export default BallastCloudWorker.make(
       }),
     );
 
-    // Register the conduit route. Deploying this call points the conduit shard here.
-    const consume = Twitch.EventSub.consume(conduit, eventSubTypes, (notification) =>
-      Effect.flatMap(app, (service) =>
-        service.handleEventSubNotification({
-          messageId: notification.messageId,
-          messageTimestamp: notification.messageTimestamp,
-          receivedAt: notification.receivedAt,
-          subscription: notification.subscription,
-          type: notification.type,
-          payload: notification.payload,
-        }),
-      ),
+    const consume = Twitch.EventSub.consume(
+      conduit,
+      Twitch.EventSub.subscriptionTypes,
+      (notification) =>
+        Effect.flatMap(app, (service) =>
+          service.handleEventSubNotification({
+            messageId: notification.messageId,
+            messageTimestamp: notification.messageTimestamp,
+            receivedAt: notification.receivedAt,
+            subscription: notification.subscription,
+            type: notification.type,
+            payload: notification.payload,
+          }),
+        ),
     );
-    // The package skips the conduit shard whenever AlchemyContext.dev is true,
-    // but dev uses a real workers.dev URL that Twitch can reach. Only a deploy
-    // is live anyway, so presenting dev as live just adds the shard.
+    // alchemy-twitch skips the shard under AlchemyContext.dev; dev has a public URL.
     const alchemyContext = yield* Effect.serviceOption(AlchemyContext);
     yield* (Option.isSome(alchemyContext)
       ? consume.pipe(

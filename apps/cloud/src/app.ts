@@ -108,7 +108,6 @@ export interface RelayStreamAccess {
   readonly relayStreamId: string;
 }
 
-/** A decoded conduit delivery handed to the cloud app for fan-out. */
 export interface EventSubNotification {
   readonly messageId: string;
   readonly messageTimestamp: Date;
@@ -136,11 +135,6 @@ export interface CloudAppService {
   readonly authenticateRelay: (
     request: HttpRequest,
   ) => Effect.Effect<RelayStreamAccess, HttpError>;
-  /**
-   * Fan out one conduit delivery: resolve the connection that owns the
-   * provider subscription, dedupe Twitch's retries and enqueue the event on
-   * that connection's relay stream.
-   */
   readonly handleEventSubNotification: (
     notification: EventSubNotification,
   ) => Effect.Effect<void, HttpError>;
@@ -1417,10 +1411,6 @@ export const makeCloudApp = (
         );
       });
 
-    /**
-     * Reject a condition that would subscribe on behalf of a user who hasn't
-     * granted it. Shared by the legacy per-account webhook and the conduit.
-     */
     const validateSubscriptionCondition = (
       account: TwitchAccountRow,
       subscription: {
@@ -1452,7 +1442,6 @@ export const makeCloudApp = (
         if (invalid !== undefined) return yield* badRequest(invalid);
       });
 
-    /** Deduplicate and relay one notification that already passed validation. */
     const processNotification = (input: {
       readonly account: TwitchAccountRow;
       readonly subscription: {

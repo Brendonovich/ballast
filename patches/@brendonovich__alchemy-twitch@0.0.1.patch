@@ -40,27 +40,63 @@ index 0000000000000000000000000000000000000000..409105827bc870a64b714ba60663ae66
 +    };
 +});
 diff --git a/dist/eventsub/index.d.ts b/dist/eventsub/index.d.ts
-index c8e31a95c5d9bead15c5b69a5ae8daa0fd882f91..85522b83cdf5c4cf8061adf2f569930992f9ff39 100644
+index c8e31a95c5d9bead15c5b69a5ae8daa0fd882f91..5eb49d9b4bcbf4ea2b3cb89e65f1cc4ef145a0ca 100644
 --- a/dist/eventsub/index.d.ts
 +++ b/dist/eventsub/index.d.ts
-@@ -1,5 +1,6 @@
+@@ -1,9 +1,10 @@
  export * from "./Conduit.ts";
  export * from "./ConduitShard.ts";
 +export * from "./ConduitSubscriptions.ts";
  export * from "./EventSource.ts";
  export * from "./EventSourceLive.ts";
  export type { CreatedSubscription } from "./helix.ts";
+-export { buildCondition, decodeEvent, isSubscriptionType, subscriptions, UnknownSubscriptionType, } from "./registry.ts";
++export { buildCondition, decodeEvent, isSubscriptionType, subscriptionTypes, subscriptions, UnknownSubscriptionType, } from "./registry.ts";
+ export type { ConditionOf, NotificationFor, PayloadOf, SubscriptionDefinition, SubscriptionDefinitionFor, SubscriptionNotification, } from "./registry.ts";
+ export * as Schemas from "./schemas.ts";
+ export { computeSignature, decodeWebhook, verifyWebhook, WebhookMessage, WebhookPayloadError, WebhookSubscription, WebhookVerificationError, MESSAGE_ID_HEADER, MESSAGE_SIGNATURE_HEADER, MESSAGE_TIMESTAMP_HEADER, MESSAGE_TYPE_HEADER, } from "./webhook.ts";
 diff --git a/dist/eventsub/index.js b/dist/eventsub/index.js
-index a9aa3ae6cf516a3f252aff02dd6cdb71c7514584..a9a351a6e846e8d8c6ff7700e474255f09c16924 100644
+index a9aa3ae6cf516a3f252aff02dd6cdb71c7514584..141f35ee4a5dbca016c723c6bdba95622666b3a6 100644
 --- a/dist/eventsub/index.js
 +++ b/dist/eventsub/index.js
-@@ -1,5 +1,6 @@
+@@ -1,8 +1,9 @@
  export * from "./Conduit.js";
  export * from "./ConduitShard.js";
 +export * from "./ConduitSubscriptions.js";
  export * from "./EventSource.js";
  export * from "./EventSourceLive.js";
- export { buildCondition, decodeEvent, isSubscriptionType, subscriptions, UnknownSubscriptionType, } from "./registry.js";
+-export { buildCondition, decodeEvent, isSubscriptionType, subscriptions, UnknownSubscriptionType, } from "./registry.js";
++export { buildCondition, decodeEvent, isSubscriptionType, subscriptionTypes, subscriptions, UnknownSubscriptionType, } from "./registry.js";
+ export * as Schemas from "./schemas.js";
+ export { computeSignature, decodeWebhook, verifyWebhook, WebhookMessage, WebhookPayloadError, WebhookSubscription, WebhookVerificationError, MESSAGE_ID_HEADER, MESSAGE_SIGNATURE_HEADER, MESSAGE_TIMESTAMP_HEADER, MESSAGE_TYPE_HEADER, } from "./webhook.js";
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/dist/eventsub/registry.d.ts b/dist/eventsub/registry.d.ts
+index 60864116fbd70c5ad151427958c5adcc34cca4a7..06726b88f86f8d9500bd74c95a174236b1556a33 100644
+--- a/dist/eventsub/registry.d.ts
++++ b/dist/eventsub/registry.d.ts
+@@ -252,6 +252,8 @@ export declare const subscriptions: {
+     }>;
+ };
+ export type SubscriptionType = keyof typeof subscriptions;
++/** Every subscription type in the registry, as a typed list. */
++export declare const subscriptionTypes: ReadonlyArray<SubscriptionType>;
+ export type SubscriptionDefinitionFor<K extends SubscriptionType> = (typeof subscriptions)[K];
+ export type ConditionOf<K extends SubscriptionType> = Schema.Schema.Type<SubscriptionDefinitionFor<K>["condition"]>;
+ export type PayloadOf<K extends SubscriptionType> = Schema.Schema.Type<SubscriptionDefinitionFor<K>["payload"]>;
+diff --git a/dist/eventsub/registry.js b/dist/eventsub/registry.js
+index dbd2a27f9db5a19cd3a1bde3546213929e62aca5..116fc699a3eb086afda467d674d3b584844beadf 100644
+--- a/dist/eventsub/registry.js
++++ b/dist/eventsub/registry.js
+@@ -121,6 +121,8 @@ export const subscriptions = {
+     }),
+ };
+ export const isSubscriptionType = (value) => Object.hasOwn(subscriptions, value);
++/** Every subscription type in the registry, as a typed list. */
++export const subscriptionTypes = Object.keys(subscriptions);
+ export class UnknownSubscriptionType extends Data.TaggedError("UnknownSubscriptionType") {
+ }
+ // Each type's payload codec is only ever paired with its own `type`, so the
 diff --git a/src/eventsub/ConduitSubscriptions.ts b/src/eventsub/ConduitSubscriptions.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..9ad2b47e673fdc05ca9f42799618523a841fc18b
@@ -109,7 +145,7 @@ index 0000000000000000000000000000000000000000..9ad2b47e673fdc05ca9f42799618523a
 +    };
 +  });
 diff --git a/src/eventsub/index.ts b/src/eventsub/index.ts
-index 306fb7b2579589dbdadb50b2d81d54d00cad642c..0e9a4fd98030d58c3b531d322c6de5fb3a0b9435 100644
+index 306fb7b2579589dbdadb50b2d81d54d00cad642c..911b7107485c0a41c3a93fea5c66db0969d2224f 100644
 --- a/src/eventsub/index.ts
 +++ b/src/eventsub/index.ts
 @@ -1,5 +1,6 @@
@@ -119,3 +155,25 @@ index 306fb7b2579589dbdadb50b2d81d54d00cad642c..0e9a4fd98030d58c3b531d322c6de5fb
  export * from "./EventSource.ts";
  export * from "./EventSourceLive.ts";
  export type { CreatedSubscription } from "./helix.ts";
+@@ -7,6 +8,7 @@ export {
+   buildCondition,
+   decodeEvent,
+   isSubscriptionType,
++  subscriptionTypes,
+   subscriptions,
+   UnknownSubscriptionType,
+ } from "./registry.ts";
+diff --git a/src/eventsub/registry.ts b/src/eventsub/registry.ts
+index bb468499a1424468eb75536c0b4c333c0ed797f4..30de7d9321d3c7fb63d0b299f6d0b0ea1822131b 100644
+--- a/src/eventsub/registry.ts
++++ b/src/eventsub/registry.ts
+@@ -167,6 +167,9 @@ export const subscriptions = {
+ } as const;
+ 
+ export type SubscriptionType = keyof typeof subscriptions;
++
++/** Every subscription type in the registry, as a typed list. */
++export const subscriptionTypes = Object.keys(subscriptions) as ReadonlyArray<SubscriptionType>;
+ export type SubscriptionDefinitionFor<K extends SubscriptionType> = (typeof subscriptions)[K];
+ export type ConditionOf<K extends SubscriptionType> = Schema.Schema.Type<
+   SubscriptionDefinitionFor<K>["condition"]
