@@ -114,22 +114,34 @@ export const SharingSection = (): JSX.Element => {
                 <p class="text-[11px] text-faint">
                   {server.default ? "Default · " : ""}
                   {server.projects === 1 ? "1 project" : `${server.projects} projects`}
-                  <Show when={server.viaCloud}> · uses your cloud sign-in</Show>
+                  <Show when={server.viaCloud}>
+                    {who(server) === undefined
+                      ? " · needs your cloud sign-in"
+                      : " · uses your cloud sign-in"}
+                  </Show>
                   <Show when={server.signedInAt}>{(at) => <> · signed in {formatDateTime(at())}</>}</Show>
                 </p>
               </div>
               <Show
                 when={who(server)}
                 fallback={
-                  <Button
-                    variant="primary"
-                    size="small"
-                    data-testid="share-sign-in"
-                    loading={store.isPending("shares:sign-in")}
-                    onClick={() => void signIn(server.url)}
+                  <Show
+                    when={server.viaCloud}
+                    fallback={
+                      <Button
+                        variant="primary"
+                        size="small"
+                        data-testid="share-sign-in"
+                        loading={store.isPending("shares:sign-in")}
+                        onClick={() => void signIn(server.url)}
+                      >
+                        Sign in with Anomaly
+                      </Button>
+                    }
                   >
-                    Sign in with Anomaly
-                  </Button>
+                    {/* One sign-in (0018): the cloud section owns it. */}
+                    <span class="text-[11px] text-faint">Sign in again under Cloud</span>
+                  </Show>
                 }
               >
                 {(name) => (

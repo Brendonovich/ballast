@@ -114,6 +114,11 @@ export const SettingsScreen = (): JSX.Element => {
   };
 
   const cloud = () => store.cloud();
+  // Decision 0018: the machine token also covers publishing. A session issued
+  // before that scope existed has to sign in again before Sharing lights up.
+  const sharesEnabled = (): boolean => cloud()?.token?.scopes.includes("shares:write") ?? false;
+  const needsSharingScope = (): boolean =>
+    cloud()?.state === "signed-in" && !sharesEnabled();
 
   return (
     <div>
@@ -245,61 +250,80 @@ export const SettingsScreen = (): JSX.Element => {
         <Show
           when={cloud()?.state === "signed-in"}
           fallback={
-            <div class="mt-3 space-y-2">
-              <div class="flex flex-wrap items-end gap-2">
-                <Field label="Machine name" class="w-44">
-                  <TextInput
-                    data-testid="cloud-machine-name"
-                    value={machineName()}
-                    onInput={(event) => setMachineName(event.currentTarget.value)}
-                    placeholder="Studio PC"
-                  />
-                </Field>
-                <Button
-                  variant="neutral"
-                  data-testid="cloud-begin"
-                  loading={store.isPending("cloud:begin")}
-                  onClick={() => void beginPairing()}
-                >
-                  Sign in
-                </Button>
-              </div>
-              <Show when={session()}>
-                {(login) => (
-                  <div class="rounded-md border border-edge bg-layer px-3 py-2.5">
-                    <div class="flex items-center gap-2 text-[12px]">
-                      <span class="text-muted">Enter this code:</span>
-                      <span class="font-mono text-[14px] tracking-widest text-strong">
-                        {login().userCode}
-                      </span>
-                      <a
-                        href={login().verificationUriComplete ?? login().verificationUri}
-                        target="_blank"
-                        rel="noreferrer"
-                        class="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
-                      >
-                        Open page <ExternalLinkIcon size={11} />
-                      </a>
-                    </div>
-                    <p class="mt-1 text-[11px] text-muted">
-                      Open the page on any device, sign in with Anomaly and approve this machine.
-                      This also signs it in for sharing to the Ballast cloud.
-                    </p>
-                  </div>
-                )}
-              </Show>
+            <div class="mt-3 flex flex-wrap items-end gap-2">
+              <Field label="Machine name" class="w-44">
+                <TextInput
+                  data-testid="cloud-machine-name"
+                  value={machineName()}
+                  onInput={(event) => setMachineName(event.currentTarget.value)}
+                  placeholder="Studio PC"
+                />
+              </Field>
+              <Button
+                variant="neutral"
+                data-testid="cloud-begin"
+                loading={store.isPending("cloud:begin")}
+                onClick={() => void beginPairing()}
+              >
+                Sign in
+              </Button>
             </div>
           }
         >
-          <div class="mt-3 flex items-center gap-2">
-            <Button
-              variant="ghost"
-              data-testid="cloud-unpair"
-              onClick={() => setUnpairOpen(true)}
-            >
-              Sign out
-            </Button>
+          <div class="mt-3 space-y-2">
+            <Show when={needsSharingScope()}>
+              <div class="rounded-md border border-edge bg-layer px-3 py-2.5">
+                <p class="text-[12px] text-warning">
+                  Signing in again is needed before this machine can publish to the Ballast cloud:
+                  this session predates sharing.
+                </p>
+                <div class="mt-2 flex items-center gap-2">
+                  <Button
+                    variant="neutral"
+                    size="small"
+                    data-testid="cloud-begin-sharing"
+                    loading={store.isPending("cloud:begin")}
+                    onClick={() => void beginPairing()}
+                  >
+                    Sign in again
+                  </Button>
+                </div>
+              </div>
+            </Show>
+            <div class="flex items-center gap-2">
+              <Button
+                variant="ghost"
+                data-testid="cloud-unpair"
+                onClick={() => setUnpairOpen(true)}
+              >
+                Sign out
+              </Button>
+            </div>
           </div>
+        </Show>
+        <Show when={session()}>
+          {(login) => (
+            <div class="mt-3 rounded-md border border-edge bg-layer px-3 py-2.5">
+              <div class="flex items-center gap-2 text-[12px]">
+                <span class="text-muted">Enter this code:</span>
+                <span class="font-mono text-[14px] tracking-widest text-strong">
+                  {login().userCode}
+                </span>
+                <a
+                  href={login().verificationUriComplete ?? login().verificationUri}
+                  target="_blank"
+                  rel="noreferrer"
+                  class="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
+                >
+                  Open page <ExternalLinkIcon size={11} />
+                </a>
+              </div>
+              <p class="mt-1 text-[11px] text-muted">
+                Open the page on any device, sign in with Anomaly and approve this machine.
+                This also signs it in for sharing to the Ballast cloud.
+              </p>
+            </div>
+          )}
         </Show>
       </Section>
 
