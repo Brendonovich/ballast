@@ -455,6 +455,12 @@ there). Three changes make that true:
 - **Fixed origin.** `BALLAST_ARTIFACT_PORT` defaults to `47831` instead of an
   ephemeral port; the gateway binds `127.0.0.1` only. Copied URLs therefore
   survive restarts. `0` remains a test-only ephemeral mode.
+  When the service itself is exposed (`BALLAST_SERVICE_HOST` / `--host`), the
+  gateway listens on every interface instead, so the app page can embed an
+  artifact over the address the browser used. The minted URL stays loopback
+  (browser sources on this machine need it); the web app swaps in the host it
+  was loaded from, and the artifact CSP admits the bound interface and every
+  `BALLAST_TRUSTED_ORIGINS` origin as a frame ancestor and WebSocket target.
 - **Derived capability.** The stable URL is
   `http://127.0.0.1:47831/a/a1.<projectId>.<hmac>/<artifact>/index.html`, where
   `hmac = HMAC-SHA256(secret, "ballast-artifact-v1:<projectId>")` and the

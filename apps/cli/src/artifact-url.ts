@@ -84,6 +84,71 @@ export interface ParsedStableToken {
   readonly projectId: string;
 }
 
+/** The network facts the gateway and its CSP depend on. */
+export interface ArtifactGatewayNetwork {
+  readonly host?: string | undefined;
+  readonly trustedOrigins?: ReadonlyArray<string> | undefined;
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/**
+ * Artifacts are exposed on every interface once the service is, rather than on
+ * one address: a browser on this machine still loads the 127.0.0.1 URLs that
+ * browser sources copy, and a remote browser reaches the same gateway through
+ * the interface it already used for the app.
+ */
+export const artifactGatewayBindHost = (host: string | undefined): string =>
+  host === undefined || LOOPBACK_HOSTS.has(host) ? "127.0.0.1" : "0.0.0.0";
+
+const hostFromOrigin = (origin: string): string | undefined => {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * CSP for a built artifact: it runs its own bundle, opens its own WebSocket and
+ * may be framed by the app page, which is loopback, the desktop shell, the
+ * interface the service bound, or a configured reverse-proxy origin.
+ */
+export const artifactContentSecurityPolicy = (
+  listening: number,
+  network: ArtifactGatewayNetwork = {},
+): string => {
+  const hosts = new Set<string>(["127.0.0.1", "localhost"]);
+  // A wildcard bind has no single address to name; loopback and the configured
+  // origins still describe every browser that can reach it.
+  const bound = network.host;
+  if (bound !== undefined && bound !== "0.0.0.0" && bound !== "::" && bound !== "[::]") {
+    hosts.add(bound);
+  }
+  const frameAncestors = [...hosts].map((host) => "http://" + host + ":*");
+  for (const origin of network.trustedOrigins ?? []) {
+    frameAncestors.push(origin);
+    const host = hostFromOrigin(origin);
+    if (host !== undefined && host !== "") {
+      hosts.add(host);
+      frameAncestors.push("http://" + host + ":*");
+    }
+  }
+  frameAncestors.push("ballast://app");
+  const connect = [
+    ...[...hosts].map((host) => "ws://" + host + ":" + String(listening)),
+    "'self'",
+  ];
+  return (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data:; connect-src " +
+    connect.join(" ") +
+    "; frame-ancestors " +
+    frameAncestors.join(" ") +
+    "; base-uri 'none'; form-action 'none'"
+  );
+};
+
 /** Parse the self-describing stable token, without verifying it. */
 export const parseArtifactStableToken = (token: string): ParsedStableToken | undefined => {
   if (token.length > 256) return undefined;

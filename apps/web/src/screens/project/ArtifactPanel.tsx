@@ -3,6 +3,7 @@ import type { JSX } from "solid-js";
 import type { ArtifactSummary, ArtifactView } from "@ballast/agent-protocol";
 
 import { useAgent } from "../../state/context.tsx";
+import { artifactFrameUrl } from "../../lib/artifact-url.ts";
 import { artifactErrorSource, artifactStatusLabel } from "../../lib/format.ts";
 import {
   MaximizeIcon,
@@ -161,7 +162,7 @@ export const ArtifactPanel = (props: {
     if (frame?.contentWindow == null || current === undefined) return;
     frame.contentWindow.postMessage(
       { type: "ballast:color-scheme", scheme: colorScheme() },
-      new URL(current.pageUrl, window.location.href).origin,
+      new URL(artifactFrameUrl(current.pageUrl, window.location)).origin,
     );
   };
   createEffect(sendColorScheme);
@@ -256,7 +257,7 @@ export const ArtifactPanel = (props: {
                 ref={frame}
                 onLoad={sendColorScheme}
                 title={props.artifact.title ?? props.artifact.name}
-                src={current().pageUrl}
+                src={artifactFrameUrl(current().pageUrl, window.location)}
                 sandbox={ARTIFACT_SANDBOX}
                 referrerpolicy="no-referrer"
                 class="h-full w-full border-0 bg-canvas"

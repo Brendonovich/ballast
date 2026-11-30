@@ -37,7 +37,12 @@ import {
   type TimerSummary,
   type UnitSummary,
 } from "@ballast/agent-protocol";
-import { artifactOriginFromEnv, artifactPageUrl } from "../artifact-url.ts";
+import {
+  artifactContentSecurityPolicy,
+  artifactGatewayBindHost,
+  artifactOriginFromEnv,
+  artifactPageUrl,
+} from "../artifact-url.ts";
 import { EventLog, Logs, ServiceHub } from "./telemetry.ts";
 import { ArtifactTokens } from "./artifact-tokens.ts";
 import { EventHistory } from "./event-history.ts";
@@ -260,8 +265,21 @@ const timerSummaries = (
   return [...byName.values()];
 };
 
-export const ArtifactGatewayLive = Layer.effect(
-  ArtifactGateway,
+export interface ArtifactGatewayOptions {
+  /**
+   * Interface the service bound. The gateway follows it: loopback stays the
+   * default, and exposing the service also exposes artifacts so the app page
+   * can embed one over the same network the browser reached it from.
+   */
+  readonly host?: string | undefined;
+  /**
+   * Reverse-proxy origins (BALLAST_TRUSTED_ORIGINS) allowed to frame
+   * artifacts, alongside loopback and the desktop shell's `ballast://app`.
+   */
+  readonly trustedOrigins?: ReadonlyArray<string> | undefined;
+}
+
+const artifactGateway = (options: ArtifactGatewayOptions) =>
   Effect.gen(function* () {
     const projects = yield* ProjectManager;
     const runtime = yield* ProjectRuntime;
@@ -305,7 +323,7 @@ export const ArtifactGatewayLive = Layer.effect(
           ),
         );
       server.once("error", onError);
-      server.listen(configured.port, "127.0.0.1", () => {
+      server.listen(configured.port, artifactGatewayBindHost(options.host), () => {
         server.off("error", onError);
         const address = server.address();
         resume(
@@ -922,12 +940,7 @@ export const ArtifactGatewayLive = Layer.effect(
         }
         const headers: Record<string, string> = {
           "content-type": CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
-          "content-security-policy":
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ws://127.0.0.1:" +
-            String(listening) +
-            " ws://localhost:" +
-            String(listening) +
-            "; frame-ancestors http://127.0.0.1:* http://localhost:* ballast://app; base-uri 'none'; form-action 'none'",
+          "content-security-policy": artifactContentSecurityPolicy(listening, options),
           "referrer-policy": "no-referrer",
           "x-content-type-options": "nosniff",
           "cache-control": requestUrl.pathname.includes("/index.html") || requestUrl.pathname.endsWith("/")
@@ -1040,5 +1053,11 @@ export const ArtifactGatewayLive = Layer.effect(
         }),
     };
     return gateway;
-  }),
-);
+  });
+
+/**
+ * One artifact gateway per service. `ArtifactGatewayLive({ host, trustedOrigins })`
+ * lets the app page frame artifacts from the address the browser used.
+ */
+export const ArtifactGatewayLive = (options: ArtifactGatewayOptions = {}) =>
+  Layer.effect(ArtifactGateway, artifactGateway(options));

@@ -163,7 +163,10 @@ const makeLayers = (
     Layer.provideMerge(events),
   );
   const tokens = ArtifactTokensLive.pipe(Layer.provideMerge(projects));
-  const gateway = ArtifactGatewayLive.pipe(
+  const gateway = ArtifactGatewayLive({
+    host: options.host,
+    trustedOrigins: options.trustedOrigins,
+  }).pipe(
     Layer.provideMerge(tokens),
     Layer.provideMerge(projects),
   );
