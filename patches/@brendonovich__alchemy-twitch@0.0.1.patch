@@ -1,4 +1,4 @@
-diff --git adist/eventsub/ConduitSubscriptions.d.ts b/dist/eventsub/ConduitSubscriptions.d.ts
+diff --git a/dist/eventsub/ConduitSubscriptions.d.ts b/dist/eventsub/ConduitSubscriptions.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..ddb7cef8e1f5309b71a363ea4e2d32e6f65d6c87
 --- /dev/null
@@ -12,7 +12,7 @@ index 0000000000000000000000000000000000000000..ddb7cef8e1f5309b71a363ea4e2d32e6
 +export type ConduitSubscriptions = Pick<EventSubConsumer<SubscriptionType>, "conduitId" | "subscribe" | "unsubscribe">;
 +/** The conduit-level subscription manager: create and delete app-token subscriptions on a conduit. */
 +export declare const manage: (conduit: Pick<Conduit, "LogicalId" | "conduitId">) => Effect.Effect<ConduitSubscriptions, never, TwitchApp>;
-diff --git adist/eventsub/ConduitSubscriptions.js b/dist/eventsub/ConduitSubscriptions.js
+diff --git a/dist/eventsub/ConduitSubscriptions.js b/dist/eventsub/ConduitSubscriptions.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..409105827bc870a64b714ba60663ae66a1d6c31f
 --- /dev/null
@@ -61,7 +61,7 @@ index a9aa3ae6cf516a3f252aff02dd6cdb71c7514584..a9a351a6e846e8d8c6ff7700e474255f
  export * from "./EventSource.js";
  export * from "./EventSourceLive.js";
  export { buildCondition, decodeEvent, isSubscriptionType, subscriptions, UnknownSubscriptionType, } from "./registry.js";
-diff --git asrc/eventsub/ConduitSubscriptions.ts b/src/eventsub/ConduitSubscriptions.ts
+diff --git a/src/eventsub/ConduitSubscriptions.ts b/src/eventsub/ConduitSubscriptions.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..9ad2b47e673fdc05ca9f42799618523a841fc18b
 --- /dev/null
