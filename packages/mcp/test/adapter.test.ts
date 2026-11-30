@@ -12,6 +12,7 @@ import {
   checkData,
   classifyDiagnostics,
   matchProjectReference,
+  matchProjectWorkingDirectory,
 } from "../src/adapter.ts";
 import type { CheckResult, ProjectAdapter } from "../src/adapter.ts";
 import { toolError } from "../src/errors.ts";
@@ -141,6 +142,30 @@ describe("project resolution", () => {
     expect("error" in match ? match.error : "").toContain("ambiguous");
     expect("error" in match ? match.error : "").toContain("proj_a");
     expect("error" in match ? match.error : "").toContain("proj_b");
+  });
+
+  it("matches the project containing the working directory", () => {
+    const atRoot = matchProjectWorkingDirectory(projects, chat.root);
+    expect("project" in atRoot ? atRoot.project.id : "error").toBe("proj_chat");
+    const inSubdirectory = matchProjectWorkingDirectory(projects, chat.root + "/src/handlers");
+    expect("project" in inSubdirectory ? inSubdirectory.project.id : "error").toBe("proj_chat");
+  });
+
+  it("prefers the deepest project containing the working directory", () => {
+    const nested = project("proj_nested", "Nested", chat.root + "/examples/nested");
+    const match = matchProjectWorkingDirectory(
+      [chat, nested],
+      chat.root + "/examples/nested/src",
+    );
+    expect("project" in match ? match.project.id : "error").toBe("proj_nested");
+  });
+
+  it("explains when the working directory is outside every project", () => {
+    const match = matchProjectWorkingDirectory(projects, "/Users/me/elsewhere");
+    const message = "error" in match ? match.error : "";
+    expect(message).toContain("No Ballast project contains the MCP working directory");
+    expect(message).toContain(chat.root);
+    expect(message).toContain(other.root);
   });
 });
 

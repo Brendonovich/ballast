@@ -48,6 +48,7 @@ import { ShareServersLive } from "./share-servers.ts";
 import { AgentRpcsLive } from "./rpc.ts";
 import { ensureProjectTypes } from "./scaffold.ts";
 import { ensureMcpLauncher } from "./agent-configs.ts";
+import { readOrCreateSessionKey } from "./session.ts";
 import {
   EventLog,
   EventLogLive,
@@ -220,6 +221,11 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
     const stdio = yield* Stdio.Stdio;
     const stdoutIsTerminal = yield* stdio.stdoutIsTerminal;
     const token = yield* makeServiceToken();
+    // Browser sessions are signed with a persisted secret so a restart (or a
+    // browser restart) does not sign the UI out; see service/session.ts.
+    const sessionKey = yield* readOrCreateSessionKey(options.stateDir).pipe(
+      Effect.mapError((cause) => new Error("Could not prepare the browser session key: " + errorMessage(cause))),
+    );
     const portRef = yield* Ref.make(options.port);
     const version = yield* resolveServiceVersion().pipe(
       Effect.catch(() => Effect.succeed(AGENT_VERSION)),
@@ -300,6 +306,7 @@ export const runServe = (options: ServeOptions): Effect.Effect<number, Error> =>
         });
       yield* registerHttpRoutes(router, {
         token,
+        sessionKey,
         host: options.host,
         dev: options.dev,
         devToken: devToken === undefined || devToken === "" ? undefined : devToken,

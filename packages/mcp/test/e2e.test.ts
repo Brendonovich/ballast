@@ -22,7 +22,10 @@ afterAll(async () => {
   if (service !== undefined) await cleanupService(service);
 });
 
-const clientLayer = (env: Readonly<Record<string, string | undefined>>) =>
+const clientLayer = (
+  env: Readonly<Record<string, string | undefined>>,
+  cwd: string,
+) =>
   McpClient.layerStdio({
     name: "ballast-mcp-test",
     version: "0.0.0",
@@ -33,7 +36,7 @@ const clientLayer = (env: Readonly<Record<string, string | undefined>>) =>
         "--no-warnings=ExperimentalWarning",
         ...mcpCommand,
       ],
-      { cwd: mcpRoot, env },
+      { cwd, env },
     ),
     protocol: McpProtocol.v2025_11_25,
     timeout: "20 seconds",
@@ -42,13 +45,14 @@ const clientLayer = (env: Readonly<Record<string, string | undefined>>) =>
 const withClient = <A>(
   env: Readonly<Record<string, string | undefined>>,
   use: (client: McpClient.McpClient) => Effect.Effect<A, unknown>,
+  cwd: string = mcpRoot,
 ): Promise<A> =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         return yield* use(yield* McpClient.McpClient);
       }).pipe(
-        Effect.provide(clientLayer(env)),
+        Effect.provide(clientLayer(env, cwd)),
         Effect.provide(NodeServices.layer),
       ),
     ),
@@ -326,6 +330,40 @@ describe("real MCP stdio client against a real Ballast service", () => {
         const events = yield* call(client, tools, "ballast_events", { project: "E2E Project" });
         expect(Array.isArray(recordOf(events.structuredContent)?.["events"])).toBe(true);
       }),
+    );
+  }, 120_000);
+
+  it("checks the project containing the MCP working directory when project is omitted", async () => {
+    if (service === undefined) throw new Error("Service did not start");
+    const env = {
+      ...process.env,
+      BALLAST_STATE_DIR: service.stateDir,
+      BALLAST_DATA_DIR: service.dataDir,
+    };
+    const projectDir = join(service.root, "cwd-project");
+    await withClient(env, (client) =>
+      Effect.gen(function* () {
+        const tools = yield* client.listTools();
+        yield* call(client, tools, "ballast_project_init", {
+          name: "E2E Cwd",
+          dir: projectDir,
+        });
+      }),
+    );
+    await mkdir(join(projectDir, "src"), { recursive: true });
+    await withClient(
+      env,
+      (client) =>
+        Effect.gen(function* () {
+          const tools = yield* client.listTools();
+          const check = yield* call(client, tools, "ballast_check", {});
+          const data = recordOf(check.structuredContent);
+          expect(data?.["ok"]).toBe(true);
+          const snapshot = recordOf(data?.["snapshot"]);
+          expect(stringOf(snapshot, "name")).toBe("E2E Cwd");
+          expect(textOf(check)).toContain("service status at check: stopped");
+        }),
+      join(projectDir, "src"),
     );
   }, 120_000);
 

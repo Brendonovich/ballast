@@ -348,12 +348,17 @@ describe("ballast serve", () => {
         expect(exchange.status).toBe(302);
         expect(exchange.headers.get("location")).toBe("/");
         const cookie = exchange.headers.get("set-cookie") ?? "";
-        expect(cookie).toContain("ballast_session=" + registration.token);
+        const port = new URL(registration.url).port;
+        const session = cookie.split(";")[0] ?? "";
+        // The cookie is a signed session, not the per-run service token.
+        expect(session.startsWith(`ballast_session_${port}=`)).toBe(true);
+        expect(session).not.toContain(registration.token);
         expect(cookie.toLowerCase()).toContain("httponly");
         expect(cookie.toLowerCase()).toContain("samesite=strict");
+        expect(cookie.toLowerCase()).toContain("max-age=");
         const page = yield* Effect.promise(() =>
           fetch(`${registration.url}/`, {
-            headers: { cookie: "ballast_session=" + registration.token },
+            headers: { cookie: session },
           }),
         );
         expect(page.status).toBe(200);

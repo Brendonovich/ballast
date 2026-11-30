@@ -1,3 +1,4 @@
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -8,8 +9,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { AGENT_NAME, hostAllowed, originAllowed, serviceOrigin, tokenEquals } from "./config.ts";
 import type { LifecycleService } from "./lifecycle.ts";
 import { fileExists } from "./fs.ts";
-
-const SESSION_COOKIE = "ballast_session";
+import { SESSION_TTL_SECONDS, issueSession, sessionCookieName, verifySession } from "./session.ts";
 
 const MIME: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -43,6 +43,8 @@ const authorized = (
   token: string,
   devToken: string | undefined,
   dev: boolean,
+  sessionKey: string,
+  port: number,
 ): boolean => {
   const header = request.headers["authorization"];
   if (header !== undefined) {
@@ -53,7 +55,9 @@ const authorized = (
       if (dev && devToken !== undefined && tokenEquals(candidate, devToken)) return true;
     }
   }
-  const cookie = request.cookies[SESSION_COOKIE];
+  // A signed session outlives the per-run token (and the browser).
+  const cookie = request.cookies[sessionCookieName(port)];
+  if (cookie !== undefined && verifySession(sessionKey, cookie)) return true;
   if (cookie !== undefined && tokenEquals(cookie, token)) return true;
   if (dev && devToken !== undefined && cookie !== undefined && tokenEquals(cookie, devToken)) {
     return true;
@@ -134,6 +138,8 @@ const staticResponse = (
 
 export interface HttpRoutesOptions {
   readonly token: string;
+  /** Persistent secret that signs browser sessions; survives restarts. */
+  readonly sessionKey: string;
   /** Interface the server bound; its origin is admitted in addition to loopback. */
   readonly host: string;
   readonly dev: boolean;
@@ -192,11 +198,17 @@ export const registerHttpRoutes = (
         ) {
           if (!tokenEquals(queryToken, options.token)) return unauthorized();
           const response = HttpServerResponse.redirect("/");
-          return yield* HttpServerResponse.setCookie(response, SESSION_COOKIE, options.token, {
-            httpOnly: true,
-            sameSite: "strict",
-            path: "/",
-          }).pipe(Effect.orDie);
+          return yield* HttpServerResponse.setCookie(
+            response,
+            sessionCookieName(port),
+            issueSession(options.sessionKey),
+            {
+              httpOnly: true,
+              sameSite: "strict",
+              path: "/",
+              maxAge: Duration.seconds(SESSION_TTL_SECONDS),
+            },
+          ).pipe(Effect.orDie);
         }
         // The desktop main process uses the Node global WebSocket, which cannot
         // set an Authorization header. Scope the query-token form to the RPC
@@ -205,7 +217,16 @@ export const registerHttpRoutes = (
           if (!tokenEquals(queryToken, options.token)) return unauthorized();
           return yield* effect;
         }
-        if (!authorized(request, options.token, options.devToken, options.dev)) {
+        if (
+          !authorized(
+            request,
+            options.token,
+            options.devToken,
+            options.dev,
+            options.sessionKey,
+            port,
+          )
+        ) {
           return unauthorized();
         }
         return yield* effect;

@@ -373,11 +373,11 @@ harmless; the next client just cannot discover it until restart.
 |---|---|
 | Network exposure | Bind **explicitly** to `127.0.0.1` by default. `--host` / `BALLAST_SERVICE_HOST` (or a saved `ballast service config`) is an explicit opt-in to one interface (for example a Tailscale IP); a wildcard bind is accepted but only advertises loopback. The port is random by default. |
 | Authentication | Per-run 32-byte token in `service.json` (`0600`), compared in constant time. CLI/MCP send `Authorization: Bearer <token>`. |
-| Browser session | The shell loads `http://127.0.0.1:<port>/?token=<token>`; the service validates it, sets an `HttpOnly; SameSite=Strict; Path=/` session cookie, and redirects to `/`. The token never appears in the UI or in JS. |
-| Authorization | All RPCs require the bearer token or session cookie. `/health` is the only unauthenticated endpoint. |
+| Browser session | The shell loads `http://127.0.0.1:<port>/?token=<token>`; the service validates it, sets an `HttpOnly; SameSite=Strict; Path=/; Max-Age=30d` session cookie, and redirects to `/`. The cookie holds `<expiry>.<HMAC>` signed with `<state>/session.key` (0600), not the service token, so it survives service and browser restarts; deleting `session.key` revokes every session. The cookie name carries the port because browsers share cookies across ports on one host. The token never appears in the UI or in JS. |
+| Authorization | All RPCs require the bearer token or a valid session cookie. `/health` is the only unauthenticated endpoint. |
 | DNS rebinding / CSRF | Check `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, or exactly the bound address / a trusted proxy origin. Reject foreign `Origin` on WebSocket upgrades and state-changing HTTP requests. No CORS by default; no `Access-Control-Allow-Origin: *`. |
 | Dev UI | Only with `--dev`, allow `http://localhost:5173` (Vite) as an origin and a `BALLAST_DEV_TOKEN`; never in a packaged build. |
-| Secrets | `service.json`, `service.lock` and connection secrets are `0600` in a `0700` directory. v1 stores connection secrets in `<data>/ballast/secrets.json` (as the Twitch code already does); Phase 2 moves them to the OS keychain. Cloud machine tokens are stored the same way. |
+| Secrets | `service.json`, `service.lock`, `session.key` and connection secrets are `0600` in a `0700` directory. v1 stores connection secrets in `<data>/ballast/secrets.json` (as the Twitch code already does); Phase 2 moves them to the OS keychain. Cloud machine tokens are stored the same way. |
 | Logging | Redact the token, `Authorization`, cookie and secret fields from logs and error details. `service.json` is never copied into logs or telemetry. |
 | Shutdown | `ShutdownService` requires auth. Stop closes workers, drivers and the cloud socket, removes `service.json` and always exits 0. The caller waits for exit, then `SIGTERM`, then `SIGKILL`. Restart is stop + spawn by the caller; there is no restart RPC. |
 

@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import * as Effect from "effect/Effect";
@@ -61,7 +62,7 @@ export interface ApplyOutcome {
  */
 export interface ProjectAdapter {
   readonly listProjects: () => Effect.Effect<ReadonlyArray<ProjectSummary>, ToolError>;
-  readonly resolveProject: (reference: string) => Effect.Effect<ProjectSummary, ToolError>;
+  readonly resolveProject: (reference?: string) => Effect.Effect<ProjectSummary, ToolError>;
   readonly getProject: (projectId: string) => Effect.Effect<ProjectDetail, ToolError>;
   readonly createProject: (
     name: string,
@@ -150,6 +151,60 @@ const ambiguousProject = (
 export type ProjectMatch =
   | { readonly project: ProjectSummary }
   | { readonly error: string };
+
+/** Canonicalize symlinked temp roots (for example /var vs /private/var). */
+const canonicalPath = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+const pathContains = (root: string, target: string): boolean => {
+  const relativePath = relative(canonicalPath(root), canonicalPath(target));
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+};
+
+/**
+ * Resolve the project whose root contains the working directory. The deepest
+ * root wins so a project nested inside another one is unambiguous.
+ */
+export const matchProjectWorkingDirectory = (
+  projects: ReadonlyArray<ProjectSummary>,
+  cwd: string,
+): ProjectMatch => {
+  let target: string;
+  try {
+    target = normalizeReferencePath(cwd);
+  } catch {
+    target = cwd;
+  }
+  const matches = projects.filter((project) => pathContains(project.root, target));
+  if (matches.length === 0) {
+    return {
+      error:
+        "No Ballast project contains the MCP working directory '" +
+        target +
+        "'. Pass an id, a display name, a folder name or a project root. Known projects: " +
+        (projects.length === 0 ? "none" : projects.map(projectLabel).join(", ")),
+    };
+  }
+  const sorted = [...matches].sort(
+    (left, right) => pathSegments(right.root).length - pathSegments(left.root).length,
+  );
+  const deepest = sorted[0];
+  if (deepest === undefined) {
+    return { error: "No Ballast project contains the MCP working directory '" + target + "'." };
+  }
+  const sameDepth = sorted.filter(
+    (project) =>
+      project !== deepest &&
+      pathSegments(project.root).length === pathSegments(deepest.root).length,
+  );
+  if (sameDepth.length > 0) return ambiguousProject(target, [deepest, ...sameDepth]);
+  return { project: deepest };
+};
 
 /**
  * Resolve a project reference. Agents commonly pass either the display name
@@ -373,11 +428,17 @@ const normalizeCheck = (check: CheckResult): CheckResult => {
   };
 };
 
-export const makeProjectAdapter = (gateway: AgentGateway): ProjectAdapter => {
-  const resolveProject = (reference: string): Effect.Effect<ProjectSummary, ToolError> =>
+export const makeProjectAdapter = (
+  gateway: AgentGateway,
+  cwd: string = process.cwd(),
+): ProjectAdapter => {
+  const resolveProject = (reference?: string): Effect.Effect<ProjectSummary, ToolError> =>
     Effect.gen(function* () {
       const projects = yield* gateway.listProjects();
-      const match = matchProjectReference(projects, reference);
+      const match =
+        reference === undefined || reference.trim() === ""
+          ? matchProjectWorkingDirectory(projects, cwd)
+          : matchProjectReference(projects, reference);
       if ("error" in match) {
         return yield* Effect.fail(toolError(match.error));
       }

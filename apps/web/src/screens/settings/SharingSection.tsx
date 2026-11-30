@@ -5,7 +5,7 @@ import type { ShareServerSummary } from "@ballast/agent-protocol";
 import { useAgent } from "../../state/context.tsx";
 import { formatDateTime } from "../../lib/format.ts";
 import { openExternal } from "../../lib/open-external.ts";
-import { Button, Field, Section, Status, TextInput } from "../../ui/primitives.tsx";
+import { Button, Field, Status, TextInput, cx } from "../../ui/primitives.tsx";
 import { toast } from "../../ui/toast.tsx";
 
 const who = (server: ShareServerSummary): string | undefined => {
@@ -35,7 +35,10 @@ export const useShareSignIn = () => {
  * machine's sign-in to each server a project uses. The cloud reuses the
  * machine's cloud sign-in; other share servers get their own.
  */
-export const SharingSection = (): JSX.Element => {
+export const SharingDetails = (props: {
+  /** Runs the one cloud sign-in from this dialog, which owns the code panel. */
+  readonly onCloudSignIn?: () => void;
+}): JSX.Element => {
   const store = useAgent();
   const signIn = useShareSignIn();
   const [editing, setEditing] = createSignal(false);
@@ -47,6 +50,13 @@ export const SharingSection = (): JSX.Element => {
   });
 
   const servers = () => store.shareServers()?.servers ?? [];
+  const defaultServer = () => store.shareServers()?.defaultServer;
+  const defaultIsCloud = (): boolean => {
+    const url = defaultServer();
+    return url !== undefined && store.shareServers()?.servers.some(
+      (server) => server.url === url && server.viaCloud === true,
+    ) === true;
+  };
 
   const saveDefault = async (value?: string): Promise<void> => {
     if (await store.setDefaultShareServer(value)) setEditing(false);
@@ -54,55 +64,64 @@ export const SharingSection = (): JSX.Element => {
   };
 
   return (
-    <Section
-      title="Sharing"
-      description="Publishing a project needs you signed in to its share server; your Anomaly account, not this machine, owns your shares. The Ballast cloud uses your cloud sign-in, so there is no second code; other share servers ask separately. Subscribing only needs a share link."
-    >
-      <div class="border-t border-edge">
-        <div class="flex min-h-9 items-center justify-between gap-6 border-b border-edge py-1.5 text-[12px]">
-          <span class="text-muted">Default server</span>
-          <Show
-            when={editing()}
-            fallback={
-              <span class="flex min-w-0 items-center gap-2 text-body">
-                <span data-testid="share-default-server" class="truncate font-mono">
-                  {store.shareServers()?.defaultServer ?? "Not configured"}
-                </span>
-                <button
-                  type="button"
-                  class="text-accent hover:underline"
-                  onClick={() => {
-                    setDraft(store.shareServers()?.defaultServer ?? "");
-                    setEditing(true);
-                  }}
-                >
-                  Change
-                </button>
+    <div>
+      <div class="flex min-h-9 items-center justify-between gap-6 border-b border-edge py-1.5 text-[12px]">
+        <span class="text-muted">Default server</span>
+        <Show
+          when={editing()}
+          fallback={
+            <span class="flex min-w-0 items-center gap-2 text-body">
+              <span
+                data-testid="share-default-server"
+                class={cx("truncate", defaultIsCloud() || defaultServer() === undefined ? "" : "font-mono")}
+              >
+                {defaultServer() === undefined
+                  ? "Not configured"
+                  : defaultIsCloud()
+                    ? "Ballast cloud"
+                    : defaultServer()}
               </span>
-            }
-          >
-            <span class="flex items-end gap-2">
-              <Field label="Server URL" class="w-72">
-                <TextInput
-                  data-testid="share-default-server-input"
-                  value={draft()}
-                  autofocus
-                  placeholder="https://share.example"
-                  onInput={(event) => setDraft(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void saveDefault(draft());
-                  }}
-                />
-              </Field>
-              <Button variant="primary" loading={store.isPending("shares:default")} onClick={() => void saveDefault(draft())}>
-                Save
-              </Button>
-              <Button variant="ghost" title="Use the built-in server again" onClick={() => void saveDefault()}>
-                Reset
-              </Button>
+              <button
+                type="button"
+                class="text-accent hover:underline"
+                onClick={() => {
+                  setDraft(defaultServer() ?? "");
+                  setEditing(true);
+                }}
+              >
+                Change
+              </button>
             </span>
-          </Show>
-        </div>
+          }
+        >
+          <span class="flex items-end gap-2">
+            <Field label="Server URL" class="w-64">
+              <TextInput
+                data-testid="share-default-server-input"
+                value={draft()}
+                autofocus
+                placeholder="https://share.example"
+                onInput={(event) => setDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void saveDefault(draft());
+                }}
+              />
+            </Field>
+            <Button variant="primary" loading={store.isPending("shares:default")} onClick={() => void saveDefault(draft())}>
+              Save
+            </Button>
+            <Button variant="ghost" title="Use the built-in server again" onClick={() => void saveDefault()}>
+              Reset
+            </Button>
+          </span>
+        </Show>
+      </div>
+      <Show
+        when={servers().length > 0}
+        fallback={
+          <p class="py-3 text-[11px] text-faint">No share servers yet.</p>
+        }
+      >
         <For each={servers()}>
           {(server) => (
             <div
@@ -110,7 +129,11 @@ export const SharingSection = (): JSX.Element => {
               class="flex min-h-11 items-center justify-between gap-6 border-b border-edge py-2 text-[12px] last:border-b-0"
             >
               <div class="min-w-0">
-                <p class="truncate font-mono text-body">{server.url}</p>
+                <p class="truncate text-body">
+                  <Show when={server.viaCloud} fallback={<span class="font-mono">{server.url}</span>}>
+                    Ballast cloud
+                  </Show>
+                </p>
                 <p class="text-[11px] text-faint">
                   {server.default ? "Default · " : ""}
                   {server.projects === 1 ? "1 project" : `${server.projects} projects`}
@@ -139,8 +162,20 @@ export const SharingSection = (): JSX.Element => {
                       </Button>
                     }
                   >
-                    {/* One sign-in (0018): the cloud section owns it. */}
-                    <span class="text-[11px] text-faint">Sign in again under Cloud</span>
+                    {/* One sign-in (0018): the cloud card owns the code. */}
+                    <Show
+                      when={props.onCloudSignIn}
+                      fallback={<span class="text-[11px] text-faint">Sign in again under Cloud</span>}
+                    >
+                      <Button
+                        variant="primary"
+                        size="small"
+                        data-testid="share-cloud-sign-in"
+                        onClick={() => props.onCloudSignIn?.()}
+                      >
+                        Sign in again
+                      </Button>
+                    </Show>
                   </Show>
                 }
               >
@@ -164,7 +199,7 @@ export const SharingSection = (): JSX.Element => {
             </div>
           )}
         </For>
-      </div>
-    </Section>
+      </Show>
+    </div>
   );
 };

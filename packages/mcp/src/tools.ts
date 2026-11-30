@@ -587,9 +587,9 @@ const tools = (context: ToolContext): ReadonlyArray<RegisteredTool> => [
   defineTool({
     name: "ballast_check",
     description:
-      "Typecheck, bundle and plan a registered Ballast project WITHOUT applying or starting it. Returns deduplicated worker and artifact diagnostics (file, line, column, code, message; artifact errors caused by a worker error are marked as cascading), artifact/API/store declarations, artifact build status, the diff from the applied manifest, and whether changes are artifact-only (hot reload, worker stays) or restart the worker. Also reports requiresConsent, missing scopes, and every connection requirement (bound/proposed/unbound/missing). detail defaults to compact; pass detail: \"full\" for manifests, unit rows and the complete connection inventory. Use after every edit. On a failed build the previously running version is untouched.",
+      "Typecheck, bundle and plan a registered Ballast project WITHOUT applying or starting it. Returns deduplicated worker and artifact diagnostics (file, line, column, code, message; artifact errors caused by a worker error are marked as cascading), artifact/API/store declarations, artifact build status, the diff from the applied manifest, and whether changes are artifact-only (hot reload, worker stays) or restart the worker. Also reports requiresConsent, missing scopes, and every connection requirement (bound/proposed/unbound/missing). project may be omitted to check the registered project containing the MCP server's working directory. detail defaults to compact; pass detail: \"full\" for manifests, unit rows and the complete connection inventory. Use after every edit. On a failed build the previously running version is untouched.",
     parameters: Schema.Struct({
-      project: Schema.String,
+      project: Schema.optionalKey(Schema.String),
       detail: Schema.optionalKey(Schema.Literals(["compact", "full"])),
     }),
     run: (input) =>

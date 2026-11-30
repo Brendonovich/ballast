@@ -5,20 +5,21 @@ import type { CloudLoginSession } from "@ballast/agent-protocol";
 import { useAgent } from "../state/context.tsx";
 import { getDesktopBridge } from "../bridge.ts";
 import type { ServiceAction, ServiceStatus } from "../bridge.ts";
-import { formatDateTime, formatDuration } from "../lib/format.ts";
-import { ExternalLinkIcon } from "../ui/icons.tsx";
+import { formatDuration } from "../lib/format.ts";
+import { ChevronDownIcon, ExternalLinkIcon } from "../ui/icons.tsx";
+import type { Tone } from "../ui/primitives.tsx";
 import {
   Button,
   ConfirmDialog,
+  Dialog,
   Field,
   PageHeader,
-  Section,
   Status,
   TextInput,
   cx,
 } from "../ui/primitives.tsx";
 import { toast } from "../ui/toast.tsx";
-import { SharingSection } from "./settings/SharingSection.tsx";
+import { SharingDetails } from "./settings/SharingSection.tsx";
 import { setThemeSetting, themeSetting } from "../ui/theme.ts";
 import type { ThemeSetting } from "../ui/theme.ts";
 
@@ -47,6 +48,46 @@ const rememberMachineName = (value: string): void => {
   }
 };
 
+const rowClass =
+  "flex min-h-11 w-full items-center gap-3 border-b border-edge px-2 text-left last:border-b-0";
+
+/** One line of a settings list: a label, a compact value, and an optional drill-in. */
+const Row = (props: {
+  readonly label: string;
+  readonly value?: string;
+  readonly onClick?: () => void;
+  readonly children?: JSX.Element;
+}): JSX.Element => {
+  const inner = (
+    <>
+      <span class="shrink-0 text-[13px] text-body">{props.label}</span>
+      <span class="ml-auto flex min-w-0 items-center justify-end gap-2">
+        <Show when={props.value}>
+          <span class="truncate text-[12px] text-muted">{props.value}</span>
+        </Show>
+        {props.children}
+        <Show when={props.onClick}>
+          <ChevronDownIcon size={12} class="shrink-0 -rotate-90 text-faint" />
+        </Show>
+      </span>
+    </>
+  );
+  return (
+    <Show
+      when={props.onClick}
+      fallback={<div class={rowClass}>{inner}</div>}
+    >
+      <button
+        type="button"
+        class={cx(rowClass, "transition-colors hover:bg-hover")}
+        onClick={() => props.onClick?.()}
+      >
+        {inner}
+      </button>
+    </Show>
+  );
+};
+
 export const SettingsScreen = (): JSX.Element => {
   const store = useAgent();
   const bridge = getDesktopBridge();
@@ -54,6 +95,8 @@ export const SettingsScreen = (): JSX.Element => {
   const [desktopBusy, setDesktopBusy] = createSignal<"restart" | "stop">();
   const [stopOpen, setStopOpen] = createSignal(false);
   const [unpairOpen, setUnpairOpen] = createSignal(false);
+  const [serviceOpen, setServiceOpen] = createSignal(false);
+  const [sharingOpen, setSharingOpen] = createSignal(false);
   const [machineName, setMachineName] = createSignal(readMachineName());
   const [session, setSession] = createSignal<CloudLoginSession>();
 
@@ -114,196 +157,136 @@ export const SettingsScreen = (): JSX.Element => {
   };
 
   const cloud = () => store.cloud();
+  const signedIn = (): boolean => cloud()?.state === "signed-in";
   // Decision 0018: the machine token also covers publishing. A session issued
   // before that scope existed has to sign in again before Sharing lights up.
   const sharesEnabled = (): boolean => cloud()?.token?.scopes.includes("shares:write") ?? false;
-  const needsSharingScope = (): boolean =>
-    cloud()?.state === "signed-in" && !sharesEnabled();
+  const needsSharingScope = (): boolean => signedIn() && !sharesEnabled();
+  const cloudTone = (): Tone => {
+    switch (cloud()?.state) {
+      case "signed-in":
+        return "success";
+      case "error":
+        return "danger";
+      case "signing-in":
+        return "warning";
+      default:
+        return "neutral";
+    }
+  };
+  const cloudLabel = (): string => {
+    switch (cloud()?.state) {
+      case "signed-in":
+        return "Connected";
+      case "signing-in":
+        return "Signing in";
+      case "error":
+        return "Error";
+      default:
+        return "Not signed in";
+    }
+  };
+
+  const sharingSummary = (): string => {
+    const status = store.shareServers();
+    if (status === undefined) return "";
+    const servers = status.servers;
+    if (servers.length === 0) return "Not configured";
+    if (servers.length > 1) return `${servers.length} servers`;
+    const server = servers[0];
+    if (server === undefined) return "Not configured";
+    if (!server.viaCloud) return "1 server";
+    if (server.projects === 0) return "Ballast cloud";
+    return `Ballast cloud · ${server.projects === 1 ? "1 project" : `${server.projects} projects`}`;
+  };
+
+  const serviceRunning = (): boolean => desktopStatus()?.running ?? store.health() !== undefined;
+  const servicePhase = (): string =>
+    desktopStatus()?.phase ?? (serviceRunning() ? "running" : "unknown");
+  const phaseLabel = (): string => {
+    const phase = servicePhase();
+    return phase.charAt(0).toUpperCase() + phase.slice(1);
+  };
+  const showCloudStatus = (): boolean =>
+    cloud()?.state !== undefined && cloud()?.state !== "signed-out";
+  const serviceVersion = (): string =>
+    desktopStatus()?.runningVersion ?? desktopStatus()?.builtVersion ?? store.info()?.version ?? "—";
+  const dataDir = (): string => desktopStatus()?.paths.dataDir ?? store.info()?.dataDir ?? "—";
 
   return (
     <div>
-      <PageHeader title="Settings" description="Service, cloud and appearance." />
+      <PageHeader title="Settings" />
 
-      <Section title="Service">
-        <Show
-          when={desktopStatus()}
-          fallback={
-            <div class="border-t border-edge">
-              <SettingRow label="Version">
-                <span class="font-mono">{store.info()?.version ?? "—"}</span>
-              </SettingRow>
-              <SettingRow label="API">
-                <span class="font-mono">{store.info()?.apiVersion ?? "—"}</span>
-              </SettingRow>
-              <SettingRow label="Process">
-                <span class="font-mono">
-                  {store.info()?.pid ?? "—"} · {store.info()?.platform ?? "—"}/
-                  {store.info()?.arch ?? "—"}
-                </span>
-              </SettingRow>
-              <SettingRow label="Uptime">
-                {store.health() === undefined ? "—" : formatDuration(store.health()?.uptimeMs ?? 0)}
-              </SettingRow>
-              <SettingRow label="Transport">
-                <span class="font-mono">{store.transport.label}</span>
-              </SettingRow>
-              <SettingRow label="Data">
-                <span class="truncate font-mono text-[11px]">{store.info()?.dataDir ?? "—"}</span>
-              </SettingRow>
-            </div>
-          }
-        >
-          {(status) => (
-            <div class="border-t border-edge">
-              <SettingRow label="State">
-                <Status
-                  tone={
-                    status().running
-                      ? "success"
-                      : status().phase === "error"
-                        ? "danger"
-                        : "neutral"
-                  }
-                >
-                  {status().phase}
-                </Status>
-              </SettingRow>
-              <SettingRow label="Running">
-                {status().running ? "yes" : "no"}
-              </SettingRow>
-              <SettingRow label="Version">
-                <span class="font-mono">
-                  {status().runningVersion ??
-                    status().builtVersion ??
-                    store.info()?.version ??
-                    "—"}
-                </span>
-              </SettingRow>
-              <SettingRow label="Transport">
-                <span class="font-mono">{store.transport.label}</span>
-              </SettingRow>
-              <SettingRow label="Data">
-                <span class="truncate font-mono text-[11px]">{status().paths.dataDir}</span>
-              </SettingRow>
-            </div>
-          )}
-        </Show>
-        <div class="mt-3 flex flex-wrap items-center gap-2">
-          <Show when={bridge !== undefined}>
-            <Button
-              variant="neutral"
-              data-testid="service-restart"
-              loading={desktopBusy() === "restart"}
-              onClick={() => void restartService()}
-            >
-              Restart
-            </Button>
-          </Show>
-          <Button
-            variant="ghost"
-            data-testid="service-stop"
-            onClick={() => setStopOpen(true)}
-          >
-            Stop service
-          </Button>
-        </div>
-      </Section>
-
-      <SharingSection />
-
-      <Section
-        title="Cloud"
-        description="Sign in once to use Ballast's Twitch app, cloud webhooks, the event relay and sharing to the Ballast cloud."
-      >
-        <div class="border-t border-edge">
-          <SettingRow label="State">
-            <Status tone={cloud()?.state === "signed-in" ? "success" : "neutral"}>
-              {cloud()?.state ?? "unknown"}
-            </Status>
-          </SettingRow>
+      <div class="mt-6 rounded-lg border border-edge-strong bg-layer px-3 py-3">
+        <div class="flex items-center gap-3">
           <Show when={cloud()?.account}>
             {(account) => (
-              <SettingRow label="Account">
-                <span class="font-mono">@{account().login}</span>
-              </SettingRow>
+              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-layer-2 text-[12px] text-strong">
+                {account().displayName.trim().charAt(0).toUpperCase() || "?"}
+              </span>
             )}
           </Show>
-          <Show when={cloud()?.machine}>
-            {(machine) => (
-              <SettingRow label="Machine">{machine().name}</SettingRow>
-            )}
-          </Show>
-          <Show when={cloud()?.signedInAt}>
-            {(signedInAt) => (
-              <SettingRow label="Signed in">{formatDateTime(signedInAt())}</SettingRow>
-            )}
-          </Show>
-          <Show when={cloud()?.token}>
-            {(token) => (
-              <SettingRow label="Token expires">
-                {formatDateTime(token().expiresAt)}
-              </SettingRow>
-            )}
-          </Show>
-        </div>
-
-        <Show
-          when={cloud()?.state === "signed-in"}
-          fallback={
-            <div class="mt-3 flex flex-wrap items-end gap-2">
-              <Field label="Machine name" class="w-44">
-                <TextInput
-                  data-testid="cloud-machine-name"
-                  value={machineName()}
-                  onInput={(event) => setMachineName(event.currentTarget.value)}
-                  placeholder="Studio PC"
-                />
-              </Field>
-              <Button
-                variant="neutral"
-                data-testid="cloud-begin"
-                loading={store.isPending("cloud:begin")}
-                onClick={() => void beginPairing()}
-              >
-                Sign in
-              </Button>
-            </div>
-          }
-        >
-          <div class="mt-3 space-y-2">
-            <Show when={needsSharingScope()}>
-              <div class="rounded-md border border-edge bg-layer px-3 py-2.5">
-                <p class="text-[12px] text-warning">
-                  Signing in again is needed before this machine can publish to the Ballast cloud:
-                  this session predates sharing.
-                </p>
-                <div class="mt-2 flex items-center gap-2">
-                  <Button
-                    variant="neutral"
-                    size="small"
-                    data-testid="cloud-begin-sharing"
-                    loading={store.isPending("cloud:begin")}
-                    onClick={() => void beginPairing()}
-                  >
-                    Sign in again
-                  </Button>
-                </div>
-              </div>
+          <div class="min-w-0">
+            <p class="truncate text-[13px] text-strong">
+              {cloud()?.account?.displayName ??
+                (cloud()?.state === "signing-in" ? "Signing in…" : "Not signed in")}
+            </p>
+            <p class="truncate text-[11px] text-faint">
+              {cloud()?.state === "signing-in"
+                ? "Approve this machine in your browser"
+                : cloud()?.account === undefined
+                  ? "Twitch, webhooks, the relay and sharing"
+                  : [
+                    `@${cloud()?.account?.login ?? ""}`,
+                    ...(cloud()?.machine === undefined ? [] : [cloud()?.machine?.name ?? ""]),
+                  ].join(" · ")}
+            </p>
+          </div>
+          <div class="ml-auto flex shrink-0 items-center gap-2">
+            <Show when={showCloudStatus()}>
+              <Status tone={cloudTone()}>{cloudLabel()}</Status>
             </Show>
-            <div class="flex items-center gap-2">
+            <Show when={signedIn()}>
               <Button
                 variant="ghost"
+                size="small"
                 data-testid="cloud-unpair"
                 onClick={() => setUnpairOpen(true)}
               >
                 Sign out
               </Button>
-            </div>
+            </Show>
+          </div>
+        </div>
+
+        <Show when={cloud()?.state === "error" && cloud()?.error}>
+          <p class="mt-2 text-[11px] text-danger">{cloud()?.error}</p>
+        </Show>
+
+        <Show when={!signedIn()}>
+          <div class="mt-3 flex flex-wrap items-end gap-2">
+            <Field label="Machine name" class="w-44">
+              <TextInput
+                data-testid="cloud-machine-name"
+                value={machineName()}
+                onInput={(event) => setMachineName(event.currentTarget.value)}
+                placeholder="Studio PC"
+              />
+            </Field>
+            <Button
+              variant="primary"
+              data-testid="cloud-begin"
+              loading={store.isPending("cloud:begin")}
+              onClick={() => void beginPairing()}
+            >
+              Sign in
+            </Button>
           </div>
         </Show>
+
         <Show when={session()}>
           {(login) => (
-            <div class="mt-3 rounded-md border border-edge bg-layer px-3 py-2.5">
+            <div class="mt-3 rounded-md border border-edge bg-canvas px-3 py-2.5">
               <div class="flex items-center gap-2 text-[12px]">
                 <span class="text-muted">Enter this code:</span>
                 <span class="font-mono text-[14px] tracking-widest text-strong">
@@ -319,35 +302,143 @@ export const SettingsScreen = (): JSX.Element => {
                 </a>
               </div>
               <p class="mt-1 text-[11px] text-muted">
-                Open the page on any device, sign in with Anomaly and approve this machine.
-                This also signs it in for sharing to the Ballast cloud.
+                Sign in with Anomaly and approve this machine. This also signs it in for
+                sharing to the Ballast cloud.
               </p>
             </div>
           )}
         </Show>
-      </Section>
 
-      <Section title="Appearance">
-        <div class="flex items-center gap-1 border-t border-edge pt-3">
-          <For each={themeOptions}>
-            {(option) => (
-              <button
-                type="button"
-                data-testid={`theme-${option.value}`}
-                onClick={() => setThemeSetting(option.value)}
-                class={cx(
-                  "h-7 rounded-md px-3 text-[12px] transition-colors",
-                  themeSetting() === option.value
-                    ? "bg-hover text-strong"
-                    : "text-muted hover:bg-hover hover:text-body",
-                )}
+        <Show when={needsSharingScope()}>
+          <div class="mt-3 rounded-md border border-edge bg-canvas px-3 py-2.5">
+            <p class="text-[12px] text-warning">
+              Signing in again is needed before this machine can publish to the Ballast cloud:
+              this session predates sharing.
+            </p>
+            <Button
+              variant="neutral"
+              size="small"
+              class="mt-2"
+              data-testid="cloud-begin-sharing"
+              loading={store.isPending("cloud:begin")}
+              onClick={() => void beginPairing()}
+            >
+              Sign in again
+            </Button>
+          </div>
+        </Show>
+      </div>
+
+      <div class="mt-2 border-t border-edge">
+        <Row label="Sharing" value={sharingSummary()} onClick={() => setSharingOpen(true)} />
+        <Row label="Appearance">
+          <span class="flex items-center gap-0.5">
+            <For each={themeOptions}>
+              {(option) => (
+                <button
+                  type="button"
+                  data-testid={`theme-${option.value}`}
+                  class={cx(
+                    "h-6 rounded-md px-2.5 text-[12px] transition-colors",
+                    themeSetting() === option.value
+                      ? "bg-layer-2 text-strong"
+                      : "text-muted hover:bg-hover hover:text-body",
+                  )}
+                  onClick={() => setThemeSetting(option.value)}
+                >
+                  {option.label}
+                </button>
+              )}
+            </For>
+          </span>
+        </Row>
+        <Row label="Service" value={phaseLabel()} onClick={() => setServiceOpen(true)} />
+      </div>
+
+      <div class="mt-5 flex items-center gap-2 text-[11px] text-faint">
+        <span class="truncate font-mono">{serviceVersion()}</span>
+        <span>·</span>
+        <button type="button" class="hover:underline" onClick={() => setServiceOpen(true)}>
+          Diagnostics
+        </button>
+      </div>
+
+      <Show when={sharingOpen()}>
+        <Dialog
+          title="Sharing"
+          description="Projects publish under your cloud account; custom servers ask separately."
+          width="lg"
+          onClose={() => setSharingOpen(false)}
+        >
+          <SharingDetails
+            onCloudSignIn={() => {
+              setSharingOpen(false);
+              void beginPairing();
+            }}
+          />
+        </Dialog>
+      </Show>
+
+      <Show when={serviceOpen()}>
+        <Dialog
+          title="Service"
+          description={`${serviceVersion()} · ${store.info()?.platform ?? "—"}/${store.info()?.arch ?? "—"}`}
+          width="sm"
+          onClose={() => setServiceOpen(false)}
+          footer={
+            <>
+              <Show when={bridge !== undefined}>
+                <Button
+                  variant="neutral"
+                  data-testid="service-restart"
+                  loading={desktopBusy() === "restart"}
+                  onClick={() => void restartService()}
+                >
+                  Restart
+                </Button>
+              </Show>
+              <Button
+                variant="ghost"
+                data-testid="service-stop"
+                onClick={() => {
+                  setServiceOpen(false);
+                  setStopOpen(true);
+                }}
               >
-                {option.label}
-              </button>
-            )}
-          </For>
-        </div>
-      </Section>
+                Stop service
+              </Button>
+            </>
+          }
+        >
+          <div class="border-t border-edge">
+            <Row label="State">
+              <Status
+                tone={serviceRunning() ? "success" : servicePhase() === "error" ? "danger" : "neutral"}
+              >
+                {phaseLabel()}
+              </Status>
+            </Row>
+            <Row
+              label="Uptime"
+              value={
+                store.health() === undefined ? "—" : formatDuration(store.health()?.uptimeMs ?? 0)
+              }
+            />
+            <Row label="Transport" value={store.transport.label} />
+            <Row label="Process">
+              <span class="truncate text-[12px] text-muted">
+                {store.info()?.pid ?? "—"} · {store.info()?.platform ?? "—"}/
+                {store.info()?.arch ?? "—"}
+              </span>
+            </Row>
+            <Row label="Data">
+              <span class="truncate font-mono text-[11px] text-muted" title={dataDir()}>
+                {dataDir()}
+              </span>
+            </Row>
+          </div>
+        </Dialog>
+      </Show>
 
       <Show when={stopOpen()}>
         <ConfirmDialog
@@ -377,13 +468,3 @@ export const SettingsScreen = (): JSX.Element => {
     </div>
   );
 };
-
-const SettingRow = (props: {
-  readonly label: string;
-  readonly children: JSX.Element;
-}): JSX.Element => (
-  <div class="flex min-h-9 items-center justify-between gap-6 border-b border-edge py-1.5 text-[12px] last:border-b-0">
-    <span class="text-muted">{props.label}</span>
-    <span class="min-w-0 text-right text-body">{props.children}</span>
-  </div>
-);
