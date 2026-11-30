@@ -11,6 +11,7 @@ describe("artifact gateway network", () => {
     expect(artifactGatewayBindHost("localhost")).toBe("127.0.0.1");
     expect(artifactGatewayBindHost("100.88.38.104")).toBe("0.0.0.0");
     expect(artifactGatewayBindHost("0.0.0.0")).toBe("0.0.0.0");
+    expect(artifactGatewayBindHost("::")).toBe("::");
   });
 
   test("a trusted origin may frame an artifact and reach its socket", () => {

@@ -98,8 +98,12 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
  * browser sources copy, and a remote browser reaches the same gateway through
  * the interface it already used for the app.
  */
-export const artifactGatewayBindHost = (host: string | undefined): string =>
-  host === undefined || LOOPBACK_HOSTS.has(host) ? "127.0.0.1" : "0.0.0.0";
+export const artifactGatewayBindHost = (host: string | undefined): string => {
+  if (host === undefined || LOOPBACK_HOSTS.has(host)) return "127.0.0.1";
+  // An IPv6 wildcard keeps its family; everything else listens on every
+  // interface so loopback browser sources still work.
+  return host === "::" || host === "[::]" ? "::" : "0.0.0.0";
+};
 
 const hostFromOrigin = (origin: string): string | undefined => {
   try {
