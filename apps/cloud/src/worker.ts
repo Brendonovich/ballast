@@ -110,7 +110,6 @@ export default BallastCloudWorker.make(
     // One app-wide conduit. Its shard points at this Worker; every account's
     // subscriptions are fanned out from the conduit route.
     const conduit = yield* Twitch.EventSub.Conduit("BallastEventSub");
-    const eventSubPath = Twitch.EventSub.eventSubPath(conduit);
     const eventSubTypes = Object.keys(
       Twitch.EventSub.subscriptions,
     ) as ReadonlyArray<Twitch.EventSub.SubscriptionType>;
@@ -172,10 +171,6 @@ export default BallastCloudWorker.make(
           return textResponse(500, "Unsupported request source");
 
         const url = new URL(source.url, "http://worker");
-        // The package's WebhookHost route owns this path. Return before
-        // reading the body so the two listeners cannot race over the request
-        // stream; the route's response wins because it registered first.
-        if (url.pathname === eventSubPath) return textResponse(404, "Not found");
         if (url.pathname.startsWith("/relay/")) {
           // The app authenticates the token and resolves the stream this
           // account may read; the DO namespace itself is not publicly routable.

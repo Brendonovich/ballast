@@ -53,6 +53,9 @@ overrides:
   # platform-node 4.0.6 accepts ^4.0.6, but 4.1.x peers on effect 4.1.x.
   "@effect/platform-node-shared": 4.1.7
 
-# Temporary until @brendonovich/alchemy-twitch publishes manage() in 0.0.2.
 patchedDependencies:
+  # Temporary until @brendonovich/alchemy-twitch publishes manage() in 0.0.2.
   '@brendonovich/alchemy-twitch@0.0.1': patches/@brendonovich__alchemy-twitch@0.0.1.patch
+  # WebhookHost routes claim their path: a fetch another listener matched
+  # no longer also runs the Worker's own handler (body race). Not yet upstream.
+  alchemy@2.0.0-beta.87: patches/alchemy@2.0.0-beta.87.patch
