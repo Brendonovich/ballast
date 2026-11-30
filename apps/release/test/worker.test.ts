@@ -368,6 +368,40 @@ describe("latest links", () => {
   })
 })
 
+describe("install scripts", () => {
+  test("the POSIX installer follows the channel's current archive", async () => {
+    const response = await worker.request("example/cli/beta/install.sh")
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+    expect(response.headers.get("cache-control")).toBe("public, max-age=300")
+    const body = await response.text()
+    expect(body.startsWith("#!/bin/sh")).toBe(true)
+    expect(body).toContain("release='https://dev.anoma.ly/release'")
+    expect(body).toContain("app='example'")
+    expect(body).toContain("artifact='cli'")
+    expect(body).toContain("channel='beta'")
+    expect(body).toContain("sha256")
+  })
+  test("the Windows installer is PowerShell and checks the same archive", async () => {
+    const response = await worker.request("example/cli/beta/install.ps1")
+    expect(response.status).toBe(200)
+    const body = await response.text()
+    expect(body).toContain("$ErrorActionPreference = \"Stop\"")
+    expect(body).toContain("Invoke-RestMethod")
+    expect(body).toContain("Get-FileHash")
+    expect(body).toContain("$channel = 'beta'")
+  })
+  test("unregistered apps, artifacts and channels are 404, like the aliases", async () => {
+    for (const path of ["nope/cli/beta/install.sh", "example/nope/beta/install.ps1", "example/cli/nightly/install.sh", "example/files/x/install.sh"]) {
+      expect((await worker.request(path)).status).toBe(404)
+    }
+  })
+  test("artifacts that do not ship installers have none", async () => {
+    expect((await worker.request("example/desktop/beta/install.sh")).status).toBe(404)
+    expect((await worker.request("example/desktop/beta/install.ps1")).status).toBe(404)
+  })
+})
+
 describe("serving", () => {
   test("root lists apps only", async () => {
     const body = (await (await worker.request("")).json()) as Record<string, unknown>

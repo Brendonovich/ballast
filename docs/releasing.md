@@ -117,8 +117,26 @@ curl -fL "$RELEASE/ballast/cli/stable/macos-arm64"     -o ballast-cli.tar.gz
 curl -fL "$RELEASE/ballast/cli/dev/windows-x64"        -o ballast-cli.zip
 ```
 
-They redirect to the current archive; `$RELEASE/ballast/cli/<channel>.json` is its manifest. To
-install on a machine with Node >= 22.18 (`install.sh` needs `node`, `tar` and `cp`):
+They redirect to the current archive; `$RELEASE/ballast/cli/<channel>.json` is its manifest.
+
+Install with the hosted script (macOS arm64, Linux x64 and Windows x64; Node >= 22.18):
+
+```sh
+# macOS and Linux. Use .../cli/dev/install.sh for dev builds and BALLAST_PREFIX to
+# install elsewhere than ~/.local.
+curl -fsSL "$RELEASE/ballast/cli/stable/install.sh" | sh
+```
+
+```powershell
+# Windows. BALLAST_PREFIX overrides %LOCALAPPDATA%\ballast-cli.
+irm "$RELEASE/ballast/cli/stable/install.ps1" | iex
+```
+
+The script picks this machine's target, downloads the channel's current archive, checks its
+SHA-256 against the release service and runs the archive's own installer.
+
+To install the archive by hand on a machine with Node >= 22.18 (`install.sh` needs `node`,
+`tar` and `cp`):
 
 ```sh
 mkdir -p ballast-cli && tar -xzf ballast-cli.tar.gz -C ballast-cli --strip-components=1

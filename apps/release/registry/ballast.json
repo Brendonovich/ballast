@@ -16,7 +16,8 @@
       "channels": [
         "stable",
         "dev"
-      ]
+      ],
+      "installers": true
     }
   },
   "publishers": [

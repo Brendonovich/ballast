@@ -19,6 +19,7 @@ Actions instead (rollout, halt, resume, required, promote, refresh).
 | `GET /<app>/files/<sha256>/<name>` | Immutable file (Range supported) |
 | `GET /<app>/history/<artifact>/<channel>/<n>.json` | Every manifest written |
 | `GET /<app>/<artifact>/<channel>/<target>[/info]` | 302 to the current file, or its details |
+| `GET /<app>/<artifact>/<channel>/install.sh`, `.../install.ps1` | A bootstrap installer for that channel (POSIX, Windows) |
 | `POST /<app>/sessions` | Trade a GitHub OIDC token for a one-hour publish session |
 | `PUT /<app>/files/<name>`, `POST …?uploads`, `PUT …?upload=&part=`, `POST …?upload=` | Uploads (95 MiB per request; larger files in parts) |
 | `POST /<app>/<artifact>/releases` | Publish a release |
@@ -26,6 +27,20 @@ Actions instead (rollout, halt, resume, required, promote, refresh).
 
 The anomalyco/release docs (`docs/protocol.md`, `docs/publishing.md`) describe each in full; replace
 `https://anoma.ly/release` with this service's URL.
+
+An artifact's registry entry sets `"installers": true` when its archives carry an installer
+(`ballast/cli` does; `ballast/desktop` does not). The generated installers fetch that channel's
+current archive for the machine's target, verify its SHA-256 from `.../<target>/info` and run
+the archive's own `install.sh` or `install.cmd`. They install nothing themselves, so they
+follow the same targets and installer behavior as a manual download:
+
+```sh
+curl -fsSL https://ballast-release.brendonovich.workers.dev/release/ballast/cli/stable/install.sh | sh
+```
+
+```powershell
+irm https://ballast-release.brendonovich.workers.dev/release/ballast/cli/stable/install.ps1 | iex
+```
 
 ## Who may publish
 

@@ -11,7 +11,7 @@ export const registry = [
     app: "example",
     description: "test",
     stages: ["dev"],
-    artifacts: { desktop: { channels: ["stable", "beta"] }, cli: { channels: ["stable", "beta"] } },
+    artifacts: { desktop: { channels: ["stable", "beta"] }, cli: { channels: ["stable", "beta"], installers: true } },
     publishers: [
       { ...REPOSITORY, workflow: ".github/workflows/release.yml", refs: ["refs/heads/production", "refs/tags/v*"], environment: "release", artifacts: ["desktop", "cli"], channels: ["stable", "beta"] },
       { ...REPOSITORY, workflow: ".github/workflows/release.yml", refs: ["refs/heads/dev"], environment: "beta", artifacts: ["desktop"], channels: ["beta"] },

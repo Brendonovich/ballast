@@ -20,7 +20,7 @@ export type App = {
   app: string
   description: string
   stages: Stage[]
-  artifacts: Record<string, { channels: string[] }>
+  artifacts: Record<string, { channels: string[]; installers?: boolean }>
   publishers: Publisher[]
 }
 
@@ -42,9 +42,13 @@ export function parseApp(value: unknown): App {
   if (typeof raw.description !== "string") fail(app, "description is required")
   const stages = strings(raw.stages, app, "stages", /^(dev|production)$/) as Stage[]
   const artifacts: App["artifacts"] = {}
-  for (const [name, artifact] of Object.entries((raw.artifacts ?? {}) as Record<string, { channels?: unknown }>)) {
+  for (const [name, artifact] of Object.entries((raw.artifacts ?? {}) as Record<string, { channels?: unknown; installers?: unknown }>)) {
     if (!NAME.test(name) || RESERVED_ARTIFACTS.has(name)) fail(app, `invalid artifact ${name}`)
-    artifacts[name] = { channels: strings(artifact?.channels, app, `artifacts.${name}.channels`, NAME) }
+    if (artifact?.installers !== undefined && typeof artifact.installers !== "boolean") fail(app, `artifacts.${name}.installers must be a boolean`)
+    artifacts[name] = {
+      channels: strings(artifact?.channels, app, `artifacts.${name}.channels`, NAME),
+      ...(artifact?.installers === true ? { installers: true } : {}),
+    }
   }
   if (!Object.keys(artifacts).length) fail(app, "at least one artifact")
   if (!Array.isArray(raw.publishers) || !raw.publishers.length) fail(app, "at least one publisher")

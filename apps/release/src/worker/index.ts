@@ -5,6 +5,7 @@ import { loadRegistry, type App, type Stage } from "../core/registry"
 import type { Context } from "./auth"
 import { githubJwks } from "./oidc"
 import { createRelease, finishUpload, postAction, putFile, putPart, startUpload } from "./publish"
+import { install, isInstallScript } from "./install"
 import { latest } from "./latest"
 import { serve } from "./serve"
 import { createSession } from "./sessions"
@@ -56,6 +57,10 @@ export function createHandler(options: { jwks?: JwksSource; now?: () => number; 
             headers.set("content-type", "text/plain; charset=utf-8")
             headers.set("cache-control", "public, max-age=300")
             return new Response(request.method === "HEAD" ? null : client, { headers })
+          }
+          const script = parts[3] ?? ""
+          if (parts.length === 4 && registry.get(parts[0] ?? "")?.artifacts[parts[1] ?? ""]?.installers && isInstallScript(script)) {
+            return await install(request, context, origin, parts[0]!, parts[1]!, parts[2]!, script)
           }
           if (!RESERVED_ARTIFACTS.has(parts[1] ?? "") && (parts.length === 4 || (parts.length === 5 && parts[4] === "info"))) {
             return await latest(request, context, origin, parts[0]!, parts[1]!, parts[2]!, parts[3]!, parts.length === 5)

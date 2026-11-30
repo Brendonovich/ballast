@@ -2,6 +2,24 @@
 
 The `ballast` CLI and the long-running local service (`ballast serve`).
 
+## Install
+
+macOS arm64, Linux x64 and Windows x64; needs Node >= 22.18 and tar (plus curl, cp and ln on
+macOS and Linux).
+
+```sh
+# stable; use .../cli/dev/install.sh for dev builds
+curl -fsSL https://ballast-release.brendonovich.workers.dev/release/ballast/cli/stable/install.sh | sh
+```
+
+```powershell
+irm https://ballast-release.brendonovich.workers.dev/release/ballast/cli/stable/install.ps1 | iex
+```
+
+The installer downloads the channel's current archive, verifies its SHA-256 and runs its
+installer. `BALLAST_PREFIX` chooses the prefix (`~/.local` on macOS and Linux,
+`%LOCALAPPDATA%\ballast-cli` on Windows).
+
 ## Development
 
 ```bash
