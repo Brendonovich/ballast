@@ -1,11 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist/types",
     "types": ["node"]
   },
-  "include": ["src"],
+  "include": ["src", "test"],
   "references": [
     {
       "path": "../cloud-protocol"

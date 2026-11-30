@@ -41,7 +41,8 @@ export const TwitchAccountRow = Schema.Struct({
   displayName: Schema.String,
   scopes: Schema.Array(Schema.String),
   secrets: AccountSecrets,
-  machineId: Schema.NullOr(Schema.String),
+  /** The Durable Object that holds this connection's relay stream. */
+  relayStreamId: Schema.String,
   /** Set when Twitch revoked the authorization and the user must reconnect. */
   needsReauth: Schema.Boolean,
   /** Token-refresh lease holder. Only this value may commit refreshed secrets. */
@@ -128,7 +129,6 @@ export type OAuthStateRow = typeof OAuthStateRow.Type;
 export const SubscriptionRow = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
-  machineId: Schema.String,
   type: Schema.String,
   version: Schema.Number,
   condition: Schema.Record(Schema.String, Schema.String),
@@ -177,7 +177,10 @@ export type HookVerificationConfig = typeof HookVerificationConfig.Type;
 
 export const WebhookHookRow = Schema.Struct({
   id: Schema.String,
-  machineId: Schema.String,
+  /** The account that owns the hook and may read its stream. */
+  accountId: Schema.String,
+  /** The Durable Object that holds this hook's relay stream. */
+  relayStreamId: Schema.String,
   hookId: Schema.String,
   label: Schema.NullOr(Schema.String),
   verification: Schema.NullOr(HookVerificationConfig),
@@ -191,8 +194,8 @@ export const WebhookHookRow = Schema.Struct({
 export type WebhookHookRow = typeof WebhookHookRow.Type;
 
 /**
- * Durable storage for everything except relay buffers. Relay buffers live in
- * the per-machine Durable Object so hot event traffic never touches D1.
+ * Durable storage for everything except relay logs. Each relay log lives in
+ * its own stream Durable Object so hot event traffic never touches D1.
  */
 export interface CloudStoreService {
   // OAuth states
@@ -239,11 +242,6 @@ export interface CloudStoreService {
     updatedAt: number,
     lockToken?: string,
   ) => Effect.Effect<boolean>;
-  readonly updateAccountMachine: (
-    id: string,
-    machineId: string | null,
-    updatedAt: number,
-  ) => Effect.Effect<void>;
   readonly setAccountNeedsReauth: (
     id: string,
     needsReauth: boolean,
@@ -265,18 +263,17 @@ export interface CloudStoreService {
     lockToken: string,
   ) => Effect.Effect<void>;
 
-  // Generic webhooks
-  readonly listHooks: (machineId: string) => Effect.Effect<ReadonlyArray<WebhookHookRow>>;
-  readonly findHook: (
-    machineId: string,
-    hookId: string,
-  ) => Effect.Effect<Option.Option<WebhookHookRow>>;
-  /** Replace the complete hook set for one machine. */
-  readonly replaceHooks: (
-    machineId: string,
-    rows: ReadonlyArray<WebhookHookRow>,
-  ) => Effect.Effect<void>;
-  readonly deleteHooks: (machineId: string, hookIds: ReadonlyArray<string>) => Effect.Effect<void>;
+  // Generic webhooks (account-owned; hook ids are globally unique)
+  readonly listHooks: (accountId: string) => Effect.Effect<ReadonlyArray<WebhookHookRow>>;
+  readonly findHook: (hookId: string) => Effect.Effect<Option.Option<WebhookHookRow>>;
+  /**
+   * Insert or update one hook, keyed by its globally unique hook_id. Returns
+   * false when that id is already owned by another account. An update keeps
+   * the row id, relay stream and creation time, so buffered deliveries survive.
+   */
+  readonly upsertHook: (row: WebhookHookRow) => Effect.Effect<boolean>;
+  /** Delete the given hook ids of one account; unknown ids are ignored. */
+  readonly deleteHooks: (accountId: string, hookIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly pruneHooks: (before: number) => Effect.Effect<void>;
 
   // Machines (decision 0017)

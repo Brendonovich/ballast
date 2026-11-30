@@ -522,8 +522,8 @@ describe("EventSub webhook ingress", () => {
   it("answers the challenge, verifies, dedupes and relays notifications", async () => {
     const test = await makeTestApp();
     const { account, webhookSecret } = await test.seedAccount({});
-    const machine = await test.seedMachine(account.accountId);
-    await test.seedSubscription(account, machine.machineId, { providerSubscriptionId: "sub-1" });
+    await test.seedMachine(account.accountId);
+    await test.seedSubscription(account, { providerSubscriptionId: "sub-1" });
 
     const challenge = await post(test, account.id, webhookSecret, {
       messageId: "challenge-1",
@@ -540,7 +540,7 @@ describe("EventSub webhook ingress", () => {
     });
     expect(notification.status).toBe(204);
     expect(test.relay.events).toHaveLength(1);
-    expect(test.relay.events[0]?.machineId).toBe(machine.machineId);
+    expect(test.relay.events[0]?.streamId).toBe(account.relayStreamId);
     expect(test.relay.events[0]?.envelope).toMatchObject({
       id: "twitch:msg-1",
       integration: "twitch",
@@ -578,8 +578,8 @@ describe("EventSub webhook ingress", () => {
   it("marks a revoked subscription and notifies the machine", async () => {
     const test = await makeTestApp();
     const { account, webhookSecret } = await test.seedAccount({});
-    const machine = await test.seedMachine(account.accountId);
-    await test.seedSubscription(account, machine.machineId, { providerSubscriptionId: "sub-1" });
+    await test.seedMachine(account.accountId);
+    await test.seedSubscription(account, { providerSubscriptionId: "sub-1" });
 
     const revocation = await post(test, account.id, webhookSecret, {
       messageId: "revoke-1",
@@ -597,7 +597,7 @@ describe("EventSub webhook ingress", () => {
     expect(revocation.status).toBe(204);
     expect(test.relay.notifications).toEqual([
       expect.objectContaining({
-        machineId: machine.machineId,
+        streamId: account.relayStreamId,
         message: expect.objectContaining({
           _tag: "subscription_revoked",
           providerSubscriptionId: "sub-1",
@@ -785,8 +785,8 @@ describe("cross-slot Twitch conditions", () => {
       login: "bot",
       scopes: ["user:read:chat"],
     });
-    const machine = await test.seedMachine("user-1");
-    await test.seedSubscription(bot, machine.machineId, {
+    await test.seedMachine("user-1");
+    await test.seedSubscription(bot, {
       providerSubscriptionId: "sub-chat",
       type: "channel.chat.message",
       condition: { broadcaster_user_id: "broadcaster", user_id: "bot" },

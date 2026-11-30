@@ -139,6 +139,11 @@ slice is exercised in Node tests without workerd, while the same code runs in th
 | `POST /api/twitch/subscriptions/reconcile` | machine token | Applied manifest → Twitch EventSub subscriptions |
 | `GET /relay/:machineId` (WebSocket) | machine token | Relay stream |
 
+> **Amended by 0019.** The relay routes by stream, not machine:
+> `GET /relay/twitch/<connectionId>?after=<seq>` and
+> `GET /relay/hooks/<hookId>?after=<seq>`, authenticated by any account access
+> token with the `machine` scope.
+
 Machine auth is `Authorization: Bearer blst_m_…`. Tokens are random 32-byte values; D1 stores
 only `sha256(pepper + token)`, so a database leak does not yield usable machine tokens.
 
@@ -280,6 +285,10 @@ docs before launch; they are the main external assumption in this section.
 
 #### Relay Durable Object
 
+> **Amended by 0019.** The relay is now one DO per stream (one Twitch
+> connection or one hook), addressed by a server-only `relay_stream_id`, with no
+> acks. See `docs/decisions/0019-relay-streams.md`.
+
 One `Relay` DO per machine (`getByName(machineId)`). It is the only place events are buffered.
 
 - The agent connects to `/relay/:machineId` with its machine token. The Worker authenticates
@@ -345,6 +354,9 @@ One `Relay` DO per machine (`getByName(machineId)`). It is the only place events
   not solved here. The relay target is stored on each subscription, so events still route even
   if the account field is later reassigned.
 
+> **Amended by 0019.** `machine_id` routing is removed from `twitch_accounts`,
+> `event_subscriptions` and `webhook_hooks`; a stream belongs to the account.
+
 Stubbed for now: expiring machine tokens, token revocation, multiple machines per user, and a
 browser session/cookie for account management. Pairing claims and code creation are
 rate-limited in D1 (see the pairing section).
@@ -358,6 +370,10 @@ rate-limited in D1 (see the pairing section).
 - `CloudRpcs` (`ClaimPairing`, `GetToken`, `CallHelix`, `ReconcileSubscriptions`,
   `ListConnections`) and `RelayRpcs` (`SubscribeToRelay` as a streaming RPC, `AckRelayEvents`)
   as Effect `RpcGroup`s.
+
+> **Amended by 0019.** `RelayRpcs` is `SubscribeToRelay({ stream, after? })`
+> only; there is no `AckRelayEvents`, and `hello` carries `head`/`oldest`/`gap`
+> instead of `pending`.
 
 The MVP serves the request/response operations as **JSON over HTTP** and the relay as a
 **framed JSON WebSocket**. The RPC groups are the transport-independent definitions the agent

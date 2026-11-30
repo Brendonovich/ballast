@@ -82,7 +82,8 @@ still open, and what to build next.
   entry check reports a clear message, and `satisfies Ballast.Project` gives the
   editor the same error at the offending line.
 - **Cloud.** Cloudflare Worker/Alchemy app for accounts, Twitch OAuth/EventSub and webhook
-  ingress, machine sign-in/relay, and a per-machine RPC link. It typechecks and has protocol/unit tests; it has
+  ingress, machine sign-in, and account-owned relay streams (`/relay/twitch/<connectionId>`,
+  `/relay/hooks/<hookId>` with client cursors). It typechecks and has protocol/unit tests; it has
   been exercised end to end against the deployed dev Worker and a real Anomaly sign-in.
   `.github/workflows/cloud.yml` deploys the dev stage from the `dev` branch, and desktop/CLI
   builds bake that URL in as the default cloud (`BALLAST_CLOUD_ORIGIN`).
@@ -141,8 +142,8 @@ still open, and what to build next.
   passes Twitch cloud mode (pairing, signed EventSub delivery to a worker, relay buffering/replay,
   owner-keyed reconcile) and cloud webhooks; its local-app/Twitch-CLI scenario is skipped because
   Twitch CLI's mock API is not a drop-in Helix/OAuth server. Packaged `dist-service/main.mjs`
-  runs also pass OBS scene changes/events, Twitch cloud relay delivery/acks, and planning for a
-  project without `node_modules`.
+  runs also pass OBS scene changes/events, Twitch cloud relay delivery/cursor resume, and planning
+  for a project without `node_modules`.
 
 ## 2. Decisions
 
@@ -160,6 +161,7 @@ still open, and what to build next.
 | 0015 | One account root: Sign in with Anomaly creates accounts, pairing uses the 0014 loopback handoff, Twitch is a linked connection via machine-authenticated authorize, share users/sessions merge into accounts | Implemented; cloud/agent/protocol tests and the black-box e2e pass (Anomaly pairing, Twitch attach, relay, webhooks) |
 | 0013 | Project sharing: one-way shares (share/deploy/subscribe/update) over Cloudflare Artifacts, manifest diffs, staged atomic apply; shares API in `packages/shares-api` behind the cloud | Implemented; verified locally with the wrangler Artifacts simulator bridge; deployed Artifacts untested |
 | 0018 | One cloud sign-in: the agent's device grant also asks for `shares:write`, and the hosted cloud share server reuses that session; other share servers keep their own `ballast-cli` sign-in | Implemented; cloud test creates a share with the agent token |
+| 0019 | Relay streams: one Durable Object per Twitch connection or generic hook, account-owned, with client cursors instead of acks and per-machine routing | Amends 0002 and 0005 |
 
 ## 3. Packages and apps
 
@@ -178,7 +180,7 @@ still open, and what to build next.
 | `packages/integrations/websocket` | WebSocket client/server driver and JSON helpers |
 | `packages/e2e` | Integration-dependent tests: every test that drives a real integration through the CLI/service, so `apps/cli` needs no integration dependencies |
 | `packages/integration-sdk` | Integration driver contract (`descriptors`, `drivers`, `DriverHost`), package discovery and dynamic loading, `defaultOpenUrl` |
-| `packages/cloud-client` | Neutral cloud API client, machine relay, cloud session storage and atomic JSON helpers used by the service and by cloud-capable integrations |
+| `packages/cloud-client` | Neutral cloud API client, per-stream relay with persisted client cursors, cloud session storage and atomic JSON helpers used by the service and by cloud-capable integrations |
 | `apps/cli` | `ballast` CLI + `ballast serve` service + `dist-service` build |
 
 Every integration package also exports `./manifest`: its connection
@@ -189,7 +191,7 @@ and the dev harness feeds the same descriptors to its mock agent.
 | `apps/web` | Solid web UI served by the agent (scripts, source, logs, connections, settings) |
 | `apps/desktop` | Electron shell: service launcher, tray, bridge, updater |
 | `packages/shares-api` | Shares API (D1, Artifacts namespace, Worker) as Alchemy resources; included by the cloud stack, deployable on its own |
-| `apps/cloud` | Cloudflare Worker: OAuth vault, Twitch EventSub, webhooks, machine relay |
+| `apps/cloud` | Cloudflare Worker: OAuth vault, Twitch EventSub, webhooks, per-stream relay |
 | `apps/release` | Release service Worker + R2: update manifests, files, GitHub OIDC publishing (anomalyco/release protocol) |
 | `examples` | Example scripts (tick, OBS, Twitch, VTS, MIDI, keyboard, WebSocket) |
 

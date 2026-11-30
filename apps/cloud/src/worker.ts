@@ -86,19 +86,19 @@ export default BallastCloudWorker.make(
     const relay = yield* Relay;
     const runtime = yield* RuntimeContext;
     const relayGateway: RelayGatewayService = {
-      enqueueEvent: (machineId, envelope) =>
+      enqueueEvent: (streamId, envelope) =>
         relay
-          .getByName(machineId)
-          .enqueue(envelope)
+          .getByName(streamId)
+          .enqueueEvent(envelope)
           .pipe(Effect.provideService(RuntimeContext, runtime)),
-      notify: (machineId, message) =>
+      notify: (streamId, message) =>
         relay
-          .getByName(machineId)
-          .notify(machineId, message)
+          .getByName(streamId)
+          .notify(message)
           .pipe(Effect.provideService(RuntimeContext, runtime)),
-      enqueueWebhook: (machineId, delivery, policy) =>
+      enqueueWebhook: (streamId, delivery, policy) =>
         relay
-          .getByName(machineId)
+          .getByName(streamId)
           .enqueueWebhook(delivery, policy)
           .pipe(Effect.provideService(RuntimeContext, runtime)),
     };
@@ -123,16 +123,14 @@ export default BallastCloudWorker.make(
 
         const url = new URL(source.url, "http://worker");
         if (url.pathname.startsWith("/relay/")) {
-          const machineId = decodeURIComponent(url.pathname.slice("/relay/".length));
-          if (machineId.length === 0) return textResponse(400, "Missing machine id");
-          const machine = yield* Effect.result(
-            (yield* app).authenticateMachine(normalize(source, new Uint8Array())),
+          // The app authenticates the token and resolves the stream this
+          // account may read; the DO namespace itself is not publicly routable.
+          const access = yield* Effect.result(
+            (yield* app).authenticateRelay(normalize(source, new Uint8Array())),
           );
-          if (Result.isFailure(machine))
-            return textResponse(machine.failure.status, machine.failure.message);
-          if (machine.success.machineId !== machineId)
-            return textResponse(403, "Access token does not match this relay");
-          return yield* relay.getByName(machineId).fetch(request);
+          if (Result.isFailure(access))
+            return textResponse(access.failure.status, access.failure.message);
+          return yield* relay.getByName(access.success.relayStreamId).fetch(request);
         }
 
         const body =

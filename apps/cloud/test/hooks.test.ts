@@ -2,107 +2,36 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
 
-import {
-  RelayClientMessage,
-  encodeRelayServerMessage,
-  type RelayServerMessage,
-} from "@ballast/cloud-protocol";
+import type { RelayServerMessage } from "@ballast/cloud-protocol";
 
-import {
-  ackMessages,
-  emptyRelaySnapshot,
-  enqueueWebhook,
-  pendingCount,
-  pendingMessages,
-  webhookMessage,
-  type RelaySnapshot,
-} from "../src/relay/state.ts";
-import type { RelayGatewayService } from "../src/relay/gateway.ts";
+import { HOOK_MAX_PER_ACCOUNT } from "../src/hooks.ts";
+import { parseAfter } from "../src/relay/stream.ts";
 import { makeTestApp } from "./support/test-app.ts";
+import { MemoryRelayStreams } from "./support/memory-relay.ts";
 
 const hookId = "N3xAbcdefghijklmnopqrstuv";
 const hookId2 = "Q7zAbcdefghijklmnopqrstuv";
 
-class MemoryHookRelay {
-  private snapshots = new Map<string, RelaySnapshot>();
-  private sockets = new Map<string, WebSocket>();
+type Hello = Extract<RelayServerMessage, { _tag: "hello" }>;
+type Delivery = Extract<RelayServerMessage, { _tag: "webhook_delivery" }>;
 
-  readonly gateway: RelayGatewayService = {
-    enqueueEvent: (_machineId, _envelope) => Effect.void,
-    notify: () => Effect.void,
-    enqueueWebhook: (machineId, delivery, policy) =>
-      Effect.sync(() => {
-        const next = enqueueWebhook(this.snapshot(machineId), delivery, policy, Date.now());
-        this.snapshots.set(machineId, next.snapshot);
-        const socket = this.sockets.get(machineId);
-        if (socket !== undefined && next.result.seq !== null) {
-          socket.send(
-            encodeRelayServerMessage({
-              _tag: "webhook_delivery",
-              seq: next.result.seq,
-              stale: false,
-              delivery,
-            }),
-          );
-        }
-      }),
-  };
-
-  private snapshot(machineId: string): RelaySnapshot {
-    return this.snapshots.get(machineId) ?? emptyRelaySnapshot;
-  }
-
-  connect(machineId: string, socket: WebSocket): void {
-    this.sockets.set(machineId, socket);
-    const pending = pendingMessages(this.snapshot(machineId), Date.now());
-    this.snapshots.set(machineId, pending.snapshot);
-    socket.send(
-      encodeRelayServerMessage({
-        _tag: "hello",
-        machineId,
-        serverTime: Date.now(),
-        pending: pending.messages.length,
-      }),
-    );
-    for (const message of pending.messages) {
-      socket.send(
-        encodeRelayServerMessage(
-          message._tag === "event"
-            ? { _tag: "event", seq: message.event.seq, envelope: message.event.envelope, stale: message.event.stale }
-            : webhookMessage(message.webhook),
-        ),
-      );
-    }
-  }
-
-  message(machineId: string, data: string): void {
-    const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(RelayClientMessage))(data);
-    if (decoded._tag === "ack")
-      this.snapshots.set(
-        machineId,
-        ackMessages(this.snapshot(machineId), decoded.seqs, Date.now()),
-      );
-  }
-
-  pending(machineId: string): number {
-    return pendingCount(this.snapshot(machineId));
-  }
-}
-
-const waitFor = async <A>(
-  values: ReadonlyArray<A>,
-  predicate: (value: A) => boolean,
+const waitFor = async <A extends RelayServerMessage>(
+  messages: ReadonlyArray<RelayServerMessage>,
+  predicate: (message: RelayServerMessage) => message is A,
 ): Promise<A> => {
   for (let attempt = 0; attempt < 200; attempt++) {
-    const found = values.find(predicate);
+    const found = messages.find(predicate);
     if (found !== undefined) return found;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("Timed out waiting for a relay message");
 };
+
+const json = (body: string | undefined) =>
+  body === undefined ? undefined : (JSON.parse(body) as unknown);
 
 const headerRecord = (headers: Readonly<Record<string, string | string[] | undefined>>) =>
   Object.fromEntries(
@@ -141,7 +70,6 @@ const unregister = (
 
 const postHook = (
   test: Awaited<ReturnType<typeof makeTestApp>>,
-  machineId: string,
   id: string,
   options: {
     readonly body?: string;
@@ -151,7 +79,7 @@ const postHook = (
 ) =>
   test.request({
     method: options.method ?? "POST",
-    path: `/hooks/${machineId}/${id}`,
+    path: `/hooks/${id}`,
     ...(options.headers === undefined ? {} : { headers: options.headers }),
     ...(options.body === undefined ? {} : { rawBody: options.body }),
   });
@@ -168,7 +96,7 @@ const hmac = (
 };
 
 describe("cloud hook registration", () => {
-  it("replaces the full set, returns URLs and never leaks secrets", async () => {
+  it("upserts hooks for the account and leaves absent hooks alone", async () => {
     const test = await makeTestApp();
     const machine = await test.seedMachine("user-1");
     const created = await register(test, machine.token, [
@@ -181,12 +109,21 @@ describe("cloud hook registration", () => {
       { hookId: hookId2 },
     ]);
     expect(created.status).toBe(200);
-    expect(JSON.parse(created.body ?? "{}")).toEqual({
+    expect(json(created.body)).toEqual({
       hooks: [
-        { hookId, url: `http://localhost:1338/hooks/${machine.machineId}/${hookId}` },
-        { hookId: hookId2, url: `http://localhost:1338/hooks/${machine.machineId}/${hookId2}` },
+        { hookId, url: `http://localhost:1338/hooks/${hookId}` },
+        { hookId: hookId2, url: `http://localhost:1338/hooks/${hookId2}` },
       ],
     });
+
+    // Registering a subset must not delete hooks it does not mention.
+    const updated = await register(test, machine.token, [{ hookId, label: "Ko-fi v2" }]);
+    expect(updated.status).toBe(200);
+    const rows = await Effect.runPromise(test.store.listHooks("user-1"));
+    expect(rows.map((row) => [row.hookId, row.label])).toEqual([
+      [hookId, "Ko-fi v2"],
+      [hookId2, null],
+    ]);
 
     const listed = await test.request({
       method: "GET",
@@ -195,48 +132,59 @@ describe("cloud hook registration", () => {
     });
     expect(listed.status).toBe(200);
     expect(listed.body).not.toContain("super-secret");
+    expect(json(listed.body)).toEqual({
+      hooks: [
+        { hookId, url: `http://localhost:1338/hooks/${hookId}`, label: "Ko-fi v2", maxAgeMs: 60_000, onStale: "drop" },
+        { hookId: hookId2, url: `http://localhost:1338/hooks/${hookId2}`, label: null, maxAgeMs: 60_000, onStale: "drop" },
+      ],
+    });
 
-    const replaced = await register(test, machine.token, [{ hookId: hookId2 }]);
-    expect(replaced.status).toBe(200);
-    const rows = await Effect.runPromise(test.store.listHooks(machine.machineId));
-    expect(rows.map((row) => row.hookId)).toEqual([hookId2]);
-
-    const cleared = await register(test, machine.token, []);
-    expect(cleared.status).toBe(200);
-    expect(await Effect.runPromise(test.store.listHooks(machine.machineId))).toHaveLength(0);
-
-    await register(test, machine.token, [{ hookId: hookId2 }]);
     const removed = await unregister(test, machine.token, [hookId2]);
     expect(removed.status).toBe(204);
-    expect(await Effect.runPromise(test.store.listHooks(machine.machineId))).toHaveLength(0);
+    const remaining = await Effect.runPromise(test.store.listHooks("user-1"));
+    expect(remaining.map((row) => row.hookId)).toEqual([hookId]);
   });
 
-  it("rejects malformed ids, duplicates and oversized sets", async () => {
+  it("answers 409 when a hookId belongs to another account", async () => {
+    const test = await makeTestApp();
+    const owner = await test.seedMachine("user-1");
+    const other = await test.seedMachine("user-2");
+    expect((await register(test, owner.token, [{ hookId }])).status).toBe(200);
+
+    const conflict = await register(test, other.token, [{ hookId }]);
+    expect(conflict.status).toBe(409);
+    expect(json(conflict.body)).toMatchObject({ error: { tag: "conflict" } });
+
+    // The owner keeps the hook; unregister by the other account does nothing.
+    await unregister(test, other.token, [hookId]);
+    const rows = await Effect.runPromise(test.store.listHooks("user-1"));
+    expect(rows.map((row) => row.hookId)).toEqual([hookId]);
+  });
+
+  it("rejects malformed ids, duplicate ids and the per-account cap", async () => {
     const test = await makeTestApp();
     const machine = await test.seedMachine("user-1");
     expect((await register(test, machine.token, [{ hookId: "short" }])).status).toBe(400);
     expect(
       (await register(test, machine.token, [{ hookId }, { hookId }])).status,
     ).toBe(400);
+
+    const atCap = Array.from(
+      { length: HOOK_MAX_PER_ACCOUNT },
+      (_, index) => "A".repeat(20) + String(index).padStart(2, "0"),
+    );
+    expect((await register(test, machine.token, atCap.map((id) => ({ hookId: id })))).status).toBe(
+      200,
+    );
     expect(
-      (
-        await register(
-          test,
-          machine.token,
-          Array.from({ length: 33 }, (_, index) => ({
-            hookId: "A".repeat(21) + String(index % 10),
-          })),
-        )
-      ).status,
+      (await register(test, machine.token, [{ hookId }])).status,
     ).toBe(400);
   });
 
   it("returns a generic 404 for unknown or malformed hooks", async () => {
     const test = await makeTestApp();
-    const machine = await test.seedMachine("user-1");
-    expect((await postHook(test, machine.machineId, hookId)).status).toBe(404);
-    expect((await postHook(test, "m_unknown", hookId)).status).toBe(404);
-    expect((await postHook(test, machine.machineId, "bad")).status).toBe(404);
+    expect((await postHook(test, hookId)).status).toBe(404);
+    expect((await postHook(test, "bad")).status).toBe(404);
   });
 });
 
@@ -267,7 +215,7 @@ describe("cloud hook ingress", () => {
 
     expect(
       (
-        await postHook(test, machine.machineId, hookId, {
+        await postHook(test, hookId, {
           headers: { "x-hook-secret": "wrong" },
           body: "hello",
         })
@@ -275,7 +223,7 @@ describe("cloud hook ingress", () => {
     ).toBe(401);
     expect(
       (
-        await postHook(test, machine.machineId, hookId, {
+        await postHook(test, hookId, {
           headers: { "x-hook-secret": "shared" },
           body: "hello",
         })
@@ -284,7 +232,7 @@ describe("cloud hook ingress", () => {
 
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = "sha256=" + hmac("hmac-secret", timestamp, "hello", "hex");
-    const accepted = await postHook(test, machine.machineId, hookId2, {
+    const accepted = await postHook(test, hookId2, {
       headers: { "x-hook-signature": signature, "x-hook-timestamp": timestamp },
       body: "hello",
     });
@@ -294,7 +242,7 @@ describe("cloud hook ingress", () => {
 
     expect(
       (
-        await postHook(test, machine.machineId, hookId2, {
+        await postHook(test, hookId2, {
           headers: { "x-hook-signature": signature, "x-hook-timestamp": timestamp },
           body: "tampered",
         })
@@ -302,7 +250,7 @@ describe("cloud hook ingress", () => {
     ).toBe(401);
     expect(
       (
-        await postHook(test, machine.machineId, hookId2, {
+        await postHook(test, hookId2, {
           headers: {
             "x-hook-signature": "sha256=" + hmac("hmac-secret", "1", "hello", "hex"),
             "x-hook-timestamp": "1",
@@ -317,7 +265,7 @@ describe("cloud hook ingress", () => {
     const test = await makeTestApp();
     const machine = await test.seedMachine("user-1");
     await register(test, machine.token, [{ hookId }]);
-    const oversized = await postHook(test, machine.machineId, hookId, {
+    const oversized = await postHook(test, hookId, {
       body: "x".repeat(64 * 1024 + 1),
     });
     expect(oversized.status).toBe(413);
@@ -328,12 +276,44 @@ describe("cloud hook ingress", () => {
     const machine = await test.seedMachine("user-1");
     await register(test, machine.token, [{ hookId }]);
     for (let request = 0; request < 60; request++) {
-      const response = await postHook(test, machine.machineId, hookId);
+      const response = await postHook(test, hookId);
       expect(response.status).toBe(204);
     }
-    const limited = await postHook(test, machine.machineId, hookId);
+    const limited = await postHook(test, hookId);
     expect(limited.status).toBe(429);
     expect(limited.headers?.["retry-after"]).toBe("60");
+  });
+});
+
+describe("cloud hook stream access", () => {
+  it("does not let another account read a connection's stream", async () => {
+    const test = await makeTestApp();
+    const { account } = await test.seedAccount({ accountId: "user-1" });
+    const other = await test.seedMachine("user-2");
+    const denied = await Effect.runPromise(
+      test.app
+        .authenticateRelay({
+          method: "GET",
+          url: `http://localhost:1338/relay/twitch/${account.id}?after=0`,
+          headers: { authorization: `Bearer ${other.token}` },
+          body: new Uint8Array(),
+        })
+        .pipe(Effect.result),
+    );
+    expect(Result.isFailure(denied)).toBe(true);
+    if (Result.isFailure(denied)) expect(denied.failure.status).toBe(404);
+
+    const own = await test.seedMachine("user-1");
+    const allowed = await Effect.runPromise(
+      test.app.authenticateRelay({
+        method: "GET",
+        url: `http://localhost:1338/relay/twitch/${account.id}?after=0`,
+        headers: { authorization: `Bearer ${own.token}` },
+        body: new Uint8Array(),
+      }),
+    );
+    expect(allowed.stream).toEqual({ _tag: "twitch", connectionId: account.id });
+    expect(allowed.relayStreamId).toBe(account.relayStreamId);
   });
 });
 
@@ -345,10 +325,10 @@ describe("cloud hook relay delivery", () => {
   });
 
   it(
-    "delivers buffered and live hooks over the relay WebSocket and honors acks",
+    "replays after the client cursor and broadcasts live deliveries to every socket",
     async () => {
-      const relay = new MemoryHookRelay();
-      const test = await makeTestApp({ relay: relay.gateway });
+      const streams = new MemoryRelayStreams();
+      const test = await makeTestApp({ relay: streams.gateway });
       const machine = await test.seedMachine("user-1");
       await register(test, machine.token, [
         {
@@ -359,13 +339,12 @@ describe("cloud hook relay delivery", () => {
         },
       ]);
 
-      const offline = await postHook(test, machine.machineId, hookId, {
+      const offline = await postHook(test, hookId, {
         body: "offline-body",
         headers: { "content-type": "text/plain", "x-provider": "kofi" },
       });
       expect(offline.status).toBe(202);
       expect(offline.body).toBe("queued");
-      expect(relay.pending(machine.machineId)).toBe(1);
 
       const wss = new WebSocketServer({ noServer: true });
       let port = 0;
@@ -387,15 +366,9 @@ describe("cloud hook relay delivery", () => {
 
       server.on("upgrade", async (request, socket, head) => {
         const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
-        const prefix = "/relay/";
-        if (!url.pathname.startsWith(prefix)) {
-          socket.destroy();
-          return;
-        }
-        const machineId = decodeURIComponent(url.pathname.slice(prefix.length));
-        const auth = await Effect.runPromise(
+        const access = await Effect.runPromise(
           test.app
-            .authenticateMachine({
+            .authenticateRelay({
               method: "GET",
               url: url.toString(),
               headers: headerRecord(request.headers),
@@ -403,13 +376,17 @@ describe("cloud hook relay delivery", () => {
             })
             .pipe(Effect.result),
         );
-        if (Result.isFailure(auth) || auth.success.machineId !== machineId) {
+        if (Result.isFailure(access)) {
           socket.destroy();
           return;
         }
         wss.handleUpgrade(request, socket, head, (ws) => {
-          relay.connect(machineId, ws);
-          ws.on("message", (data) => relay.message(machineId, data.toString()));
+          streams.connect(
+            access.success.relayStreamId,
+            access.success.stream,
+            ws,
+            parseAfter(url),
+          );
         });
       });
 
@@ -423,9 +400,9 @@ describe("cloud hook relay delivery", () => {
           }),
       });
 
-      const messages: Array<RelayServerMessage> = [];
-      const connect = async () => {
-        const client = new WebSocket(`ws://127.0.0.1:${port}/relay/${machine.machineId}`, {
+      const connect = async (path: string) => {
+        const messages: Array<RelayServerMessage> = [];
+        const client = new WebSocket(`ws://127.0.0.1:${port}${path}`, {
           headers: { authorization: `Bearer ${machine.token}` },
         });
         client.on("message", (data) => {
@@ -435,47 +412,59 @@ describe("cloud hook relay delivery", () => {
           client.once("open", resolve);
           client.once("error", reject);
         });
-        return client;
+        return { client, messages };
       };
 
-      const first = await connect();
-      const hello = await waitFor(messages, (message) => message._tag === "hello");
-      if (hello._tag !== "hello") throw new Error("Expected hello");
-      expect(hello.pending).toBe(1);
+      const first = await connect(`/relay/hooks/${hookId}?after=0`);
+      const hello = await waitFor(
+        first.messages,
+        (message): message is Hello => message._tag === "hello",
+      );
+      expect(hello).toMatchObject({
+        stream: { _tag: "hook", hookId },
+        head: 1,
+        oldest: 1,
+        gap: false,
+      });
       const buffered = await waitFor(
-        messages,
-        (message) => message._tag === "webhook_delivery",
+        first.messages,
+        (message): message is Delivery => message._tag === "webhook_delivery",
       );
-      if (buffered._tag !== "webhook_delivery") throw new Error("Expected delivery");
-      expect(buffered.delivery.hookId).toBe(hookId);
-      expect(Buffer.from(buffered.delivery.bodyBase64, "base64").toString()).toBe("offline-body");
-      expect(buffered.delivery.headers["x-provider"]).toBe("kofi");
+      expect(buffered.seq).toBe(1);
       expect(buffered.stale).toBe(false);
+      expect(buffered.delivery.hookId).toBe(hookId);
+      expect(Buffer.from(buffered.delivery.bodyBase64, "base64").toString()).toBe(
+        "offline-body",
+      );
+      expect(buffered.delivery.headers["x-provider"]).toBe("kofi");
 
-      first.send(JSON.stringify({ _tag: "ack", seqs: [buffered.seq] }));
-      for (let attempt = 0; attempt < 100 && relay.pending(machine.machineId) > 0; attempt++)
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(relay.pending(machine.machineId)).toBe(0);
-      first.close();
-
-      const live = await postHook(test, machine.machineId, hookId, { body: "live-body" });
-      expect(live.status).toBe(202);
-      const second = await connect();
+      // A second socket on the same stream resumes at head and gets no replay.
+      const second = await connect(`/relay/hooks/${hookId}?after=1`);
       const secondHello = await waitFor(
-        messages.filter((message) => message._tag === "hello").slice(-1),
-        () => true,
+        second.messages,
+        (message): message is Hello => message._tag === "hello",
       );
-      if (secondHello._tag !== "hello") throw new Error("Expected hello");
-      expect(secondHello.pending).toBe(1);
-      const delivered = await waitFor(
-        messages.filter((message) => message._tag === "webhook_delivery"),
-        (message) =>
-          message._tag === "webhook_delivery" &&
-          Buffer.from(message.delivery.bodyBase64, "base64").toString() === "live-body",
+      expect(secondHello).toMatchObject({ head: 1, oldest: 1, gap: false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(second.messages.filter((message) => message._tag === "webhook_delivery")).toHaveLength(
+        0,
       );
-      if (delivered._tag !== "webhook_delivery") throw new Error("Expected delivery");
-      second.send(JSON.stringify({ _tag: "ack", seqs: [delivered.seq] }));
-      second.close();
+
+      const live = await postHook(test, hookId, { body: "live-body" });
+      expect(live.status).toBe(202);
+      for (const socket of [first, second]) {
+        const delivered = await waitFor(
+          socket.messages,
+          (message): message is Delivery =>
+            message._tag === "webhook_delivery" &&
+            Buffer.from(message.delivery.bodyBase64, "base64").toString() === "live-body",
+        );
+        expect(delivered.seq).toBe(2);
+        expect(delivered.stale).toBe(false);
+      }
+
+      first.client.close();
+      second.client.close();
     },
     20_000,
   );

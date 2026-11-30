@@ -188,6 +188,10 @@ ballast-agent service (one per user, independent of the UI; Node via ELECTRON_RU
   a different OBS instance uses a different slot (`obs/secondary`), still shared by any project
   that binds it. `ConnectionSummary.usedBy` lists the `(projectId, scriptId)` pairs so the UI can
   show which projects a connection serves.
+
+> **Amended by 0019.** The relay is one account-owned stream per Twitch connection
+> or hook, not per machine; connections remain service-wide.
+
 - **Scripts run in workers**, one `worker_threads` worker per generation, as Phase 0 does. The
   service can run many scripts across projects concurrently; replacing a script terminates only
   its old worker.

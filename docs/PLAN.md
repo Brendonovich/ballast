@@ -186,7 +186,7 @@ First set, in order: **OBS → Twitch → VTube Studio → Ko-fi → Streamlabs 
 │ OAuth broker + token vault (refresh tokens never leave the cloud)                     │
 │ Ingress Worker: webhooks/EventSub/polling, verify signatures, normalize to envelopes │
 │ Subscription manager: creates/removes provider subscriptions based on manifests      │
-│ Relay: one Durable Object per machine; buffer, ack, replay                           │
+│ Relay: one Durable Object per stream (connection or hook); log, replay               │
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -196,9 +196,9 @@ First set, in order: **OBS → Twitch → VTube Studio → Ko-fi → Streamlabs 
 { id, integration, topic, connectionId, occurredAt, receivedAt, payload }
 ```
 
-- At-least-once from cloud to agent: the relay keeps events until the agent acknowledges them, and the agent drops duplicates by `id`.
+- Replay from a client cursor: each stream keeps a bounded log, and the client resumes with `?after=<seq>` and persists that cursor locally. The agent drops duplicates by `id`; there are no server-side acks.
 - **Freshness:** streaming events go stale quickly. Each topic subscription sets `onStale: "drop" | "deliver"` and `maxAge` (default: drop after 60 s). The relay keeps events at most 24 h for the inspector and replay.
-- Order is kept per `(connection, topic)`.
+- Order is kept per stream (one Twitch connection or one generic hook).
 - Any event in the inspector can be **replayed** into a script, which is the main way to test.
 
 ### 6.2 Credentials
@@ -253,7 +253,7 @@ Prove a script's init can be planned into a manifest and run in a worker outside
 - **Exit:** a script that switches OBS scenes when a VTube Studio hotkey fires runs, reloads on save and logs to the CLI.
 
 ### Phase 2: Cloud and Twitch (3–4 weeks)
-- Accounts, machine pairing, OAuth vault, cloud link, relay Durable Object with ack and freshness rules.
+- Accounts, machine pairing, OAuth vault, cloud link, per-stream relay Durable Object with cursors and freshness rules.
 - Twitch EventSub ingress + subscription manager driven by applied manifests; scope diff → reconnect prompt.
 - **Exit:** a channel point redemption on a real channel changes the OBS scene. It survives an agent restart, and stale events are dropped as configured.
 

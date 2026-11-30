@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Data, Effect, Layer } from "effect";
 
 import type {
   EventEnvelope,
@@ -6,21 +6,28 @@ import type {
   WebhookRelayDelivery,
 } from "@ballast/cloud-protocol";
 
-import { RelayError } from "./buffer.ts";
+export class RelayError extends Data.TaggedError("RelayError")<{
+  readonly operation: "enqueue" | "notify";
+  readonly cause: unknown;
+}> {}
 
-/** The per-machine relay, as seen by the HTTP app. */
+/**
+ * The relay as seen by the HTTP app. Every method addresses one relay stream
+ * by its server-only relay_stream_id; the app resolves that from the
+ * connection or hook row before calling.
+ */
 export interface RelayGatewayService {
   readonly enqueueEvent: (
-    machineId: string,
+    streamId: string,
     envelope: EventEnvelope,
   ) => Effect.Effect<void, RelayError>;
   /** A non-buffered message, such as a subscription revocation. */
   readonly notify: (
-    machineId: string,
+    streamId: string,
     message: RelayServerMessage,
   ) => Effect.Effect<void, RelayError>;
   readonly enqueueWebhook: (
-    machineId: string,
+    streamId: string,
     delivery: WebhookRelayDelivery,
     policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
   ) => Effect.Effect<void, RelayError>;
@@ -32,10 +39,10 @@ export class RelayGateway extends Context.Service<RelayGateway, RelayGatewayServ
 
 /** Used by tests and the local Node harness. */
 export const layerMemoryRelayGateway = (handlers: {
-  readonly enqueueEvent: (machineId: string, envelope: EventEnvelope) => void;
-  readonly notify: (machineId: string, message: RelayServerMessage) => void;
+  readonly enqueueEvent: (streamId: string, envelope: EventEnvelope) => void;
+  readonly notify: (streamId: string, message: RelayServerMessage) => void;
   readonly enqueueWebhook?: (
-    machineId: string,
+    streamId: string,
     delivery: WebhookRelayDelivery,
     policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
   ) => void;
@@ -43,10 +50,10 @@ export const layerMemoryRelayGateway = (handlers: {
   Layer.succeed(
     RelayGateway,
     RelayGateway.of({
-      enqueueEvent: (machineId, envelope) =>
-        Effect.sync(() => handlers.enqueueEvent(machineId, envelope)),
-      notify: (machineId, message) => Effect.sync(() => handlers.notify(machineId, message)),
-      enqueueWebhook: (machineId, delivery, policy) =>
-        Effect.sync(() => handlers.enqueueWebhook?.(machineId, delivery, policy)),
+      enqueueEvent: (streamId, envelope) =>
+        Effect.sync(() => handlers.enqueueEvent(streamId, envelope)),
+      notify: (streamId, message) => Effect.sync(() => handlers.notify(streamId, message)),
+      enqueueWebhook: (streamId, delivery, policy) =>
+        Effect.sync(() => handlers.enqueueWebhook?.(streamId, delivery, policy)),
     }),
   );

@@ -281,10 +281,14 @@ then:
 - reconciles the manifest's topics with
   `POST /api/twitch/subscriptions/reconcile`;
 - calls Helix through `POST /api/twitch/helix` (no Twitch keys on the machine);
-- connects one relay WebSocket per machine (`/relay/<machineId>`), publishes
-  events to the bus, acknowledges them, and reconnects with backoff after a
-  drop. Buffered events replay until acknowledged. `subscription_revoked`
-  triggers a reconcile for the affected connection.
+- connects one relay WebSocket per Twitch connection
+  (`/relay/twitch/<connectionId>?after=<cursor>`), publishes events to the bus,
+  and reconnects with backoff after a drop. It keeps a cursor per stream,
+  persisted locally, and resumes with `?after=<cursor>`; the cloud replays
+  retained entries after it and sets `gap: true` when some were already
+  evicted. There are no acks. Generic hooks use the same cursor protocol at
+  `/relay/hooks/<hookId>?after=<cursor>`. `subscription_revoked` triggers a
+  reconcile for the affected connection.
 
 ### Binding a slot
 
@@ -360,8 +364,8 @@ Automated coverage:
   manifest and a Helix request's scopes.
 - `apps/cli/test/twitch-e2e.test.ts` — local mode with a mock Twitch
   (OAuth validate, EventSub WebSocket and Helix) and mock OBS; cloud mode with
-  pairing, reconcile, relay delivery, ack, and reconnect/replay after a
-  dropped socket; the device-code auth command; and missing-scopes failures in
+  pairing, reconcile, relay delivery, cursor resume, and reconnect/replay after
+  a dropped socket; the device-code auth command; and missing-scopes failures in
   both modes.
 - `apps/cli/test/topic-types.test.ts` — a Twitch topic only accepts a Twitch
   connection.

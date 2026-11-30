@@ -5,326 +5,230 @@ import {
   DEFAULT_RETENTION_MS,
   EventEnvelope,
   type RelayServerMessage,
-  type WebhookRelayDelivery,
+  type RelayStreamRef,
+  WebhookRelayDelivery,
 } from "@ballast/cloud-protocol";
 
+/** One relayed event, with the dedupe id inside its envelope. */
 export const StoredRelayEvent = Schema.Struct({
+  _tag: Schema.Literal("event"),
   seq: Schema.Number,
-  envelope: EventEnvelope,
   receivedAt: Schema.Number,
-  ackedAt: Schema.NullOr(Schema.Number),
-  droppedAt: Schema.NullOr(Schema.Number),
-  deliveredAt: Schema.NullOr(Schema.Number),
+  envelope: EventEnvelope,
 });
 export type StoredRelayEvent = typeof StoredRelayEvent.Type;
 
+/** One generic webhook delivery, with the freshness policy it was accepted under. */
 export const StoredRelayWebhook = Schema.Struct({
+  _tag: Schema.Literal("webhook"),
   seq: Schema.Number,
-  delivery: Schema.Struct({
-    hookId: Schema.String,
-    deliveryId: Schema.String,
-    method: Schema.String,
-    path: Schema.String,
-    query: Schema.Record(Schema.String, Schema.String),
-    headers: Schema.Record(Schema.String, Schema.String),
-    bodyBase64: Schema.String,
-    receivedAt: Schema.Number,
-  }),
+  receivedAt: Schema.Number,
+  delivery: WebhookRelayDelivery,
   maxAgeMs: Schema.Number,
   onStale: Schema.Literals(["drop", "deliver"]),
-  receivedAt: Schema.Number,
-  ackedAt: Schema.NullOr(Schema.Number),
-  droppedAt: Schema.NullOr(Schema.Number),
-  deliveredAt: Schema.NullOr(Schema.Number),
 });
 export type StoredRelayWebhook = typeof StoredRelayWebhook.Type;
 
-export const RelaySnapshot = Schema.Struct({
+/**
+ * The append-only log of one relay stream. Entries share one seq space so
+ * events and webhook deliveries keep their relative order.
+ */
+export const StoredRelayEntry = Schema.Union([StoredRelayEvent, StoredRelayWebhook]);
+export type StoredRelayEntry = typeof StoredRelayEntry.Type;
+
+export const RelayLog = Schema.Struct({
+  /** The seq the next accepted entry receives; one more than head. */
   nextSeq: Schema.Number,
-  events: Schema.Array(StoredRelayEvent),
-  webhooks: Schema.Array(StoredRelayWebhook),
-  /** Event id -> first time it was accepted, for duplicate suppression. */
+  entries: Schema.Array(StoredRelayEntry),
+  /** Event id -> when it was first accepted, for duplicate suppression. */
   seen: Schema.Array(Schema.Tuple([Schema.String, Schema.Number])),
 });
-export type RelaySnapshot = typeof RelaySnapshot.Type;
+export type RelayLog = typeof RelayLog.Type;
 
-export const emptyRelaySnapshot: RelaySnapshot = {
+export const emptyRelayLog: RelayLog = {
   nextSeq: 1,
-  events: [],
-  webhooks: [],
+  entries: [],
   seen: [],
 };
 
 export interface RelayOptions {
   readonly retentionMs?: number;
-  readonly maxBufferedEvents?: number;
+  readonly maxBufferedEntries?: number;
 }
 
-const options = (input: RelayOptions | undefined) => ({
+const resolveOptions = (input: RelayOptions | undefined) => ({
   retentionMs: input?.retentionMs ?? DEFAULT_RETENTION_MS,
-  maxBufferedEvents: input?.maxBufferedEvents ?? DEFAULT_MAX_BUFFERED_EVENTS,
+  maxBufferedEntries: input?.maxBufferedEntries ?? DEFAULT_MAX_BUFFERED_EVENTS,
 });
 
-/** Snapshots persisted before webhooks existed have no webhooks array. */
-const webhooksOf = (snapshot: RelaySnapshot): ReadonlyArray<StoredRelayWebhook> =>
-  snapshot.webhooks ?? [];
+const policyOf = (
+  entry: StoredRelayEntry,
+): { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" } =>
+  entry._tag === "event"
+    ? { maxAgeMs: entry.envelope.maxAgeMs, onStale: entry.envelope.onStale }
+    : { maxAgeMs: entry.maxAgeMs, onStale: entry.onStale };
 
-const prune = (
-  snapshot: RelaySnapshot,
+/**
+ * Evict entries older than the retention window and past the size limit,
+ * oldest first. nextSeq never moves, so seq values stay unique and gaps are
+ * observable by a client cursor.
+ */
+export const pruneLog = (
+  log: RelayLog,
   now: number,
-  retentionMs: number,
-  maxBufferedEvents: number,
-): RelaySnapshot => {
+  input?: RelayOptions,
+): RelayLog => {
+  const { retentionMs, maxBufferedEntries } = resolveOptions(input);
   const cutoff = now - retentionMs;
-  const retainedEvents = snapshot.events
-    .filter((event) => event.receivedAt >= cutoff)
+  const retained = log.entries
+    .filter((entry) => entry.receivedAt >= cutoff)
     .sort((left, right) => left.seq - right.seq);
-  const retainedWebhooks = webhooksOf(snapshot)
-    .filter((webhook) => webhook.receivedAt >= cutoff)
-    .sort((left, right) => left.seq - right.seq);
-  const combined = [
-    ...retainedEvents.map((event) => ({ seq: event.seq, kind: "event" as const, event })),
-    ...retainedWebhooks.map((webhook) => ({
-      seq: webhook.seq,
-      kind: "webhook" as const,
-      webhook,
-    })),
-  ].sort((left, right) => left.seq - right.seq);
-  const kept = maxBufferedEvents > 0 ? combined.slice(-maxBufferedEvents) : [];
-  const events: Array<StoredRelayEvent> = [];
-  const webhooks: Array<StoredRelayWebhook> = [];
-  for (const entry of kept) {
-    if (entry.kind === "event") events.push(entry.event);
-    else webhooks.push(entry.webhook);
-  }
-  const seen = snapshot.seen.filter(([, at]) => at >= cutoff);
-  return { nextSeq: snapshot.nextSeq, events, webhooks, seen };
+  const entries = maxBufferedEntries > 0 ? retained.slice(-maxBufferedEntries) : [];
+  return {
+    nextSeq: log.nextSeq,
+    entries,
+    seen: log.seen.filter(([, acceptedAt]) => acceptedAt >= cutoff),
+  };
 };
 
-export interface EnqueueResult {
+export interface AppendResult {
   readonly duplicate: boolean;
   readonly seq: number | null;
 }
 
+const append = (
+  log: RelayLog,
+  entry: StoredRelayEntry,
+  seen: ReadonlyArray<readonly [string, number]>,
+  now: number,
+  input?: RelayOptions,
+): { readonly log: RelayLog; readonly result: AppendResult } => ({
+  log: pruneLog(
+    {
+      nextSeq: entry.seq + 1,
+      entries: [...log.entries, entry],
+      seen: [...log.seen, ...seen],
+    },
+    now,
+    input,
+  ),
+  result: { duplicate: false, seq: entry.seq },
+});
+
 /**
- * Accept one event into the relay buffer. The event id is the dedupe key, so a
+ * Accept one event into the stream. The envelope id is the dedupe key, so a
  * provider retry (Twitch repeats the same EventSub message id) is a no-op.
  */
-export const enqueueEvent = (
-  snapshot: RelaySnapshot,
+export const appendEvent = (
+  log: RelayLog,
   envelope: EventEnvelope,
   now: number,
   input?: RelayOptions,
-): { readonly snapshot: RelaySnapshot; readonly result: EnqueueResult } => {
-  const { retentionMs, maxBufferedEvents } = options(input);
-  if (snapshot.seen.some(([id]) => id === envelope.id))
-    return { snapshot, result: { duplicate: true, seq: null } };
-
-  const seq = snapshot.nextSeq;
-  const event: StoredRelayEvent = {
-    seq,
-    envelope,
-    receivedAt: now,
-    ackedAt: null,
-    droppedAt: null,
-    deliveredAt: null,
-  };
-  const next = prune(
-    {
-      nextSeq: seq + 1,
-      events: [...snapshot.events, event],
-      webhooks: [...webhooksOf(snapshot)],
-      seen: [...snapshot.seen, [envelope.id, now]],
-    },
+): { readonly log: RelayLog; readonly result: AppendResult } => {
+  if (log.seen.some(([id]) => id === envelope.id))
+    return { log, result: { duplicate: true, seq: null } };
+  return append(
+    log,
+    { _tag: "event", seq: log.nextSeq, receivedAt: now, envelope },
+    [[envelope.id, now]],
     now,
-    retentionMs,
-    maxBufferedEvents,
+    input,
   );
-  return { snapshot: next, result: { duplicate: false, seq } };
 };
 
 /** Accept one webhook delivery. Each accepted request is a separate delivery. */
-export const enqueueWebhook = (
-  snapshot: RelaySnapshot,
+export const appendWebhook = (
+  log: RelayLog,
   delivery: WebhookRelayDelivery,
   policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
   now: number,
   input?: RelayOptions,
-): { readonly snapshot: RelaySnapshot; readonly result: EnqueueResult } => {
-  const { retentionMs, maxBufferedEvents } = options(input);
-  const seq = snapshot.nextSeq;
-  const webhook: StoredRelayWebhook = {
-    seq,
-    delivery,
-    maxAgeMs: policy.maxAgeMs,
-    onStale: policy.onStale,
-    receivedAt: now,
-    ackedAt: null,
-    droppedAt: null,
-    deliveredAt: null,
-  };
-  const next = prune(
+): { readonly log: RelayLog; readonly result: AppendResult } =>
+  append(
+    log,
     {
-      nextSeq: seq + 1,
-      events: [...snapshot.events],
-      webhooks: [...webhooksOf(snapshot), webhook],
-      seen: [...snapshot.seen],
+      _tag: "webhook",
+      seq: log.nextSeq,
+      receivedAt: now,
+      delivery,
+      maxAgeMs: policy.maxAgeMs,
+      onStale: policy.onStale,
     },
+    [],
     now,
-    retentionMs,
-    maxBufferedEvents,
+    input,
   );
-  return { snapshot: next, result: { duplicate: false, seq } };
-};
 
-export interface PendingEvent {
-  readonly seq: number;
-  readonly envelope: EventEnvelope;
-  readonly stale: boolean;
+/** The wire message for one entry; live entries are never stale. */
+export const entryMessage = (
+  entry: StoredRelayEntry,
+  stale: boolean,
+): RelayServerMessage =>
+  entry._tag === "event"
+    ? { _tag: "event", seq: entry.seq, envelope: entry.envelope, stale }
+    : {
+        _tag: "webhook_delivery",
+        seq: entry.seq,
+        stale,
+        delivery: entry.delivery,
+      };
+
+export type RelayHello = Extract<RelayServerMessage, { _tag: "hello" }>;
+
+export interface Replay {
+  readonly log: RelayLog;
+  readonly hello: RelayHello;
+  readonly messages: ReadonlyArray<RelayServerMessage>;
 }
-
-export interface PendingWebhook {
-  readonly seq: number;
-  readonly delivery: WebhookRelayDelivery;
-  readonly stale: boolean;
-}
-
-export type PendingRelayMessage =
-  | { readonly _tag: "event"; readonly event: PendingEvent }
-  | { readonly _tag: "webhook"; readonly webhook: PendingWebhook };
 
 /**
- * Entries to send to a freshly connected agent. Stale entries are either
- * dropped or delivered once with stale: true, depending on their policy.
- * Acked entries are never replayed.
+ * What a freshly connected socket receives: the hello frame, then every
+ * retained entry after the client's cursor in seq order. Without a cursor
+ * nothing is replayed, so the client reads live from head.
+ *
+ * An entry older than its maxAgeMs is skipped when its policy is "drop" and
+ * sent with stale: true when it is "deliver".
  */
-export const pendingMessages = (
-  snapshot: RelaySnapshot,
+export const replayLog = (
+  log: RelayLog,
+  stream: RelayStreamRef,
+  after: number | null,
   now: number,
   input?: RelayOptions,
-): {
-  readonly snapshot: RelaySnapshot;
-  readonly messages: ReadonlyArray<PendingRelayMessage>;
-} => {
-  const { retentionMs, maxBufferedEvents } = options(input);
-  const messages: Array<PendingRelayMessage> = [];
-  const events = snapshot.events.map((event) => {
-    if (event.ackedAt !== null || event.droppedAt !== null) return event;
-    const age = now - event.receivedAt;
-    if (age > event.envelope.maxAgeMs) {
-      if (event.envelope.onStale === "drop") return { ...event, droppedAt: now };
-      messages.push({
-        _tag: "event",
-        event: { seq: event.seq, envelope: event.envelope, stale: true },
-      });
-      return { ...event, deliveredAt: event.deliveredAt ?? now };
+): Replay => {
+  const pruned = pruneLog(log, now, input);
+  const head = pruned.nextSeq - 1;
+  const oldest = pruned.entries[0]?.seq ?? null;
+  // A cursor past head belongs to an earlier stream with the same id (for
+  // example a hook that was unregistered and registered again): replay all.
+  if (after !== null && after > head) after = 0;
+  const gap =
+    after !== null &&
+    ((oldest !== null && after + 1 < oldest) ||
+      (oldest === null && after < head));
+  const messages: Array<RelayServerMessage> = [];
+  if (after !== null) {
+    for (const entry of pruned.entries) {
+      if (entry.seq <= after) continue;
+      const policy = policyOf(entry);
+      if (now - entry.receivedAt > policy.maxAgeMs) {
+        if (policy.onStale === "drop") continue;
+        messages.push(entryMessage(entry, true));
+        continue;
+      }
+      messages.push(entryMessage(entry, false));
     }
-    messages.push({
-      _tag: "event",
-      event: { seq: event.seq, envelope: event.envelope, stale: false },
-    });
-    return { ...event, deliveredAt: event.deliveredAt ?? now };
-  });
-  const webhooks = webhooksOf(snapshot).map((webhook) => {
-    if (webhook.ackedAt !== null || webhook.droppedAt !== null) return webhook;
-    const age = now - webhook.receivedAt;
-    if (age > webhook.maxAgeMs) {
-      if (webhook.onStale === "drop") return { ...webhook, droppedAt: now };
-      messages.push({
-        _tag: "webhook",
-        webhook: { seq: webhook.seq, delivery: webhook.delivery, stale: true },
-      });
-      return { ...webhook, deliveredAt: webhook.deliveredAt ?? now };
-    }
-    messages.push({
-      _tag: "webhook",
-      webhook: { seq: webhook.seq, delivery: webhook.delivery, stale: false },
-    });
-    return { ...webhook, deliveredAt: webhook.deliveredAt ?? now };
-  });
+  }
   return {
-    snapshot: prune({ ...snapshot, events, webhooks }, now, retentionMs, maxBufferedEvents),
-    messages: messages.sort(
-      (left, right) =>
-        (left._tag === "event" ? left.event.seq : left.webhook.seq) -
-        (right._tag === "event" ? right.event.seq : right.webhook.seq),
-    ),
+    log: pruned,
+    hello: {
+      _tag: "hello",
+      stream,
+      serverTime: now,
+      head,
+      oldest,
+      gap,
+    },
+    messages,
   };
 };
-
-/** Event-only view retained for existing callers and tests. */
-export const pendingEvents = (
-  snapshot: RelaySnapshot,
-  now: number,
-  input?: RelayOptions,
-): { readonly snapshot: RelaySnapshot; readonly events: ReadonlyArray<PendingEvent> } => {
-  const pending = pendingMessages(snapshot, now, input);
-  return {
-    snapshot: pending.snapshot,
-    events: pending.messages.flatMap((message) =>
-      message._tag === "event" ? [message.event] : [],
-    ),
-  };
-};
-
-export const ackMessages = (
-  snapshot: RelaySnapshot,
-  seqs: ReadonlyArray<number>,
-  now: number,
-): RelaySnapshot => {
-  const acked = new Set(seqs);
-  return {
-    ...snapshot,
-    events: snapshot.events.map((event) =>
-      acked.has(event.seq) && event.ackedAt === null ? { ...event, ackedAt: now } : event,
-    ),
-    webhooks: webhooksOf(snapshot).map((webhook) =>
-      acked.has(webhook.seq) && webhook.ackedAt === null
-        ? { ...webhook, ackedAt: now }
-        : webhook,
-    ),
-  };
-};
-
-/** Event-only ack retained for existing callers and tests. */
-export const ackEvents = (
-  snapshot: RelaySnapshot,
-  seqs: ReadonlyArray<number>,
-  now: number,
-): RelaySnapshot => {
-  const acked = new Set(seqs);
-  return {
-    ...snapshot,
-    events: snapshot.events.map((event) =>
-      acked.has(event.seq) && event.ackedAt === null ? { ...event, ackedAt: now } : event,
-    ),
-  };
-};
-
-export const pruneRelay = (
-  snapshot: RelaySnapshot,
-  now: number,
-  input?: RelayOptions,
-): RelaySnapshot => {
-  const { retentionMs, maxBufferedEvents } = options(input);
-  return prune(snapshot, now, retentionMs, maxBufferedEvents);
-};
-
-export const pendingCount = (snapshot: RelaySnapshot): number =>
-  snapshot.events.filter((event) => event.ackedAt === null && event.droppedAt === null).length +
-  webhooksOf(snapshot).filter((webhook) => webhook.ackedAt === null && webhook.droppedAt === null)
-    .length;
-
-export const eventMessage = (event: PendingEvent): RelayServerMessage => ({
-  _tag: "event",
-  seq: event.seq,
-  envelope: event.envelope,
-  stale: event.stale,
-});
-
-export const webhookMessage = (webhook: PendingWebhook): RelayServerMessage => ({
-  _tag: "webhook_delivery",
-  seq: webhook.seq,
-  stale: webhook.stale,
-  delivery: webhook.delivery,
-});

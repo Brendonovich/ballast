@@ -23,6 +23,7 @@ import {
   cloudPairingPath,
   fetchCloudAccount,
   makeCloudApi,
+  makeFileRelayCursorStore,
   pollDeviceToken,
   readCloudSession,
   refreshCloudTokens,
@@ -92,6 +93,7 @@ export const CloudLinkLive = (options: {
       const path = yield* Path.Path;
       const scope = yield* Scope.Scope;
       const random = yield* SecureRandom.SecureRandom;
+      const cursors = yield* makeFileRelayCursorStore(options.dataDir);
       const save = (value: CloudSession) =>
         writeCloudSession(value, options.dataDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -132,7 +134,7 @@ export const CloudLinkLive = (options: {
         cloudUrl: value.url,
         account: value.account,
         machine: { id: value.machineId, name: value.machineName },
-        relay: { connected: relayConnected, pending: 0 },
+        relay: { connected: relayConnected },
         token: { expiresAt: value.accessExpiresAt, scopes: value.scopes },
         signedInAt: value.signedInAt,
       });
@@ -194,8 +196,8 @@ export const CloudLinkLive = (options: {
           const api = makeCloudApi({ baseUrl: value.url, tokens });
           const relay = yield* startCloudRelay({
             baseUrl: value.url,
-            machineId: value.machineId,
             tokens,
+            cursors,
           }).pipe(
             Scope.provide(runtimeScope),
             Effect.onError(() => Scope.close(runtimeScope, Exit.void)),

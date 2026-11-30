@@ -188,11 +188,6 @@ export const makeMemoryStore = (): CloudStoreService => {
         });
         return true;
       }),
-    updateAccountMachine: (id, machineId, updatedAt) =>
-      Effect.sync(() => {
-        const current = connections.get(id);
-        if (current !== undefined) connections.set(id, { ...current, machineId, updatedAt });
-      }),
     setAccountNeedsReauth: (id, needsReauth, updatedAt) =>
       Effect.sync(() => {
         const current = connections.get(id);
@@ -231,32 +226,51 @@ export const makeMemoryStore = (): CloudStoreService => {
         }
       }),
 
-    listHooks: (machineId) =>
+    listHooks: (accountId) =>
       Effect.sync(() =>
         [...hooks.values()]
-          .filter((hook) => hook.machineId === machineId)
+          .filter((hook) => hook.accountId === accountId)
           .map((hook) => structuredClone(hook)),
       ),
-    findHook: (machineId, hookId) =>
+    findHook: (hookId) =>
       Effect.sync(() => {
-        const hook = hooks.get(machineId + "\u0000" + hookId);
+        const hook = hooks.get(hookId);
         return Option.fromNullishOr(hook === undefined ? undefined : structuredClone(hook));
       }),
-    replaceHooks: (machineId, rows) =>
+    upsertHook: (row) =>
       Effect.sync(() => {
-        for (const [key, hook] of hooks) {
-          if (hook.machineId === machineId) hooks.delete(key);
-        }
-        for (const row of rows) hooks.set(machineId + "\u0000" + row.hookId, structuredClone(row));
+        const existing = hooks.get(row.hookId);
+        if (existing !== undefined && existing.accountId !== row.accountId) return false;
+        // Like D1's ON CONFLICT(hook_id) DO UPDATE: identity, relay stream and
+        // creation time stay, the registration's content is replaced.
+        hooks.set(
+          row.hookId,
+          existing === undefined
+            ? structuredClone(row)
+            : {
+                ...existing,
+                label: row.label,
+                verification: row.verification,
+                secret: row.secret,
+                response: row.response,
+                maxAgeMs: row.maxAgeMs,
+                onStale: row.onStale,
+                updatedAt: row.updatedAt,
+              },
+        );
+        return true;
       }),
-    deleteHooks: (machineId, hookIds) =>
+    deleteHooks: (accountId, hookIds) =>
       Effect.sync(() => {
-        for (const hookId of hookIds) hooks.delete(machineId + "\u0000" + hookId);
+        for (const hookId of hookIds) {
+          const hook = hooks.get(hookId);
+          if (hook !== undefined && hook.accountId === accountId) hooks.delete(hookId);
+        }
       }),
     pruneHooks: (before) =>
       Effect.sync(() => {
-        for (const [key, hook] of hooks) {
-          if (hook.updatedAt < before) hooks.delete(key);
+        for (const [hookId, hook] of hooks) {
+          if (hook.updatedAt < before) hooks.delete(hookId);
         }
       }),
 

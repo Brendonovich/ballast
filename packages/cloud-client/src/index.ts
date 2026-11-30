@@ -1,15 +1,7 @@
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as Data from "effect/Data";
-import { WebSocket } from "ws";
 import {
   AccountResponse,
   ApiErrorBody,
@@ -24,15 +16,12 @@ import {
   OAuthTokenResponse,
   REFRESH_GRANT_TYPE,
   ReconcileSubscriptionsResponse,
-  RelayServerMessage,
   TwitchAuthorizeResponse,
   TwitchTokenResponse,
-  encodeRelayClientMessage,
 } from "@ballast/cloud-protocol";
 import type {
   HelixRequest as CloudHelixRequest,
   HelixResponse as CloudHelixResponse,
-  RelayServerMessage as RelayMessage,
   TwitchConnection,
 } from "@ballast/cloud-protocol";
 
@@ -379,227 +368,5 @@ export const makeCloudApi = (options: CloudApiOptions): CloudApi => {
   };
 };
 
-const backoffMs = (attempt: number): number =>
-  Math.min(1000 * 2 ** Math.min(attempt, 5), 30_000);
-
-const relayUrl = (baseUrl: string, machineId: string): string => {
-  const url = new URL(baseUrl);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.pathname = "/relay/" + encodeURIComponent(machineId);
-  return url.toString();
-};
-
-export interface CloudRelay {
-  readonly ready: Effect.Effect<void>;
-  /**
-   * Register a listener for relay messages. The relay buffers events until at
-   * least one listener exists, so a hello/replay on connect cannot be acked
-   * before a transport has seen it.
-   */
-  readonly listen: (
-    listener: (message: RelayMessage) => Effect.Effect<void>,
-  ) => Effect.Effect<void, never, Scope.Scope>;
-}
-
-export interface CloudRelayOptions {
-  readonly baseUrl: string;
-  readonly machineId: string;
-  readonly tokens: CloudTokenSource;
-}
-
-/**
- * One WebSocket per machine (not per Twitch account). Both the cloud gateway
- * and the relay Durable Object replace existing sockets for the same machine,
- * so opening one per connection would make accounts fight.
- */
-export const startCloudRelay = (
-  options: CloudRelayOptions,
-): Effect.Effect<CloudRelay, never, Scope.Scope> =>
-  Effect.gen(function* () {
-    const relayScope = yield* Scope.Scope;
-    const url = relayUrl(options.baseUrl, options.machineId);
-    const ready = yield* Deferred.make<void>();
-    const lines = yield* Queue.unbounded<string>();
-    const current = yield* Ref.make<WebSocket | undefined>(undefined);
-    const listeners = new Set<(message: RelayMessage) => Effect.Effect<void>>();
-    const pending = yield* Ref.make<ReadonlyArray<RelayMessage>>([]);
-    const seen = yield* Ref.make<{
-      readonly ids: HashSet.HashSet<string>;
-      readonly order: ReadonlyArray<string>;
-    }>({ ids: HashSet.empty(), order: [] });
-
-    yield* Effect.addFinalizer(() =>
-      Effect.gen(function* () {
-        const socket = yield* Ref.get(current);
-        socket?.close();
-      }),
-    );
-
-    const send = (value: { readonly _tag: "ack"; readonly seqs: ReadonlyArray<number> }) =>
-      Effect.gen(function* () {
-        const socket = yield* Ref.get(current);
-        if (socket !== undefined && socket.readyState === WebSocket.OPEN) {
-          socket.send(encodeRelayClientMessage(value));
-        }
-      });
-
-    const deliver = (message: RelayMessage): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        if (message._tag === "event") {
-          // At-least-once relay: a reconnect can replay an event that was
-          // published but not acked yet. Drop it and ack the replay.
-          const eventId = message.envelope.id;
-          const first = yield* Ref.modify(seen, (state) => {
-            if (HashSet.has(state.ids, eventId)) return [false, state] as const;
-            const order = [...state.order, eventId];
-            if (order.length <= 2048) {
-              return [true, { ids: HashSet.add(state.ids, eventId), order }] as const;
-            }
-            const oldest = order[0];
-            const rest = order.slice(1);
-            return [
-              true,
-              {
-                ids: HashSet.add(
-                  oldest === undefined ? state.ids : HashSet.remove(state.ids, oldest),
-                  eventId,
-                ),
-                order: rest,
-              },
-            ] as const;
-          });
-          if (!first) {
-            yield* send({ _tag: "ack", seqs: [message.seq] });
-            return;
-          }
-        }
-        if (listeners.size === 0) {
-          yield* Ref.update(pending, (items) => [...items, message]);
-          return;
-        }
-        for (const listener of [...listeners]) yield* listener(message);
-        if (message._tag === "event" || message._tag === "webhook_delivery") {
-          yield* send({ _tag: "ack", seqs: [message.seq] });
-        }
-      });
-
-    const handle = (line: string): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const message = yield* Effect.try({
-          try: () => Schema.decodeUnknownSync(Schema.fromJsonString(RelayServerMessage))(line),
-          catch: (cause) => errorMessage(cause),
-        }).pipe(
-          Effect.catch((reason) =>
-            Effect.logWarning("[twitch:cloud] ignoring invalid relay message", reason).pipe(
-              Effect.as(undefined),
-            ),
-          ),
-        );
-        if (message === undefined) return;
-
-        if (message._tag === "hello") {
-          console.log(
-            "[twitch:cloud] relay connected (machine " +
-              message.machineId +
-              ", pending " +
-              message.pending +
-              ")",
-          );
-          yield* Deferred.done(ready, Exit.void);
-          return;
-        }
-        if (message._tag === "ping") {
-          const socket = yield* Ref.get(current);
-          if (socket !== undefined && socket.readyState === WebSocket.OPEN) {
-            socket.send(encodeRelayClientMessage({ _tag: "pong", at: message.at }));
-          }
-          return;
-        }
-        if (message._tag === "subscription_revoked") {
-          console.log(
-            "[twitch:cloud] subscription revoked (" +
-              message.subscriptionType +
-              " for " +
-              message.connectionId +
-              ")",
-          );
-        } else if (message._tag === "event") {
-          console.log("[twitch:cloud] event " + message.envelope.topic);
-        } else if (message._tag === "webhook_delivery") {
-          console.log(
-            "[twitch:cloud] webhook delivery " + message.delivery.hookId,
-          );
-        }
-        yield* deliver(message);
-      });
-
-    yield* Stream.fromQueue(lines).pipe(
-      Stream.runForEach(handle),
-      Effect.forkScoped,
-    );
-
-    yield* Effect.gen(function* () {
-      let attempt = 0;
-      while (true) {
-        const token = yield* options.tokens.accessToken;
-        if (token === undefined) {
-          const delay = backoffMs(attempt);
-          attempt += 1;
-          yield* Effect.sleep(delay);
-          continue;
-        }
-        const socket = new WebSocket(url, {
-          headers: { authorization: "Bearer " + token },
-        });
-        yield* Ref.set(current, socket);
-        const closed = yield* Deferred.make<void>();
-
-        socket.on("open", () => {
-          attempt = 0;
-        });
-        socket.on("message", (data) => {
-          Queue.offerUnsafe(lines, String(data));
-        });
-        socket.on("error", (cause) => {
-          console.log("[twitch:cloud] relay error: " + cause.message);
-        });
-        socket.on("close", (code, reason) => {
-          console.log(
-            "[twitch:cloud] relay closed (" +
-              code +
-              (reason.length === 0 ? "" : " " + reason.toString()) +
-              ")",
-          );
-          Deferred.doneUnsafe(closed, Exit.void);
-        });
-
-        yield* Deferred.await(closed);
-        yield* Ref.set(current, undefined);
-        const delay = backoffMs(attempt);
-        attempt += 1;
-        console.log("[twitch:cloud] relay reconnecting in " + delay + "ms");
-        yield* Effect.sleep(delay);
-      }
-    }).pipe(Effect.provideService(Scope.Scope, relayScope), Effect.forkScoped);
-
-    const listen = (
-      listener: (message: RelayMessage) => Effect.Effect<void>,
-    ): Effect.Effect<void, never, Scope.Scope> =>
-      Effect.gen(function* () {
-        listeners.add(listener);
-        const queued = yield* Ref.get(pending);
-        yield* Ref.set(pending, []);
-        for (const message of queued) {
-          yield* listener(message);
-          if (message._tag === "event") yield* send({ _tag: "ack", seqs: [message.seq] });
-        }
-        return yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            listeners.delete(listener);
-          }),
-        );
-      });
-
-    return { ready: Deferred.await(ready), listen };
-  });
-
+export * from "./cursors.ts";
+export * from "./relay.ts";

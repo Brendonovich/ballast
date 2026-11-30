@@ -1,7 +1,9 @@
 # @ballast/cloud
 
-Cloudflare Worker + D1 + one per-machine Relay Durable Object for Ballast's Twitch gateway.
-See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
+Cloudflare Worker + D1 + one Relay Durable Object per stream (a Twitch connection or a
+generic hook) for Ballast's Twitch gateway. See
+`docs/decisions/0002-twitch-auth-and-cloud-gateway.md` and
+`docs/decisions/0019-relay-streams.md` for the design.
 
 ## Routes
 
@@ -22,11 +24,12 @@ See `docs/decisions/0002-twitch-auth-and-cloud-gateway.md` for the design.
 | `POST /api/tokens/twitch` | Short-lived Twitch access token |
 | `POST /api/twitch/helix` | Scope-checked Helix proxy |
 | `POST /api/twitch/subscriptions/reconcile` | Apply EventSub subscriptions |
-| `POST /api/hooks/register` | Replace a machine's generic cloud hooks |
-| `POST /api/hooks/unregister` | Remove generic cloud hooks |
-| `GET /api/hooks` | List a machine's hooks without secrets |
-| `/hooks/:machineId/:hookId` | Public generic webhook ingress, any method |
-| `GET /relay/:machineId` | Authenticated agent WebSocket |
+| `POST /api/hooks/register` | Upsert the account's generic cloud hooks |
+| `POST /api/hooks/unregister` | Remove the given hook ids of the account |
+| `GET /api/hooks` | List the account's hooks without secrets |
+| `/hooks/:hookId` | Public generic webhook ingress, any method |
+| `GET /relay/twitch/:connectionId?after=` | Authenticated WebSocket for a Twitch connection stream |
+| `GET /relay/hooks/:hookId?after=` | Authenticated WebSocket for a hook stream |
 | `POST /api/shares` | Share a project: create its repo and share code |
 | `GET /api/shares/:id` | Share info and code (owner) |
 | `POST /api/shares/:id/deploy-token` | Short-lived git write token + remote (owner) |
@@ -180,20 +183,21 @@ Twitch condition fields are validated against the module registry. `self` fields
 Twitch user; `target` fields (`broadcaster_user_id` for chat/follows) may be another linked
 account or any channel where Twitch allows the token to read/moderate.
 
-Generic webhooks (`/hooks/:machineId/:hookId`) are bearer-capability URLs owned by one
-machine. Registration replaces the complete set; the secret is sealed in D1 and never returned.
-Edge verification supports a shared secret or HMAC-SHA256 (hex/base64, optional prefix,
-optional timestamp header and tolerance). Accepted requests are written to the Relay DO's
-shared seq/ack buffer as `webhook_delivery` frames and get the hook's stored static response
-immediately. Limits: 64 KiB body, 32 hooks/machine, 32 response headers, 4 KiB response body,
-60/min per hook, 600/min per machine, 120/min per IP, 30 registrations/min per machine.
+Generic webhooks (`/hooks/:hookId`) are bearer-capability URLs owned by one account.
+`/api/hooks/register` upserts the supplied hooks and leaves absent ones alone; a `hookId`
+owned by another account answers `409`. The secret is sealed in D1 and never returned. Edge
+verification supports a shared secret or HMAC-SHA256 (hex/base64, optional prefix, optional
+timestamp header and tolerance). Accepted requests are appended to that hook's stream DO as
+`webhook_delivery` entries and get the hook's stored static response immediately. Limits:
+64 KiB body, 32 hooks/account, 32 response headers, 4 KiB response body, 60/min per hook,
+600/min per account, 120/min per IP, 30 registrations/min per account.
 
 EventSub revocations with `status: "notification_failures_exceeded"` are recoverable: the
 gateway deletes the dead provider subscription and creates it again with the stored condition
 and webhook secret. `authorization_revoked` / `user_removed` set `twitch_accounts.needs_reauth`
 (also surfaced on `GET /api/connections`), mark the subscription revoked with its reason, and
 send the relay's `subscription_revoked` frame. Every other reason marks the subscription revoked
-and notifies the machine; the next reconcile decides whether to retry.
+and notifies the connection's relay stream; the next reconcile decides whether to retry.
 
 ## Twitch protocol code
 
@@ -210,10 +214,10 @@ yet in the module), D1 storage, rate limits and relay routing.
 - `src/cloud-worker.ts` — the Worker class (declares the Relay Durable Object).
 - `src/worker.ts` — Effect Worker init (yields D1, Relay and Config bindings) and fetch handler.
 - `src/resources.ts` — the shared D1 database resource.
-- `src/relay/relay-do.ts` — Effect Durable Object class and `RelayLive` implementation.
+- `src/relay/relay-do.ts` — per-stream Effect Durable Object class and `RelayLive` implementation.
 - `src/app.ts` — Effect HTTP app (accounts, OAuth, pairing, tokens, Helix, EventSub, reconcile).
 - `src/d1-store.ts` — D1 implementation of `CloudStore`.
 - `src/secrets.ts` — AES-GCM token vault, machine-token hashing, random codes.
-- `src/relay/` — relay buffer state, buffer service, DO, and the gateway used by the app.
+- `src/relay/` — per-stream log state, stream DO, path helpers, and the gateway used by the app.
 - `migrations/` — accounts and linked identities, machines, pairing/sign-in handoffs, OAuth
   states, subscriptions, webhook dedupe, rate limits and the token-refresh lease.

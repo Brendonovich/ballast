@@ -9,8 +9,8 @@ import { WebhookRelayDelivery } from "./webhooks.ts";
  *   message id), so the agent can drop duplicates.
  * - `topic` is the integration's typed topic key, e.g. `twitch/channel.cheer`.
  * - `connectionId` is the cloud-side connection id (a Twitch account id).
- * - Ordering is per `(connectionId, topic)`, established by the relay's
- *   monotonically increasing `seq` (see {@link RelayServerMessage}).
+ * - Ordering is per relay stream (one per connection or hook), established by
+ *   the stream's monotonically increasing `seq` (see {@link RelayServerMessage}).
  */
 export const EventEnvelope = Schema.Struct({
   id: Schema.String,
@@ -30,7 +30,7 @@ export type EventEnvelope = typeof EventEnvelope.Type;
 export const DEFAULT_MAX_AGE_MS = 60_000;
 /** How long the relay keeps events for reconnect, replay and the inspector. */
 export const DEFAULT_RETENTION_MS = 24 * 60 * 60 * 1_000;
-/** Upper bound on buffered events per machine; oldest events are evicted. */
+/** Upper bound on retained entries per relay stream; oldest entries are evicted. */
 export const DEFAULT_MAX_BUFFERED_EVENTS = 1_000;
 
 export const twitchTopic = (subscriptionType: string) => `twitch/${subscriptionType}`;
@@ -58,17 +58,48 @@ export const makeEventEnvelope = (input: {
 });
 
 /**
- * The messages the relay sends to a connected agent.
+ * A relay stream: the ordered, cursor-replayable log the cloud keeps for one
+ * Twitch connection or one generic hook. Streams belong to an account, not to
+ * a machine; any client signed in to the account may read them.
+ */
+export const RelayStreamRef = Schema.Union([
+  Schema.TaggedStruct("twitch", { connectionId: Schema.String }),
+  Schema.TaggedStruct("hook", { hookId: Schema.String }),
+]);
+export type RelayStreamRef = typeof RelayStreamRef.Type;
+
+/** WebSocket path for a stream. The cursor goes in the `after` query parameter. */
+export const relayStreamPath = (stream: RelayStreamRef): string =>
+  stream._tag === "twitch"
+    ? "/relay/twitch/" + encodeURIComponent(stream.connectionId)
+    : "/relay/hooks/" + encodeURIComponent(stream.hookId);
+
+/** Stable local key for a stream, for example to persist its cursor. */
+export const relayStreamKey = (stream: RelayStreamRef): string =>
+  stream._tag === "twitch" ? "twitch:" + stream.connectionId : "hook:" + stream.hookId;
+
+/**
+ * The messages a relay stream sends to a connected client.
  *
- * `event.seq` is the ack unit and is assigned by the relay. `stale` is set
- * when an event was buffered past its `maxAgeMs` and the subscription chose
- * `onStale: "deliver"`.
+ * A client connects with `?after=<seq>` to resume after the last entry it
+ * handled; the stream then replays every retained entry with a larger `seq`
+ * before live traffic. Without `after` the client starts live, at `head`.
+ * There are no server-side acks: the client persists its own cursor.
+ *
+ * - `hello.head` is the newest assigned seq (0 when the stream is empty).
+ * - `hello.oldest` is the oldest retained seq, or null when nothing is retained.
+ * - `hello.gap` is true when entries after the client's cursor were already
+ *   evicted (retention or size limit), so the replay is incomplete.
+ * - `stale` is set when a replayed entry is older than its `maxAgeMs` and its
+ *   policy is `onStale: "deliver"`; `"drop"` entries past `maxAgeMs` are skipped.
  */
 export const RelayServerMessage = Schema.Union([
   Schema.TaggedStruct("hello", {
-    machineId: Schema.String,
+    stream: RelayStreamRef,
     serverTime: Schema.Number,
-    pending: Schema.Number,
+    head: Schema.Number,
+    oldest: Schema.NullOr(Schema.Number),
+    gap: Schema.Boolean,
   }),
   Schema.TaggedStruct("event", {
     seq: Schema.Number,
@@ -92,11 +123,8 @@ export const RelayServerMessage = Schema.Union([
 ]);
 export type RelayServerMessage = typeof RelayServerMessage.Type;
 
-/** The messages an agent sends to the relay over its WebSocket. */
+/** The messages a client sends to a relay stream over its WebSocket. */
 export const RelayClientMessage = Schema.Union([
-  Schema.TaggedStruct("ack", {
-    seqs: Schema.Array(Schema.Number),
-  }),
   Schema.TaggedStruct("pong", {
     at: Schema.Number,
   }),

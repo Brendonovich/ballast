@@ -13,6 +13,7 @@ import {
   subscriptionKey,
   twitchSubscriptionCost,
   type EventEnvelope,
+  type RelayStreamRef,
   type TwitchAuthorizeResponse,
   type TwitchConnection,
   type TwitchSubscription,
@@ -35,6 +36,7 @@ import {
 import type { HttpRequest, HttpResponse } from "./http.ts";
 import {
   badRequest,
+  conflict,
   costLimitExceeded,
   forbidden,
   internalError,
@@ -51,12 +53,12 @@ import {
   HOOK_ID_PATTERN,
   HOOK_MAX_BODY_BYTES,
   HOOK_MAX_MAX_AGE_MS,
-  HOOK_MAX_PER_MACHINE,
+  HOOK_MAX_PER_ACCOUNT,
   HOOK_RATE_WINDOW_MS,
   HOOK_REQUESTS_PER_HOOK,
   HOOK_REQUESTS_PER_IP,
-  HOOK_REQUESTS_PER_MACHINE,
-  HOOK_REGISTRATIONS_PER_MACHINE,
+  HOOK_REQUESTS_PER_ACCOUNT,
+  HOOK_REGISTRATIONS_PER_ACCOUNT,
   HOOK_RETENTION_MS,
   encodeBase64,
   hookResponse,
@@ -68,6 +70,7 @@ import {
   verifyHook,
 } from "./hooks.ts";
 import { RelayGateway, type RelayGatewayService } from "./relay/gateway.ts";
+import { invalidAfter, parseRelayStreamPath } from "./relay/stream.ts";
 import { makeDeviceAuth } from "./oauth/device.ts";
 import { makeOAuthRoutes } from "./oauth/routes.ts";
 import { makeOAuthTokens, type TokenPrincipal } from "./oauth/tokens.ts";
@@ -95,16 +98,27 @@ import {
 } from "./store.ts";
 import { TwitchApi, type TwitchApiService, type TwitchUser } from "./twitch-api.ts";
 
-/** The account and machine an access token speaks for. */
-export interface MachinePrincipal {
+/** The account an access token speaks for. A machine is only an auth principal. */
+export interface AccountPrincipal {
   readonly accountId: string;
-  readonly machineId: string;
+}
+
+/** The relay stream a socket may read, and the DO that holds it. */
+export interface RelayStreamAccess {
+  readonly stream: RelayStreamRef;
+  readonly relayStreamId: string;
 }
 
 export interface CloudAppService {
   readonly fetch: (request: HttpRequest) => Effect.Effect<HttpResponse>;
-  /** Used by the /relay route before handing the socket to the Durable Object. */
-  readonly authenticateMachine: (request: HttpRequest) => Effect.Effect<MachinePrincipal, HttpError>;
+  /**
+   * Used by the /relay route before handing the socket to the Durable Object.
+   * Requires a token with the machine scope; a stream of another account is a
+   * generic 404 so its existence does not leak.
+   */
+  readonly authenticateRelay: (
+    request: HttpRequest,
+  ) => Effect.Effect<RelayStreamAccess, HttpError>;
 }
 
 export class CloudApp extends Context.Service<CloudApp, CloudAppService>()("Ballast/CloudApp") {}
@@ -125,7 +139,6 @@ const toConnection = (account: TwitchAccountRow): TwitchConnection => ({
   login: account.login,
   displayName: account.displayName,
   scopes: [...account.scopes],
-  machineId: account.machineId,
   createdAt: account.createdAt,
   needsReauth: account.needsReauth,
 });
@@ -284,11 +297,11 @@ export const makeCloudApp = (
         .seal(value)
         .pipe(Effect.mapError(() => internalError("A secret could not be encrypted")));
 
-    const twitchAccountFor = (machine: MachinePrincipal, connectionId: string) =>
+    const twitchAccountFor = (principal: AccountPrincipal, connectionId: string) =>
       Effect.gen(function* () {
         const account = yield* store.findTwitchAccount(connectionId);
         if (Option.isNone(account)) return yield* notFound("Unknown Twitch connection");
-        if (account.value.accountId !== machine.accountId)
+        if (account.value.accountId !== principal.accountId)
           return yield* forbidden("That Twitch connection belongs to another account");
         return account.value;
       });
@@ -333,12 +346,32 @@ export const makeCloudApp = (
       enforceRateLimit,
     });
 
-    const authenticateMachine = (request: HttpRequest): Effect.Effect<MachinePrincipal, HttpError> =>
+    const authenticateAccount = (request: HttpRequest): Effect.Effect<AccountPrincipal, HttpError> =>
       Effect.gen(function* () {
         const principal = yield* tokens.authenticateRequest(request, MACHINE_SCOPE);
-        if (principal.machineId === null)
-          return yield* unauthorized("This token does not belong to a machine");
-        return { accountId: principal.accountId, machineId: principal.machineId };
+        return { accountId: principal.accountId };
+      });
+
+    const authenticateRelay = (
+      request: HttpRequest,
+    ): Effect.Effect<RelayStreamAccess, HttpError> =>
+      Effect.gen(function* () {
+        const principal = yield* authenticateAccount(request);
+        const url = new URL(request.url);
+        if (invalidAfter(url))
+          return yield* badRequest("after must be a non-negative integer");
+        const stream = parseRelayStreamPath(url.pathname);
+        if (stream === undefined) return yield* notFound("Unknown relay stream");
+        if (stream._tag === "twitch") {
+          const connection = yield* store.findTwitchAccount(stream.connectionId);
+          if (Option.isNone(connection) || connection.value.accountId !== principal.accountId)
+            return yield* notFound("Unknown relay stream");
+          return { stream, relayStreamId: connection.value.relayStreamId };
+        }
+        const hook = yield* store.findHook(stream.hookId);
+        if (Option.isNone(hook) || hook.value.accountId !== principal.accountId)
+          return yield* notFound("Unknown relay stream");
+        return { stream, relayStreamId: hook.value.relayStreamId };
       });
 
     /** A person token for /api/shares/*; the account row carries display fields. */
@@ -515,14 +548,14 @@ export const makeCloudApp = (
     });
 
     const reconcileSubscriptions = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
       request: ReconcileSubscriptionsRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const account = yield* twitchAccountFor(machine, request.connectionId);
+        const account = yield* twitchAccountFor(principal, request.connectionId);
         const now = yield* Clock.currentTimeMillis;
         const owner = (request.owner ?? "default").trim().slice(0, 200) || "default";
-        const linkedAccounts = yield* store.listTwitchAccounts(machine.accountId);
+        const linkedAccounts = yield* store.listTwitchAccounts(principal.accountId);
         const linkedIds = new Set(linkedAccounts.map((linked) => linked.twitchUserId));
         const desired = new Map<string, ReconcileSubscriptionsRequest["subscriptions"][number]>();
         for (const spec of request.subscriptions) {
@@ -604,8 +637,6 @@ export const makeCloudApp = (
             { totalCost, maxCost: config.maxSubscriptionCost },
           );
 
-        yield* store.updateAccountMachine(account.id, machine.machineId, now);
-
         const appTokenValue = yield* appAccessToken;
         const callbackUrl = `${config.publicOrigin}/webhooks/twitch/eventsub/${account.id}`;
         const providerSubscriptions = yield* twitch
@@ -672,7 +703,6 @@ export const makeCloudApp = (
           const base: SubscriptionRow = {
             id: previous?.id ?? crypto.randomUUID(),
             accountId: account.id,
-            machineId: machine.machineId,
             type: spec.type,
             version: spec.version,
             condition: spec.condition,
@@ -762,16 +792,11 @@ export const makeCloudApp = (
           const effective = effectivePolicy(owners);
           const updated: SubscriptionRow = {
             ...row,
-            machineId: machine.machineId,
             onStale: effective.onStale,
             maxAgeMs: effective.maxAgeMs,
             updatedAt: now,
           };
-          if (
-            row.machineId !== updated.machineId ||
-            row.onStale !== updated.onStale ||
-            row.maxAgeMs !== updated.maxAgeMs
-          )
+          if (row.onStale !== updated.onStale || row.maxAgeMs !== updated.maxAgeMs)
             yield* store.upsertSubscription(updated);
           responseRows.push(updated);
         }
@@ -789,7 +814,7 @@ export const makeCloudApp = (
       });
 
     const handleTwitchAuthorize = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
@@ -807,7 +832,7 @@ export const makeCloudApp = (
           state,
           scopes,
           redirectUri,
-          accountId: machine.accountId,
+          accountId: principal.accountId,
           createdAt: now,
           expiresAt: now + oauthStateTtlMs,
         });
@@ -907,7 +932,9 @@ export const makeCloudApp = (
           displayName: twitchUser.displayName,
           scopes: tokens.scopes.length > 0 ? tokens.scopes : stored.value.scopes,
           secrets,
-          machineId: Option.isSome(existing) ? existing.value.machineId : null,
+          relayStreamId: Option.isSome(existing)
+            ? existing.value.relayStreamId
+            : crypto.randomUUID(),
           needsReauth: false,
           refreshLock: null,
           refreshLockUntil: 0,
@@ -936,32 +963,36 @@ export const makeCloudApp = (
       });
 
     const handleListConnections = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const accounts = yield* store.listTwitchAccounts(machine.accountId);
+        const accounts = yield* store.listTwitchAccounts(principal.accountId);
         return json(200, { connections: accounts.map(toConnection) });
       });
 
     const handleRegisterHooks = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* enforceRateLimit(
-          `hooks-register:${machine.machineId}`,
-          HOOK_REGISTRATIONS_PER_MACHINE,
+          `hooks-register:${principal.accountId}`,
+          HOOK_REGISTRATIONS_PER_ACCOUNT,
           HOOK_RATE_WINDOW_MS,
           now,
         );
         const body = yield* decodeJson(RegisterHooksRequest, request.body);
-        if (body.hooks.length > HOOK_MAX_PER_MACHINE)
-          return yield* badRequest(
-            `A machine may register at most ${HOOK_MAX_PER_MACHINE} hooks`,
-          );
-        const existing = yield* store.listHooks(machine.machineId);
+        const existing = yield* store.listHooks(principal.accountId);
         const existingByHookId = new Map(existing.map((hook) => [hook.hookId, hook]));
+        const prospective = new Set([
+          ...existing.map((hook) => hook.hookId),
+          ...body.hooks.map((hook) => hook.hookId),
+        ]);
+        if (prospective.size > HOOK_MAX_PER_ACCOUNT)
+          return yield* badRequest(
+            `An account may register at most ${HOOK_MAX_PER_ACCOUNT} hooks`,
+          );
         const seen = new Set<string>();
         const rows: Array<WebhookHookRow> = [];
         for (const registration of body.hooks) {
@@ -999,9 +1030,18 @@ export const makeCloudApp = (
             registration.verification === undefined
               ? null
               : yield* sealSecret(registration.verification.secret);
+          const previous = existingByHookId.get(registration.hookId);
+          if (previous === undefined) {
+            const owner = yield* store.findHook(registration.hookId);
+            if (Option.isSome(owner) && owner.value.accountId !== principal.accountId)
+              return yield* conflict("That hookId belongs to another account", {
+                hookId: registration.hookId,
+              });
+          }
           rows.push({
-            id: crypto.randomUUID(),
-            machineId: machine.machineId,
+            id: previous?.id ?? crypto.randomUUID(),
+            accountId: principal.accountId,
+            relayStreamId: previous?.relayStreamId ?? crypto.randomUUID(),
             hookId: registration.hookId,
             label: registration.label ?? null,
             verification,
@@ -1009,46 +1049,52 @@ export const makeCloudApp = (
             response: registration.response ?? null,
             maxAgeMs,
             onStale,
-            createdAt: existingByHookId.get(registration.hookId)?.createdAt ?? now,
+            createdAt: previous?.createdAt ?? now,
             updatedAt: now,
           });
         }
-        yield* store.replaceHooks(machine.machineId, rows);
+        for (const row of rows) {
+          const stored = yield* store.upsertHook(row);
+          if (!stored)
+            return yield* conflict("That hookId belongs to another account", {
+              hookId: row.hookId,
+            });
+        }
         yield* store.pruneHooks(now - HOOK_RETENTION_MS);
         return json(200, {
           hooks: rows.map((row) => ({
             hookId: row.hookId,
-            url: hookUrl(config.publicOrigin, machine.machineId, row.hookId),
+            url: hookUrl(config.publicOrigin, row.hookId),
           })),
         });
       });
 
     const handleUnregisterHooks = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* enforceRateLimit(
-          `hooks-register:${machine.machineId}`,
-          HOOK_REGISTRATIONS_PER_MACHINE,
+          `hooks-register:${principal.accountId}`,
+          HOOK_REGISTRATIONS_PER_ACCOUNT,
           HOOK_RATE_WINDOW_MS,
           now,
         );
         const body = yield* decodeJson(UnregisterHooksRequest, request.body);
-        yield* store.deleteHooks(machine.machineId, body.hookIds);
+        yield* store.deleteHooks(principal.accountId, body.hookIds);
         return { status: 204 };
       });
 
     const handleListHooks = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        const hooks = yield* store.listHooks(machine.machineId);
+        const hooks = yield* store.listHooks(principal.accountId);
         return json(200, {
           hooks: hooks.map((hook) => ({
             hookId: hook.hookId,
-            url: hookUrl(config.publicOrigin, machine.machineId, hook.hookId),
+            url: hookUrl(config.publicOrigin, hook.hookId),
             label: hook.label,
             maxAgeMs: hook.maxAgeMs,
             onStale: hook.onStale,
@@ -1058,26 +1104,24 @@ export const makeCloudApp = (
 
     const handlePublicHook = (
       request: HttpRequest,
-      machineId: string,
       hookId: string,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
-        if (machineId.length === 0 || !HOOK_ID_PATTERN.test(hookId))
-          return yield* notFound("Not found");
-        const found = yield* store.findHook(machineId, hookId);
+        if (!HOOK_ID_PATTERN.test(hookId)) return yield* notFound("Not found");
+        const found = yield* store.findHook(hookId);
         if (Option.isNone(found)) return yield* notFound("Not found");
         const hook = found.value;
         const now = yield* Clock.currentTimeMillis;
         const ip = clientIp(request);
         yield* enforceRateLimit(
-          `hook:${machineId}:${hookId}`,
+          `hook:${hookId}`,
           HOOK_REQUESTS_PER_HOOK,
           HOOK_RATE_WINDOW_MS,
           now,
         );
         yield* enforceRateLimit(
-          `machine-hooks:${machineId}`,
-          HOOK_REQUESTS_PER_MACHINE,
+          `account-hooks:${hook.accountId}`,
+          HOOK_REQUESTS_PER_ACCOUNT,
           HOOK_RATE_WINDOW_MS,
           now,
         );
@@ -1120,7 +1164,7 @@ export const makeCloudApp = (
           receivedAt: now,
         };
         yield* relay
-          .enqueueWebhook(machineId, delivery, {
+          .enqueueWebhook(hook.relayStreamId, delivery, {
             maxAgeMs: hook.maxAgeMs,
             onStale: hook.onStale,
           })
@@ -1136,7 +1180,7 @@ export const makeCloudApp = (
       });
 
     const handleGetToken = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
@@ -1144,7 +1188,7 @@ export const makeCloudApp = (
           Schema.Struct({ connectionId: Schema.String }),
           request.body,
         );
-        const account = yield* twitchAccountFor(machine, body.connectionId);
+        const account = yield* twitchAccountFor(principal, body.connectionId);
         const token = yield* accessTokenFor(account, false);
         return json(200, {
           accessToken: token.accessToken,
@@ -1156,12 +1200,12 @@ export const makeCloudApp = (
       });
 
     const handleHelix = (
-      machine: MachinePrincipal,
+      principal: AccountPrincipal,
       request: HttpRequest,
     ): Effect.Effect<HttpResponse, HttpError> =>
       Effect.gen(function* () {
         const body = yield* decodeJson(HelixRequest, request.body);
-        const account = yield* twitchAccountFor(machine, body.connectionId);
+        const account = yield* twitchAccountFor(principal, body.connectionId);
         if (!body.path.startsWith("/helix/") || body.path.startsWith("/helix//"))
           return yield* badRequest("Helix paths must start with /helix/");
         const missing = body.scopes.filter((scope) => !account.scopes.includes(scope));
@@ -1209,14 +1253,14 @@ export const makeCloudApp = (
       });
 
     const notifyRevoked = (
-      machineId: string,
+      streamId: string,
       connectionId: string,
       type: string,
       providerSubscriptionId: string,
       revokedAt: number,
     ): Effect.Effect<void, HttpError> =>
       relay
-        .notify(machineId, {
+        .notify(streamId, {
           _tag: "subscription_revoked",
           connectionId,
           subscriptionType: type,
@@ -1279,7 +1323,7 @@ export const makeCloudApp = (
         }
 
         yield* notifyRevoked(
-          stored.machineId,
+          account.relayStreamId,
           account.id,
           stored.type,
           subscription.id,
@@ -1389,7 +1433,7 @@ export const makeCloudApp = (
           maxAgeMs: subscription.value.maxAgeMs,
         };
         yield* relay
-          .enqueueEvent(subscription.value.machineId, envelope)
+          .enqueueEvent(account.value.relayStreamId, envelope)
           .pipe(Effect.mapError(() => internalError("The event could not be queued")));
         yield* store.recordWebhookDelivery(messageId, account.value.id, now);
         yield* store.pruneWebhookDeliveries(now - config.retentionMs);
@@ -1400,17 +1444,11 @@ export const makeCloudApp = (
       Effect.gen(function* () {
         const url = new URL(request.url);
         const path = url.pathname;
-        const hookRoute = /^\/hooks\/([^/]+)\/([^/]+)$/.exec(path);
+        const hookRoute = /^\/hooks\/([^/]+)$/.exec(path);
         if (hookRoute !== null) {
-          const machineId = hookRoute[1];
-          const hookId = hookRoute[2];
-          if (machineId === undefined || hookId === undefined)
-            return yield* notFound("Not found");
-          return yield* handlePublicHook(
-            request,
-            decodeURIComponent(machineId),
-            decodeURIComponent(hookId),
-          );
+          const hookId = hookRoute[1];
+          if (hookId === undefined) return yield* notFound("Not found");
+          return yield* handlePublicHook(request, decodeURIComponent(hookId));
         }
         if (request.method === "GET" && path === "/health")
           return json(200, { ok: true, service: "ballast-cloud" });
@@ -1457,24 +1495,24 @@ export const makeCloudApp = (
           });
         }
 
-        const machine = yield* authenticateMachine(request);
+        const principal = yield* authenticateAccount(request);
         if (request.method === "GET" && path === "/api/connections")
-          return yield* handleListConnections(machine);
+          return yield* handleListConnections(principal);
         if (request.method === "POST" && path === "/api/twitch/authorize")
-          return yield* handleTwitchAuthorize(machine, request);
+          return yield* handleTwitchAuthorize(principal, request);
         if (request.method === "POST" && path === "/api/hooks/register")
-          return yield* handleRegisterHooks(machine, request);
+          return yield* handleRegisterHooks(principal, request);
         if (request.method === "POST" && path === "/api/hooks/unregister")
-          return yield* handleUnregisterHooks(machine, request);
+          return yield* handleUnregisterHooks(principal, request);
         if (request.method === "GET" && path === "/api/hooks")
-          return yield* handleListHooks(machine);
+          return yield* handleListHooks(principal);
         if (request.method === "POST" && path === "/api/tokens/twitch")
-          return yield* handleGetToken(machine, request);
+          return yield* handleGetToken(principal, request);
         if (request.method === "POST" && path === "/api/twitch/helix")
-          return yield* handleHelix(machine, request);
+          return yield* handleHelix(principal, request);
         if (request.method === "POST" && path === "/api/twitch/subscriptions/reconcile") {
           const body = yield* decodeJson(ReconcileSubscriptionsRequest, request.body);
-          return yield* reconcileSubscriptions(machine, body);
+          return yield* reconcileSubscriptions(principal, body);
         }
         return yield* notFound("Not found");
       });
@@ -1490,7 +1528,7 @@ export const makeCloudApp = (
         }),
       );
 
-    return { fetch, authenticateMachine };
+    return { fetch, authenticateRelay };
   });
 
 export const CloudAppLive = Layer.effect(

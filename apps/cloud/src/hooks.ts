@@ -14,12 +14,12 @@ export const HOOK_DEFAULT_MAX_AGE_MS = 60_000;
 export const HOOK_MAX_MAX_AGE_MS = 86_400_000;
 export const HOOK_MAX_RESPONSE_BODY_BYTES = 4 * 1024;
 export const HOOK_MAX_RESPONSE_HEADERS = 32;
-export const HOOK_MAX_PER_MACHINE = 32;
+export const HOOK_MAX_PER_ACCOUNT = 32;
 export const HOOK_RATE_WINDOW_MS = 60_000;
 export const HOOK_REQUESTS_PER_HOOK = 60;
-export const HOOK_REQUESTS_PER_MACHINE = 600;
+export const HOOK_REQUESTS_PER_ACCOUNT = 600;
 export const HOOK_REQUESTS_PER_IP = 120;
-export const HOOK_REGISTRATIONS_PER_MACHINE = 30;
+export const HOOK_REGISTRATIONS_PER_ACCOUNT = 30;
 export const HOOK_RETENTION_MS = 90 * 24 * 60 * 60 * 1_000;
 
 const encoder = new TextEncoder();
@@ -199,12 +199,9 @@ export const relayHeaders = (
   return result;
 };
 
-export const hookUrl = (
-  publicOrigin: string,
-  machineId: string,
-  hookId: string,
-): string =>
-  publicOrigin + "/hooks/" + encodeURIComponent(machineId) + "/" + encodeURIComponent(hookId);
+/** The public capability URL of an account-owned hook. */
+export const hookUrl = (publicOrigin: string, hookId: string): string =>
+  publicOrigin + "/hooks/" + encodeURIComponent(hookId);
 
 /** Apply a hook's stored static response. HEAD never carries a body. */
 export const hookResponse = (

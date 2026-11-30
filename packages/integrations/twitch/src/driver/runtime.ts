@@ -38,6 +38,7 @@ import {
 import { startCloudTwitchTransport } from "./cloud.ts";
 import {
   makeCloudApi,
+  makeFileRelayCursorStore,
   refreshCloudTokens,
   startCloudRelay,
 } from "@ballast/cloud-client";
@@ -433,10 +434,11 @@ export const startTwitchRuntime = (
           cloudUrl = url;
         }
         if (relay === undefined) {
+          const cursors = yield* provide(makeFileRelayCursorStore(dataDir));
           relay = yield* startCloudRelay({
             baseUrl: url,
-            machineId: sessionValue.machineId,
             tokens,
+            cursors,
           }).pipe(Effect.provideService(Scope.Scope, runtimeScope));
         }
         return { api: cloudApi, relay, url };

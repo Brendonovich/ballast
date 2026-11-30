@@ -249,7 +249,7 @@ Two integrations need more than a per-connection start:
    time; the service builds its catalog from those discovered descriptors in
    `apps/cli/src/service/integrations.ts`, so no source file lists
    integrations. `@ballast/cloud-client` holds the neutral cloud API client,
-   machine relay and cloud session storage that both the service and
+   per-stream relay with client cursors and cloud session storage that both the service and
    cloud-capable integrations use. Every built-in integration implements the
    driver contract in its own `src/integration.ts`; the connection manager
    and `ballast run` are generic hosts, so `apps/cli/src` contains no

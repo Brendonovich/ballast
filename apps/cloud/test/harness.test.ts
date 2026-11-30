@@ -1,132 +1,33 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
 
-import {
-  RelayClientMessage,
-  encodeRelayServerMessage,
-  type EventEnvelope,
-  type RelayServerMessage,
-  type WebhookRelayDelivery,
+import type {
+  EventEnvelope,
+  RelayServerMessage,
 } from "@ballast/cloud-protocol";
 import { EventSub } from "@ballast/module-twitch";
 
-import type { RelayGatewayService } from "../src/relay/gateway.ts";
-import {
-  ackMessages,
-  emptyRelaySnapshot,
-  enqueueEvent,
-  enqueueWebhook,
-  eventMessage,
-  pendingCount,
-  pendingMessages,
-  webhookMessage,
-  type RelaySnapshot,
-} from "../src/relay/state.ts";
+import { parseAfter } from "../src/relay/stream.ts";
 import { makeTestApp } from "./support/test-app.ts";
+import { MemoryRelayStreams } from "./support/memory-relay.ts";
 
-class MemoryRelay {
-  private snapshots = new Map<string, RelaySnapshot>();
-  private sockets = new Map<string, WebSocket>();
+type Hello = Extract<RelayServerMessage, { _tag: "hello" }>;
+type EventMessage = Extract<RelayServerMessage, { _tag: "event" }>;
 
-  readonly gateway: RelayGatewayService = {
-    enqueueEvent: (machineId, envelope) =>
-      Effect.sync(() => {
-        this.enqueue(machineId, envelope);
-      }),
-    notify: (machineId, message) =>
-      Effect.sync(() => {
-        const socket = this.sockets.get(machineId);
-        if (socket !== undefined) socket.send(encodeRelayServerMessage(message));
-      }),
-    enqueueWebhook: (machineId, delivery, policy) =>
-      Effect.sync(() => {
-        this.enqueueWebhook(machineId, delivery, policy);
-      }),
-  };
-
-  private snapshot(machineId: string): RelaySnapshot {
-    return this.snapshots.get(machineId) ?? emptyRelaySnapshot;
+const waitFor = async <A extends RelayServerMessage>(
+  messages: ReadonlyArray<RelayServerMessage>,
+  predicate: (message: RelayServerMessage) => message is A,
+): Promise<A> => {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const found = messages.find(predicate);
+    if (found !== undefined) return found;
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
-
-  enqueue(machineId: string, envelope: EventEnvelope): void {
-    const next = enqueueEvent(this.snapshot(machineId), envelope, Date.now());
-    this.snapshots.set(machineId, next.snapshot);
-    if (next.result.duplicate || next.result.seq === null) return;
-    const socket = this.sockets.get(machineId);
-    if (socket !== undefined) {
-      socket.send(
-        encodeRelayServerMessage({
-          _tag: "event",
-          seq: next.result.seq,
-          envelope,
-          stale: false,
-        }),
-      );
-    }
-  }
-
-  enqueueWebhook(
-    machineId: string,
-    delivery: WebhookRelayDelivery,
-    policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
-  ): void {
-    const next = enqueueWebhook(this.snapshot(machineId), delivery, policy, Date.now());
-    this.snapshots.set(machineId, next.snapshot);
-    const socket = this.sockets.get(machineId);
-    if (socket !== undefined && next.result.seq !== null) {
-      socket.send(
-        encodeRelayServerMessage({
-          _tag: "webhook_delivery",
-          seq: next.result.seq,
-          stale: false,
-          delivery,
-        }),
-      );
-    }
-  }
-
-  connect(machineId: string, socket: WebSocket): void {
-    const previous = this.sockets.get(machineId);
-    if (previous !== undefined) previous.close(1012, "Replaced");
-    this.sockets.set(machineId, socket);
-    const pending = pendingMessages(this.snapshot(machineId), Date.now());
-    this.snapshots.set(machineId, pending.snapshot);
-    socket.send(
-      encodeRelayServerMessage({
-        _tag: "hello",
-        machineId,
-        serverTime: Date.now(),
-        pending: pending.messages.length,
-      }),
-    );
-    for (const message of pending.messages) {
-      socket.send(
-        encodeRelayServerMessage(
-          message._tag === "event"
-            ? eventMessage(message.event)
-            : webhookMessage(message.webhook),
-        ),
-      );
-    }
-  }
-
-  message(machineId: string, data: string): void {
-    const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(RelayClientMessage))(data);
-    if (decoded._tag === "ack") {
-      this.snapshots.set(
-        machineId,
-        ackMessages(this.snapshot(machineId), decoded.seqs, Date.now()),
-      );
-    }
-  }
-
-  pending(machineId: string): number {
-    return pendingCount(this.snapshot(machineId));
-  }
-}
+  throw new Error("Timed out waiting for a relay message");
+};
 
 const envelope = (id: string, connectionId: string): EventEnvelope => ({
   id,
@@ -139,18 +40,6 @@ const envelope = (id: string, connectionId: string): EventEnvelope => ({
   onStale: "drop",
   maxAgeMs: 60_000,
 });
-
-const waitFor = async (
-  messages: ReadonlyArray<RelayServerMessage>,
-  predicate: (message: RelayServerMessage) => boolean,
-): Promise<RelayServerMessage> => {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const found = messages.find(predicate);
-    if (found !== undefined) return found;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("Timed out waiting for a relay message");
-};
 
 const headerRecord = (headers: Readonly<Record<string, string | string[] | undefined>>) =>
   Object.fromEntries(
@@ -171,13 +60,13 @@ describe("local end-to-end harness", () => {
   });
 
   it(
-    "delivers a signed EventSub notification to a connected agent WebSocket",
+    "delivers a signed EventSub notification to a connection's relay stream",
     async () => {
-      const relay = new MemoryRelay();
-      const test = await makeTestApp({ relay: relay.gateway });
+      const streams = new MemoryRelayStreams();
+      const test = await makeTestApp({ relay: streams.gateway });
       const { account, webhookSecret } = await test.seedAccount({});
-      const machine = await test.seedMachine(account.accountId);
-      await test.seedSubscription(account, machine.machineId, { providerSubscriptionId: "sub-1" });
+      await test.seedMachine(account.accountId);
+      await test.seedSubscription(account, { providerSubscriptionId: "sub-1" });
 
       const wss = new WebSocketServer({ noServer: true });
       let port = 0;
@@ -199,15 +88,9 @@ describe("local end-to-end harness", () => {
 
       server.on("upgrade", async (request, socket, head) => {
         const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
-        const prefix = "/relay/";
-        if (!url.pathname.startsWith(prefix)) {
-          socket.destroy();
-          return;
-        }
-        const machineId = decodeURIComponent(url.pathname.slice(prefix.length));
-        const auth = await Effect.runPromise(
+        const access = await Effect.runPromise(
           test.app
-            .authenticateMachine({
+            .authenticateRelay({
               method: "GET",
               url: url.toString(),
               headers: headerRecord(request.headers),
@@ -215,13 +98,17 @@ describe("local end-to-end harness", () => {
             })
             .pipe(Effect.result),
         );
-        if (Result.isFailure(auth) || auth.success.machineId !== machineId) {
+        if (Result.isFailure(access)) {
           socket.destroy();
           return;
         }
         wss.handleUpgrade(request, socket, head, (ws) => {
-          relay.connect(machineId, ws);
-          ws.on("message", (data) => relay.message(machineId, data.toString()));
+          streams.connect(
+            access.success.relayStreamId,
+            access.success.stream,
+            ws,
+            parseAfter(url),
+          );
         });
       });
 
@@ -235,13 +122,18 @@ describe("local end-to-end harness", () => {
           }),
       });
 
-      // One event queued while the agent is offline must be delivered on connect.
-      relay.enqueue(machine.machineId, envelope("buffered-1", account.id));
+      const { token } = await test.seedMachine(account.accountId);
 
-      const client = new WebSocket(`ws://127.0.0.1:${port}/relay/${machine.machineId}`, {
-        headers: { authorization: `Bearer ${machine.token}` },
-      });
+      // One event queued while the agent is offline must replay from a cursor.
+      await Effect.runPromise(
+        streams.gateway.enqueueEvent(account.relayStreamId, envelope("buffered-1", account.id)),
+      );
+
       const messages: Array<RelayServerMessage> = [];
+      const client = new WebSocket(
+        `ws://127.0.0.1:${port}/relay/twitch/${account.id}?after=0`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
       client.on("message", (data) => {
         messages.push(JSON.parse(data.toString()) as RelayServerMessage);
       });
@@ -250,15 +142,23 @@ describe("local end-to-end harness", () => {
         client.once("error", reject);
       });
 
-      const hello = await waitFor(messages, (message) => message._tag === "hello");
-      if (hello._tag !== "hello") throw new Error("Expected a hello message");
-      expect(hello.pending).toBe(1);
+      const hello = await waitFor(
+        messages,
+        (message): message is Hello => message._tag === "hello",
+      );
+      expect(hello).toMatchObject({
+        stream: { _tag: "twitch", connectionId: account.id },
+        head: 1,
+        oldest: 1,
+        gap: false,
+      });
       const buffered = await waitFor(
         messages,
-        (message) => message._tag === "event" && message.envelope.id === "buffered-1",
+        (message): message is EventMessage =>
+          message._tag === "event" && message.envelope.id === "buffered-1",
       );
-      if (buffered._tag !== "event") throw new Error("Expected a buffered event");
       expect(buffered.stale).toBe(false);
+      expect(buffered.seq).toBe(1);
 
       const timestamp = new Date().toISOString();
       const messageId = "webhook-1";
@@ -302,21 +202,15 @@ describe("local end-to-end harness", () => {
 
       const delivered = await waitFor(
         messages,
-        (message) => message._tag === "event" && message.envelope.id === "twitch:webhook-1",
+        (message): message is EventMessage =>
+          message._tag === "event" && message.envelope.id === "twitch:webhook-1",
       );
-      if (delivered._tag !== "event") throw new Error("Expected a delivered event");
       expect(delivered.envelope).toMatchObject({
         integration: "twitch",
         connectionId: account.id,
         payload: expect.objectContaining({ id: "redemption-1" }),
       });
-      expect(relay.pending(machine.machineId)).toBe(2);
-
-      client.send(JSON.stringify({ _tag: "ack", seqs: [buffered.seq, delivered.seq] }));
-      for (let attempt = 0; attempt < 100 && relay.pending(machine.machineId) > 0; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      expect(relay.pending(machine.machineId)).toBe(0);
+      expect(streams.head(account.relayStreamId)).toBe(2);
 
       client.close();
     },

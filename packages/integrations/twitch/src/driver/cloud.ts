@@ -97,45 +97,44 @@ export const startCloudTwitchTransport = (
         }
       });
 
-    yield* options.relay.listen((message) =>
-      Effect.gen(function* () {
-        if (message._tag === "event") {
-          const envelope = message.envelope;
-          if (
-            envelope.integration !== "twitch" ||
-            envelope.connectionId !== options.connectionId
-          ) {
+    yield* options.relay.listen(
+      { _tag: "twitch", connectionId: options.connectionId },
+      (message) =>
+        Effect.gen(function* () {
+          if (message._tag === "event") {
+            const envelope = message.envelope;
+            if (envelope.integration !== "twitch") {
+              return;
+            }
+            console.log("[twitch:" + slot + "] event " + envelope.topic);
+            options.publish(
+              busTopic(slot, envelope.topic),
+              decodePayload(envelope.topic, envelope.payload),
+            );
             return;
           }
-          console.log("[twitch:" + slot + "] event " + envelope.topic);
-          options.publish(
-            busTopic(slot, envelope.topic),
-            decodePayload(envelope.topic, envelope.payload),
-          );
-          return;
-        }
-        if (
-          message._tag === "subscription_revoked" &&
-          message.connectionId === options.connectionId
-        ) {
-          const specs = yield* Ref.get(desired);
-          console.log(
-            "[twitch:" +
-              slot +
-              "] subscription revoked; reconciling " +
-              specs.length +
-              " EventSub subscriptions",
-          );
-          yield* reconcile(specs).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning(
-                "[twitch:" + slot + "] reconcile after revocation failed",
-                error.message,
+          if (
+            message._tag === "subscription_revoked" &&
+            message.connectionId === options.connectionId
+          ) {
+            const specs = yield* Ref.get(desired);
+            console.log(
+              "[twitch:" +
+                slot +
+                "] subscription revoked; reconciling " +
+                specs.length +
+                " EventSub subscriptions",
+            );
+            yield* reconcile(specs).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  "[twitch:" + slot + "] reconcile after revocation failed",
+                  error.message,
+                ),
               ),
-            ),
-          );
-        }
-      }),
+            );
+          }
+        }),
     );
 
     const request = (

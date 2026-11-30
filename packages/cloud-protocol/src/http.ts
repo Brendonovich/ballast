@@ -47,7 +47,6 @@ export const TwitchConnection = Schema.Struct({
   login: Schema.String,
   displayName: Schema.String,
   scopes: Schema.Array(Schema.String),
-  machineId: Schema.NullOr(Schema.String),
   /** The user must reconnect this Twitch account before subscriptions work again. */
   needsReauth: Schema.optionalKey(Schema.Boolean),
   createdAt: Schema.Number,

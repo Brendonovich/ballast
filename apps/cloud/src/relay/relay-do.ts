@@ -12,43 +12,38 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
-  ackMessages,
-  emptyRelaySnapshot,
-  enqueueEvent,
-  enqueueWebhook,
-  eventMessage,
-  pendingMessages,
-  webhookMessage,
-  type RelaySnapshot,
+  appendEvent,
+  appendWebhook,
+  emptyRelayLog,
+  replayLog,
+  type RelayLog,
 } from "./state.ts";
+import { parseAfter, parseRelayStreamPath } from "./stream.ts";
 
 const storageKey = "relay";
 const socketTag = "relay";
 
-export interface RelayShape {
-  /** Append an event and broadcast it to the connected agent. */
-  readonly enqueue: (envelope: EventEnvelope) => Effect.Effect<void, never, RuntimeContext>;
-  /** Send a non-buffered control message, such as a revocation. */
-  readonly notify: (
-    machineId: string,
-    message: RelayServerMessage,
-  ) => Effect.Effect<void, never, RuntimeContext>;
-  /** Buffer a generic webhook delivery in the same seq/ack space as events. */
+export interface RelayStreamShape {
+  /** Append an event and broadcast it to every connected socket. */
+  readonly enqueueEvent: (envelope: EventEnvelope) => Effect.Effect<void, never, RuntimeContext>;
+  /** Append a generic webhook delivery and broadcast it. */
   readonly enqueueWebhook: (
     delivery: WebhookRelayDelivery,
     policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
   ) => Effect.Effect<void, never, RuntimeContext>;
+  /** Send a non-buffered control message, such as a revocation. */
+  readonly notify: (message: RelayServerMessage) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /**
- * One Durable Object per machine.
+ * One Durable Object per relay stream (one Twitch connection or one hook).
  *
- * It owns the ordered event buffer and the agent's WebSocket. The Worker has
- * already authenticated the machine token before forwarding the upgrade, and
- * the DO namespace is not publicly routable, so the socket route trusts its
- * caller.
+ * The object owns that stream's append-only log and every socket reading it.
+ * The Worker has already authenticated the token and checked that the stream
+ * belongs to its account before forwarding the upgrade, and the namespace is
+ * not publicly routable, so the socket route trusts its caller.
  */
-export class Relay extends Cloudflare.DurableObject<Relay, RelayShape>()("Relay") {}
+export class Relay extends Cloudflare.DurableObject<Relay, RelayStreamShape>()("Relay") {}
 
 export const RelayLive = Relay.make(
   Effect.gen(function* () {
@@ -56,11 +51,11 @@ export const RelayLive = Relay.make(
 
     return Effect.gen(function* () {
       const load = () =>
-        state.storage.get<RelaySnapshot>(storageKey).pipe(
-          Effect.map((stored) => stored ?? emptyRelaySnapshot),
-        );
+        state.storage
+          .get<RelayLog>(storageKey)
+          .pipe(Effect.map((stored) => stored ?? emptyRelayLog));
 
-      const save = (snapshot: RelaySnapshot) => state.storage.put(storageKey, snapshot);
+      const save = (log: RelayLog) => state.storage.put(storageKey, log);
 
       const broadcast = (message: RelayServerMessage) =>
         Effect.gen(function* () {
@@ -72,94 +67,69 @@ export const RelayLive = Relay.make(
           }
         });
 
-      const enqueue = (envelope: EventEnvelope) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const next = enqueueEvent(yield* load(), envelope, now);
-          if (next.result.duplicate || next.result.seq === null) return;
-          yield* save(next.snapshot);
-          yield* broadcast({
-            _tag: "event",
-            seq: next.result.seq,
-            envelope,
-            stale: false,
-          });
-        });
-
-      const notify = (_machineId: string, message: RelayServerMessage) =>
-        broadcast(message);
-
-      const enqueueWebhookDelivery = (
-        delivery: WebhookRelayDelivery,
-        policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
-      ) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const next = enqueueWebhook(yield* load(), delivery, policy, now);
-          if (next.result.duplicate || next.result.seq === null) return;
-          yield* save(next.snapshot);
-          yield* broadcast({
-            _tag: "webhook_delivery",
-            seq: next.result.seq,
-            stale: false,
-            delivery,
-          });
-        });
-
       return {
-        enqueue,
-        notify,
-        enqueueWebhook: enqueueWebhookDelivery,
+        enqueueEvent: (envelope: EventEnvelope) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const next = appendEvent(yield* load(), envelope, now);
+            if (next.result.duplicate || next.result.seq === null) return;
+            yield* save(next.log);
+            yield* broadcast({
+              _tag: "event",
+              seq: next.result.seq,
+              envelope,
+              stale: false,
+            });
+          }),
+
+        enqueueWebhook: (
+          delivery: WebhookRelayDelivery,
+          policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" },
+        ) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const next = appendWebhook(yield* load(), delivery, policy, now);
+            if (next.result.seq === null) return;
+            yield* save(next.log);
+            yield* broadcast({
+              _tag: "webhook_delivery",
+              seq: next.result.seq,
+              stale: false,
+              delivery,
+            });
+          }),
+
+        notify: (message: RelayServerMessage) => broadcast(message),
+
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
           const url = new URL(request.url, "http://relay");
-          const machineId = decodeURIComponent(
-            url.pathname.split("/").filter((segment) => segment.length > 0).pop() ?? "",
-          );
-          if (machineId.length === 0)
-            return HttpServerResponse.text("Missing machine identity", { status: 400 });
           if ((request.headers["upgrade"] ?? "").toLowerCase() !== "websocket")
             return HttpServerResponse.text("Upgrade required", { status: 426 });
-
-          for (const socket of yield* state.getWebSockets(socketTag))
-            yield* socket.close(1012, "Replaced by a new connection");
+          const stream = parseRelayStreamPath(url.pathname);
+          if (stream === undefined)
+            return HttpServerResponse.text("Missing relay stream", { status: 400 });
 
           const [response, server] = yield* Cloudflare.upgrade({ tags: [socketTag] });
           const now = yield* Clock.currentTimeMillis;
-          const pending = pendingMessages(yield* load(), now);
-          yield* save(pending.snapshot);
-          yield* server.send(
-            encodeRelayServerMessage({
-              _tag: "hello",
-              machineId,
-              serverTime: now,
-              pending: pending.messages.length,
-            }),
-          );
-          for (const message of pending.messages)
-            yield* server.send(
-              encodeRelayServerMessage(
-                message._tag === "event"
-                  ? eventMessage(message.event)
-                  : webhookMessage(message.webhook),
-              ),
-            );
+          const replay = replayLog(yield* load(), stream, parseAfter(url), now);
+          yield* save(replay.log);
+          yield* server.send(encodeRelayServerMessage(replay.hello));
+          for (const message of replay.messages)
+            yield* server.send(encodeRelayServerMessage(message));
 
           return response;
         }),
+
         webSocketMessage: (socket: Cloudflare.WebSocket, message: string | ArrayBuffer) => {
-          if (typeof message !== "string") return Effect.void;
-          let decoded: RelayClientMessage;
+          if (typeof message !== "string") return socket.close(1003, "Invalid relay message");
           try {
-            decoded = Schema.decodeUnknownSync(Schema.fromJsonString(RelayClientMessage))(message);
+            // pong is the only client frame; there are no acks to record.
+            Schema.decodeUnknownSync(Schema.fromJsonString(RelayClientMessage))(message);
           } catch {
             return socket.close(1003, "Invalid relay message");
           }
-          if (decoded._tag !== "ack") return Effect.void;
-          return Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis;
-            yield* save(ackMessages(yield* load(), decoded.seqs, now));
-          });
+          return Effect.void;
         },
       };
     });

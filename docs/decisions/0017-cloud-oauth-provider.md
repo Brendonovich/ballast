@@ -113,6 +113,10 @@ on `/relay/<machineId>`, validated by the Worker, which already checks that
 the token's machine matches the path. Token expiry does not tear down an open
 socket; the agent reconnects with a fresh token after a refresh.
 
+> **Amended by 0019.** The relay route is now per stream
+> (`/relay/twitch/<connectionId>` or `/relay/hooks/<hookId>`, with
+> `?after=<seq>`); the token still authenticates by account and `machine` scope.
+
 ### Storage (`0007_oauth.sql`)
 
 ```sql

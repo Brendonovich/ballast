@@ -3,9 +3,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { CloudStatus } from "@ballast/agent-protocol";
 import type { CloudRelay } from "@ballast/cloud-client";
-import { makeCloudApi, readCloudSession, startCloudRelay } from "@ballast/cloud-client";
+import {
+  makeCloudApi,
+  makeFileRelayCursorStore,
+  readCloudSession,
+  startCloudRelay,
+} from "@ballast/cloud-client";
 import type { ServiceDriverHost } from "@ballast/integration-sdk";
 
 export const emptyCloudHost: ServiceDriverHost["cloud"] = {
@@ -29,7 +35,7 @@ export const makeCliCloudHost = (
 ): Effect.Effect<
   ServiceDriverHost["cloud"],
   never,
-  FileSystem.FileSystem | Path.Path | Scope.Scope
+  FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom | Scope.Scope
 > =>
   Effect.gen(function* () {
     const session = yield* readCloudSession(dataDir).pipe(
@@ -44,14 +50,15 @@ export const makeCliCloudHost = (
       refresh: Effect.succeed(false),
     };
     const api = makeCloudApi({ baseUrl, tokens });
+    const cursors = yield* makeFileRelayCursorStore(dataDir);
     const relayRef = yield* Ref.make<CloudRelay | undefined>(undefined);
     const relay = Effect.gen(function* () {
       const existing = yield* Ref.get(relayRef);
       if (existing !== undefined) return existing;
       const created = yield* startCloudRelay({
         baseUrl,
-        machineId: session.machineId,
         tokens,
+        cursors,
       }).pipe(Effect.provideService(Scope.Scope, scope));
       yield* Ref.set(relayRef, created);
       return created;

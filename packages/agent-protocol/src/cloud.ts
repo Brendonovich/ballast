@@ -22,8 +22,6 @@ export type CloudMachine = typeof CloudMachine.Type;
 export const CloudRelay = Schema.Struct({
   connected: Schema.Boolean,
   lastEventAt: Schema.optionalKey(Schema.Number),
-  /** Events buffered in the cloud and not yet acknowledged by this machine. */
-  pending: Schema.optionalKey(Schema.Number),
   lastError: Schema.optionalKey(Schema.String),
 });
 export type CloudRelay = typeof CloudRelay.Type;

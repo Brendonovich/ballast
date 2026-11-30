@@ -813,7 +813,7 @@ const linkedCloud: CloudStatus = {
     hostname: "studio-pc",
     platform: "darwin",
   },
-  relay: { connected: true, lastEventAt: base + 2 * HOUR + 5 * MINUTE, pending: 0 },
+  relay: { connected: true, lastEventAt: base + 2 * HOUR + 5 * MINUTE },
   token: { expiresAt: base + 2 * HOUR + 10 * MINUTE, scopes: ["machine", "offline_access"] },
   signedInAt: base - 20 * HOUR,
 };
@@ -2706,7 +2706,7 @@ const handlers = Effect.gen(function* () {
             hostname: "studio-pc",
             platform: "darwin",
           },
-          relay: { connected: true, pending: 0 },
+          relay: { connected: true },
           token: { expiresAt: Date.now() + 15 * 60_000, scopes: ["machine", "offline_access"] },
           signedInAt: Date.now(),
         };

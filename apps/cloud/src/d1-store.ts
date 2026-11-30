@@ -50,7 +50,7 @@ const TwitchAccountDb = Schema.Struct({
   displayName: Schema.String,
   scopesJson: Schema.String,
   secretsJson: Schema.String,
-  machineId: Schema.NullOr(Schema.String),
+  relayStreamId: Schema.String,
   needsReauth: Schema.Number,
   refreshLock: Schema.NullOr(Schema.String),
   refreshLockUntil: Schema.Number,
@@ -61,7 +61,6 @@ const TwitchAccountDb = Schema.Struct({
 const SubscriptionDb = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
-  machineId: Schema.String,
   type: Schema.String,
   version: Schema.Number,
   conditionJson: Schema.String,
@@ -86,7 +85,8 @@ const SubscriptionOwnerDb = Schema.Struct({
 
 const WebhookHookDb = Schema.Struct({
   id: Schema.String,
-  machineId: Schema.String,
+  accountId: Schema.String,
+  relayStreamId: Schema.String,
   hookId: Schema.String,
   label: Schema.NullOr(Schema.String),
   verificationJson: Schema.NullOr(Schema.String),
@@ -103,7 +103,8 @@ const hookFromDb = (row: unknown): WebhookHookRow => {
   const decoded = decode(WebhookHookDb, row);
   return {
     id: decoded.id,
-    machineId: decoded.machineId,
+    accountId: decoded.accountId,
+    relayStreamId: decoded.relayStreamId,
     hookId: decoded.hookId,
     label: decoded.label,
     verification:
@@ -139,7 +140,7 @@ const accountToValues = (row: TwitchAccountRow) => [
   row.displayName,
   encodeJson(row.scopes),
   encodeJson(row.secrets),
-  row.machineId,
+  row.relayStreamId,
   row.needsReauth ? 1 : 0,
   row.refreshLock,
   row.refreshLockUntil,
@@ -157,7 +158,7 @@ const accountFromDb = (row: unknown): TwitchAccountRow => {
     displayName: decoded.displayName,
     scopes: decodeJson(Schema.Array(Schema.String), decoded.scopesJson),
     secrets: decodeJson(AccountSecrets, decoded.secretsJson),
-    machineId: decoded.machineId,
+    relayStreamId: decoded.relayStreamId,
     needsReauth: decoded.needsReauth === 1,
     refreshLock: decoded.refreshLock,
     refreshLockUntil: decoded.refreshLockUntil,
@@ -171,7 +172,6 @@ const subscriptionFromDb = (row: unknown): SubscriptionRow => {
   return {
     id: decoded.id,
     accountId: decoded.accountId,
-    machineId: decoded.machineId,
     type: decoded.type,
     version: decoded.version,
     condition: decodeJson(Schema.Record(Schema.String, Schema.String), decoded.conditionJson),
@@ -270,7 +270,6 @@ const tokenOfDb = (row: unknown): OAuthTokenRow => {
 const subscriptionToValues = (row: SubscriptionRow) => [
   row.id,
   row.accountId,
-  row.machineId,
   row.type,
   row.version,
   encodeCondition(row.condition),
@@ -428,16 +427,16 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
 
     upsertTwitchAccount: (row) =>
       run(
-        "INSERT INTO twitch_accounts (id, account_id, twitch_user_id, login, display_name, scopes_json, secrets_json, machine_id, needs_reauth, refresh_lock, refresh_lock_until, created_at, updated_at) " +
+        "INSERT INTO twitch_accounts (id, account_id, twitch_user_id, login, display_name, scopes_json, secrets_json, relay_stream_id, needs_reauth, refresh_lock, refresh_lock_until, created_at, updated_at) " +
           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, twitch_user_id = excluded.twitch_user_id, login = excluded.login, display_name = excluded.display_name, scopes_json = excluded.scopes_json, secrets_json = excluded.secrets_json, machine_id = excluded.machine_id, needs_reauth = excluded.needs_reauth, refresh_lock = excluded.refresh_lock, refresh_lock_until = excluded.refresh_lock_until, updated_at = excluded.updated_at",
+          "ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, twitch_user_id = excluded.twitch_user_id, login = excluded.login, display_name = excluded.display_name, scopes_json = excluded.scopes_json, secrets_json = excluded.secrets_json, needs_reauth = excluded.needs_reauth, refresh_lock = excluded.refresh_lock, refresh_lock_until = excluded.refresh_lock_until, updated_at = excluded.updated_at",
         ...accountToValues(row),
       ).pipe(Effect.asVoid),
 
     findTwitchAccount: (id) =>
       findOne(
         first(
-          "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE id = ?",
+          "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, relay_stream_id AS relayStreamId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE id = ?",
           id,
         ),
         accountFromDb,
@@ -446,7 +445,7 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     findTwitchAccountByTwitchUser: (twitchUserId) =>
       findOne(
         first(
-          "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE twitch_user_id = ?",
+          "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, relay_stream_id AS relayStreamId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE twitch_user_id = ?",
           twitchUserId,
         ),
         accountFromDb,
@@ -454,7 +453,7 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
 
     listTwitchAccounts: (accountId) =>
       all(
-        "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, machine_id AS machineId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE account_id = ? ORDER BY created_at",
+        "SELECT id, account_id AS accountId, twitch_user_id AS twitchUserId, login, display_name AS displayName, scopes_json AS scopesJson, secrets_json AS secretsJson, relay_stream_id AS relayStreamId, needs_reauth AS needsReauth, refresh_lock AS refreshLock, refresh_lock_until AS refreshLockUntil, created_at AS createdAt, updated_at AS updatedAt FROM twitch_accounts WHERE account_id = ? ORDER BY created_at",
         accountId,
       ).pipe(Effect.map((result) => result.results.map(accountFromDb))),
 
@@ -467,14 +466,6 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
           ? [encodeJson(secrets), updatedAt, id]
           : [encodeJson(secrets), updatedAt, id, lockToken]),
       ).pipe(Effect.map((result) => (result.meta.changes ?? 0) > 0)),
-
-    updateAccountMachine: (id, machineId, updatedAt) =>
-      run(
-        "UPDATE twitch_accounts SET machine_id = ?, updated_at = ? WHERE id = ?",
-        machineId,
-        updatedAt,
-        id,
-      ).pipe(Effect.asVoid),
 
     setAccountNeedsReauth: (id, needsReauth, updatedAt) =>
       run(
@@ -520,50 +511,49 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
     pruneRateLimits: (before) =>
       run("DELETE FROM rate_limits WHERE expires_at < ?", before).pipe(Effect.asVoid),
 
-    listHooks: (machineId) =>
+    listHooks: (accountId) =>
       all(
-        "SELECT id, machine_id AS machineId, hook_id AS hookId, label, verification_json AS verificationJson, secret_ciphertext AS secretCiphertext, secret_iv AS secretIv, response_json AS responseJson, max_age_ms AS maxAgeMs, on_stale AS onStale, created_at AS createdAt, updated_at AS updatedAt FROM webhook_hooks WHERE machine_id = ? ORDER BY created_at",
-        machineId,
+        "SELECT id, account_id AS accountId, relay_stream_id AS relayStreamId, hook_id AS hookId, label, verification_json AS verificationJson, secret_ciphertext AS secretCiphertext, secret_iv AS secretIv, response_json AS responseJson, max_age_ms AS maxAgeMs, on_stale AS onStale, created_at AS createdAt, updated_at AS updatedAt FROM webhook_hooks WHERE account_id = ? ORDER BY created_at",
+        accountId,
       ).pipe(Effect.map((result) => result.results.map(hookFromDb))),
 
-    findHook: (machineId, hookId) =>
+    findHook: (hookId) =>
       findOne(
         first(
-          "SELECT id, machine_id AS machineId, hook_id AS hookId, label, verification_json AS verificationJson, secret_ciphertext AS secretCiphertext, secret_iv AS secretIv, response_json AS responseJson, max_age_ms AS maxAgeMs, on_stale AS onStale, created_at AS createdAt, updated_at AS updatedAt FROM webhook_hooks WHERE machine_id = ? AND hook_id = ?",
-          machineId,
+          "SELECT id, account_id AS accountId, relay_stream_id AS relayStreamId, hook_id AS hookId, label, verification_json AS verificationJson, secret_ciphertext AS secretCiphertext, secret_iv AS secretIv, response_json AS responseJson, max_age_ms AS maxAgeMs, on_stale AS onStale, created_at AS createdAt, updated_at AS updatedAt FROM webhook_hooks WHERE hook_id = ?",
           hookId,
         ),
         hookFromDb,
       ),
 
-    replaceHooks: (machineId, rows) =>
-      Effect.gen(function* () {
-        yield* run("DELETE FROM webhook_hooks WHERE machine_id = ?", machineId);
-        for (const row of rows) {
-          yield* run(
-            "INSERT INTO webhook_hooks (id, machine_id, hook_id, label, verification_json, secret_ciphertext, secret_iv, response_json, max_age_ms, on_stale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            row.id,
-            machineId,
-            row.hookId,
-            row.label,
-            row.verification === null ? null : encodeJson(row.verification),
-            row.secret?.ciphertext ?? null,
-            row.secret?.iv ?? null,
-            row.response === null ? null : encodeJson(row.response),
-            row.maxAgeMs,
-            row.onStale,
-            row.createdAt,
-            row.updatedAt,
-          );
-        }
-      }),
+    upsertHook: (row) =>
+      run(
+        "INSERT INTO webhook_hooks (id, account_id, relay_stream_id, hook_id, label, verification_json, secret_ciphertext, secret_iv, response_json, max_age_ms, on_stale, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT(hook_id) DO UPDATE SET " +
+          "label = excluded.label, verification_json = excluded.verification_json, secret_ciphertext = excluded.secret_ciphertext, secret_iv = excluded.secret_iv, response_json = excluded.response_json, max_age_ms = excluded.max_age_ms, on_stale = excluded.on_stale, updated_at = excluded.updated_at " +
+          "WHERE webhook_hooks.account_id = excluded.account_id",
+        row.id,
+        row.accountId,
+        row.relayStreamId,
+        row.hookId,
+        row.label,
+        row.verification === null ? null : encodeJson(row.verification),
+        row.secret?.ciphertext ?? null,
+        row.secret?.iv ?? null,
+        row.response === null ? null : encodeJson(row.response),
+        row.maxAgeMs,
+        row.onStale,
+        row.createdAt,
+        row.updatedAt,
+      ).pipe(Effect.map((result) => (result.meta.changes ?? 0) > 0)),
 
-    deleteHooks: (machineId, hookIds) =>
+    deleteHooks: (accountId, hookIds) =>
       Effect.gen(function* () {
         for (const hookId of hookIds)
           yield* run(
-            "DELETE FROM webhook_hooks WHERE machine_id = ? AND hook_id = ?",
-            machineId,
+            "DELETE FROM webhook_hooks WHERE account_id = ? AND hook_id = ?",
+            accountId,
             hookId,
           );
       }),
@@ -753,14 +743,14 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
 
     listSubscriptions: (accountId) =>
       all(
-        "SELECT id, account_id AS accountId, machine_id AS machineId, type, version, condition_json AS conditionJson, cost, provider_subscription_id AS providerSubscriptionId, status, on_stale AS onStale, max_age_ms AS maxAgeMs, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt FROM event_subscriptions WHERE account_id = ? ORDER BY created_at",
+        "SELECT id, account_id AS accountId, type, version, condition_json AS conditionJson, cost, provider_subscription_id AS providerSubscriptionId, status, on_stale AS onStale, max_age_ms AS maxAgeMs, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt FROM event_subscriptions WHERE account_id = ? ORDER BY created_at",
         accountId,
       ).pipe(Effect.map((result) => result.results.map(subscriptionFromDb))),
 
     findSubscriptionByProviderId: (providerId) =>
       findOne(
         first(
-          "SELECT id, account_id AS accountId, machine_id AS machineId, type, version, condition_json AS conditionJson, cost, provider_subscription_id AS providerSubscriptionId, status, on_stale AS onStale, max_age_ms AS maxAgeMs, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt FROM event_subscriptions WHERE provider_subscription_id = ?",
+          "SELECT id, account_id AS accountId, type, version, condition_json AS conditionJson, cost, provider_subscription_id AS providerSubscriptionId, status, on_stale AS onStale, max_age_ms AS maxAgeMs, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt FROM event_subscriptions WHERE provider_subscription_id = ?",
           providerId,
         ),
         subscriptionFromDb,
@@ -768,9 +758,9 @@ export const makeD1CloudStore = (raw: D1Raw): CloudStoreService => {
 
     upsertSubscription: (row) =>
       run(
-        "INSERT INTO event_subscriptions (id, account_id, machine_id, type, version, condition_json, cost, provider_subscription_id, status, on_stale, max_age_ms, last_error, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT(id) DO UPDATE SET machine_id = excluded.machine_id, condition_json = excluded.condition_json, cost = excluded.cost, provider_subscription_id = excluded.provider_subscription_id, status = excluded.status, on_stale = excluded.on_stale, max_age_ms = excluded.max_age_ms, last_error = excluded.last_error, updated_at = excluded.updated_at",
+        "INSERT INTO event_subscriptions (id, account_id, type, version, condition_json, cost, provider_subscription_id, status, on_stale, max_age_ms, last_error, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT(id) DO UPDATE SET condition_json = excluded.condition_json, cost = excluded.cost, provider_subscription_id = excluded.provider_subscription_id, status = excluded.status, on_stale = excluded.on_stale, max_age_ms = excluded.max_age_ms, last_error = excluded.last_error, updated_at = excluded.updated_at",
         ...subscriptionToValues(row),
       ).pipe(Effect.asVoid),
 

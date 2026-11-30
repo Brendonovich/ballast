@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
-import { EventEnvelope } from "./events.ts";
+import { RelayServerMessage, RelayStreamRef } from "./events.ts";
 import {
   HelixRequest,
   HelixResponse,
@@ -66,23 +66,19 @@ export const CloudRpcs = RpcGroup.make(
 export type CloudRpcs = typeof CloudRpcs;
 
 /**
- * The relay's RPC shape. `SubscribeToRelay` is a streaming RPC: its stream
- * elements are the same envelope the WebSocket relay sends today. The agent
- * acks envelope ids through `AckRelayEvents`, which maps to the relay's
- * durable buffer.
+ * The relay's RPC shape. `SubscribeToRelay` is a streaming RPC over one
+ * relay stream: its elements are the same messages the WebSocket relay sends.
+ * `after` is the client's cursor; there is no server-side ack.
  */
 export const SubscribeToRelay = Rpc.make("SubscribeToRelay", {
-  payload: Schema.Struct({ machineId: Schema.String }),
-  success: EventEnvelope,
+  payload: Schema.Struct({
+    stream: RelayStreamRef,
+    after: Schema.optionalKey(Schema.Number),
+  }),
+  success: RelayServerMessage,
   error: RpcFailure,
   stream: true,
 });
 
-export const AckRelayEvents = Rpc.make("AckRelayEvents", {
-  payload: Schema.Struct({ machineId: Schema.String, seqs: Schema.Array(Schema.Number) }),
-  success: Schema.Struct({ acked: Schema.Number }),
-  error: RpcFailure,
-});
-
-export const RelayRpcs = RpcGroup.make(SubscribeToRelay, AckRelayEvents);
+export const RelayRpcs = RpcGroup.make(SubscribeToRelay);
 export type RelayRpcs = typeof RelayRpcs;

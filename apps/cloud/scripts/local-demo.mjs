@@ -222,9 +222,13 @@ try {
   });
   console.log("offline webhook:", offlineResponse.status);
 
-  const socket = new WebSocket(`${cloud.replace(/^http/, "ws")}/relay/${claim.body.machineId}`, {
-    headers: { authorization: `Bearer ${machineToken}` },
-  });
+  // Clients keep their own cursor and resume with ?after=<seq>; there are no acks.
+  const socket = new WebSocket(
+    `${cloud.replace(/^http/, "ws")}/relay/twitch/${encodeURIComponent(accountId)}?after=0`,
+    {
+      headers: { authorization: `Bearer ${machineToken}` },
+    },
+  );
   const messages = [];
   socket.on("message", (data) => {
     const message = JSON.parse(data.toString());
@@ -265,10 +269,6 @@ try {
     }),
   );
 
-  socket.send(
-    JSON.stringify({ _tag: "ack", seqs: events.map((message) => message.seq) }),
-  );
-  await sleep(300);
   socket.close();
 } finally {
   await new Promise((resolve) => fakeTwitch.close(resolve));

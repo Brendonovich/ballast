@@ -24,10 +24,10 @@ const tokenKey = (() => {
 })();
 
 export interface RelaySink {
-  readonly events: Array<{ machineId: string; envelope: import("@ballast/cloud-protocol").EventEnvelope }>;
-  readonly notifications: Array<{ machineId: string; message: import("@ballast/cloud-protocol").RelayServerMessage }>;
+  readonly events: Array<{ streamId: string; envelope: import("@ballast/cloud-protocol").EventEnvelope }>;
+  readonly notifications: Array<{ streamId: string; message: import("@ballast/cloud-protocol").RelayServerMessage }>;
   readonly webhooks: Array<{
-    machineId: string;
+    streamId: string;
     delivery: import("@ballast/cloud-protocol").WebhookRelayDelivery;
     policy: { readonly maxAgeMs: number; readonly onStale: "drop" | "deliver" };
   }>;
@@ -60,7 +60,6 @@ export interface TestApp {
   ) => Promise<{ machineId: string; token: string }>;
   readonly seedSubscription: (
     account: TwitchAccountRow,
-    machineId: string,
     input?: {
       readonly providerSubscriptionId?: string;
       readonly type?: string;
@@ -102,17 +101,17 @@ export const makeTestApp = async (options: {
   const twitch = makeTestTwitch(options.twitch);
   const relay: RelaySink = { events: [], notifications: [], webhooks: [] };
   const relayGateway: RelayGatewayService = options.relay ?? {
-    enqueueEvent: (machineId, envelope) =>
+    enqueueEvent: (streamId, envelope) =>
       Effect.sync(() => {
-        relay.events.push({ machineId, envelope });
+        relay.events.push({ streamId, envelope });
       }),
-    notify: (machineId, message) =>
+    notify: (streamId, message) =>
       Effect.sync(() => {
-        relay.notifications.push({ machineId, message });
+        relay.notifications.push({ streamId, message });
       }),
-    enqueueWebhook: (machineId, delivery, policy) =>
+    enqueueWebhook: (streamId, delivery, policy) =>
       Effect.sync(() => {
-        relay.webhooks.push({ machineId, delivery, policy });
+        relay.webhooks.push({ streamId, delivery, policy });
       }),
   };
   const app = await Effect.runPromise(
@@ -172,7 +171,7 @@ export const makeTestApp = async (options: {
         accessTokenExpiresAt: now + 3_600_000,
         webhookSecret: await Effect.runPromise(vault.seal(webhookSecret)),
       },
-      machineId: null,
+      relayStreamId: crypto.randomUUID(),
       needsReauth: false,
       refreshLock: null,
       refreshLockUntil: 0,
@@ -215,12 +214,11 @@ export const makeTestApp = async (options: {
     return { machineId, token };
   };
 
-  const seedSubscription: TestApp["seedSubscription"] = async (account, machineId, input) => {
+  const seedSubscription: TestApp["seedSubscription"] = async (account, input) => {
     const now = Date.now();
     const row: SubscriptionRow = {
       id: crypto.randomUUID(),
       accountId: account.id,
-      machineId,
       type: input?.type ?? "channel.channel_points_custom_reward_redemption.add",
       version: 1,
       condition: input?.condition ?? { broadcaster_user_id: account.twitchUserId },
