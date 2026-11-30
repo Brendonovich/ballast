@@ -1,0 +1,109 @@
+diff --git adist/eventsub/ConduitSubscriptions.d.ts b/dist/eventsub/ConduitSubscriptions.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..01aa989a4898c8d3f35ffb04087e80ba846ca921
+--- /dev/null
++++ b/dist/eventsub/ConduitSubscriptions.d.ts
+@@ -0,0 +1,9 @@
++import type * as Effect from "effect/Effect";
++import type { TwitchApp } from "../app.ts";
++import type { Conduit } from "./Conduit.ts";
++import type { EventSubConsumer, SubscriptionType } from "./EventSource.ts";
++/**
++ * The conduit-level subscription manager: create and delete app-token
++ * subscriptions on a conduit without going through an ingress consumer.
++ */
++export declare const manage: (conduit: Pick<Conduit, "LogicalId" | "conduitId">) => Effect.Effect<EventSubConsumer<SubscriptionType>, never, TwitchApp>;
+diff --git adist/eventsub/ConduitSubscriptions.js b/dist/eventsub/ConduitSubscriptions.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..566fce0a2cd2c4750effa31fa9a4519f93b58b7c
+--- /dev/null
++++ b/dist/eventsub/ConduitSubscriptions.js
+@@ -0,0 +1,19 @@
++import * as Output from "alchemy/Output";
++import * as Effect from "effect/Effect";
++import { TwitchApp } from "../app.js";
++import { conduitIdEnvName, eventSubPath } from "./EventSource.js";
++import { makeConsumer } from "./EventSourceLive.js";
++/**
++ * The conduit-level subscription manager: create and delete app-token
++ * subscriptions on a conduit without going through an ingress consumer.
++ */
++export const manage = (conduit) => Effect.gen(function* () {
++    const app = yield* TwitchApp;
++    const conduitId = yield* Output.named(conduit.conduitId, `${conduitIdEnvName(conduit)}_MANAGER`);
++    return makeConsumer({
++        app,
++        conduit: conduit.LogicalId,
++        path: eventSubPath(conduit),
++        conduitId,
++    });
++});
+diff --git a/dist/eventsub/index.d.ts b/dist/eventsub/index.d.ts
+index c8e31a95c5d9bead15c5b69a5ae8daa0fd882f91..85522b83cdf5c4cf8061adf2f569930992f9ff39 100644
+--- a/dist/eventsub/index.d.ts
++++ b/dist/eventsub/index.d.ts
+@@ -1,5 +1,6 @@
+ export * from "./Conduit.ts";
+ export * from "./ConduitShard.ts";
++export * from "./ConduitSubscriptions.ts";
+ export * from "./EventSource.ts";
+ export * from "./EventSourceLive.ts";
+ export type { CreatedSubscription } from "./helix.ts";
+diff --git a/dist/eventsub/index.js b/dist/eventsub/index.js
+index a9aa3ae6cf516a3f252aff02dd6cdb71c7514584..a9a351a6e846e8d8c6ff7700e474255f09c16924 100644
+--- a/dist/eventsub/index.js
++++ b/dist/eventsub/index.js
+@@ -1,5 +1,6 @@
+ export * from "./Conduit.js";
+ export * from "./ConduitShard.js";
++export * from "./ConduitSubscriptions.js";
+ export * from "./EventSource.js";
+ export * from "./EventSourceLive.js";
+ export { buildCondition, decodeEvent, isSubscriptionType, subscriptions, UnknownSubscriptionType, } from "./registry.js";
+diff --git asrc/eventsub/ConduitSubscriptions.ts b/src/eventsub/ConduitSubscriptions.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..48b78e666cad5aa02b9912793b19d7d6fd98d480
+--- /dev/null
++++ b/src/eventsub/ConduitSubscriptions.ts
+@@ -0,0 +1,30 @@
++import * as Output from "alchemy/Output";
++import * as Effect from "effect/Effect";
++
++import { TwitchApp } from "../app.ts";
++import type { Conduit } from "./Conduit.ts";
++import {
++  conduitIdEnvName,
++  eventSubPath,
++  type EventSubConsumer,
++  type SubscriptionType,
++} from "./EventSource.ts";
++import { makeConsumer } from "./EventSourceLive.ts";
++
++/** The conduit-level subscription manager: create and delete app-token subscriptions on a conduit. */
++export const manage = (
++  conduit: Pick<Conduit, "LogicalId" | "conduitId">,
++): Effect.Effect<EventSubConsumer<SubscriptionType>, never, TwitchApp> =>
++  Effect.gen(function* () {
++    const app = yield* TwitchApp;
++    const conduitId = yield* Output.named(
++      conduit.conduitId,
++      `${conduitIdEnvName(conduit)}_MANAGER`,
++    );
++    return makeConsumer<SubscriptionType>({
++      app,
++      conduit: conduit.LogicalId,
++      path: eventSubPath(conduit),
++      conduitId,
++    });
++  });
+diff --git a/src/eventsub/index.ts b/src/eventsub/index.ts
+index 306fb7b2579589dbdadb50b2d81d54d00cad642c..0e9a4fd98030d58c3b531d322c6de5fb3a0b9435 100644
+--- a/src/eventsub/index.ts
++++ b/src/eventsub/index.ts
+@@ -1,5 +1,6 @@
+ export * from "./Conduit.ts";
+ export * from "./ConduitShard.ts";
++export * from "./ConduitSubscriptions.ts";
+ export * from "./EventSource.ts";
+ export * from "./EventSourceLive.ts";
+ export type { CreatedSubscription } from "./helix.ts";

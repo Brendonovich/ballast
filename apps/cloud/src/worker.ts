@@ -1,7 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Twitch from "@brendonovich/alchemy-twitch";
 import * as Alchemy from "alchemy";
+import { AlchemyContext } from "alchemy/AlchemyContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Effect, Result } from "effect";
+import { Effect, Option, Result } from "effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { FetchHttpClient } from "effect/http";
@@ -104,15 +106,63 @@ export default BallastCloudWorker.make(
     };
     // Project sharing: the shares API Worker over a service binding.
     const shares = yield* Cloudflare.Workers.bindWorker(SharesApi);
+
+    // One app-wide conduit. Its shard points at this Worker; every account's
+    // subscriptions are fanned out from the conduit route.
+    const conduit = yield* Twitch.EventSub.Conduit("BallastEventSub");
+    const eventSubPath = Twitch.EventSub.eventSubPath(conduit);
+    const eventSubTypes = Object.keys(
+      Twitch.EventSub.subscriptions,
+    ) as ReadonlyArray<Twitch.EventSub.SubscriptionType>;
+
+    // Subscriptions belong to the conduit, not to the ingress route.
+    // manage() declares the Twitch app credentials and conduit-id binding
+    // during init and leaves the Helix calls to the runtime methods.
+    const eventSub = yield* Twitch.EventSub.manage(conduit);
+
     // The URL binding is only readable at request time, so the app is built on first use.
     const app: Effect.Effect<CloudAppService> = yield* Effect.cached(
       Effect.gen(function* () {
         const config = configFor(yield* selfUrl.pipe(Effect.provideService(RuntimeContext, runtime)));
         const vault = yield* makeTokenVault(config).pipe(Effect.orDie);
         const twitch = yield* makeTwitchApi(config).pipe(Effect.provide(FetchHttpClient.layer));
-        return yield* makeCloudApp({ config, store, vault, twitch, relay: relayGateway, shares });
+        return yield* makeCloudApp({
+          config,
+          store,
+          vault,
+          twitch,
+          eventSub,
+          relay: relayGateway,
+          shares,
+        });
       }),
     );
+
+    // Register the conduit route. Deploying this call points the conduit shard here.
+    const consume = Twitch.EventSub.consume(conduit, eventSubTypes, (notification) =>
+      Effect.flatMap(app, (service) =>
+        service.handleEventSubNotification({
+          messageId: notification.messageId,
+          messageTimestamp: notification.messageTimestamp,
+          receivedAt: notification.receivedAt,
+          subscription: notification.subscription,
+          type: notification.type,
+          payload: notification.payload,
+        }),
+      ),
+    );
+    // The package skips the conduit shard whenever AlchemyContext.dev is true,
+    // but dev uses a real workers.dev URL that Twitch can reach. Only a deploy
+    // is live anyway, so presenting dev as live just adds the shard.
+    const alchemyContext = yield* Effect.serviceOption(AlchemyContext);
+    yield* (Option.isSome(alchemyContext)
+      ? consume.pipe(
+          Effect.provideService(AlchemyContext, {
+            ...alchemyContext.value,
+            dev: false,
+          }),
+        )
+      : consume);
 
     return {
       fetch: Effect.gen(function* () {
@@ -122,6 +172,10 @@ export default BallastCloudWorker.make(
           return textResponse(500, "Unsupported request source");
 
         const url = new URL(source.url, "http://worker");
+        // The package's WebhookHost route owns this path. Return before
+        // reading the body so the two listeners cannot race over the request
+        // stream; the route's response wins because it registered first.
+        if (url.pathname === eventSubPath) return textResponse(404, "Not found");
         if (url.pathname.startsWith("/relay/")) {
           // The app authenticates the token and resolves the stream this
           // account may read; the DO namespace itself is not publicly routable.
@@ -154,6 +208,8 @@ export default BallastCloudWorker.make(
       }),
     };
   }).pipe(
+    Effect.provide(Twitch.twitchAppLayerConfigFetch),
+    Effect.provide(Twitch.EventSub.EventSubSourceLive),
     Effect.provide(RelayLive),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     // Erase the RuntimeContext service from init's requirements; the Worker

@@ -13,18 +13,17 @@
   "scripts": {
     "typecheck": "tsgo -b",
     "test": "vitest run",
-    "dev": "BALLAST_CLOUD_REMOTE_DEV=1 alchemy dev --stage ${BALLAST_CLOUD_STAGE:-dev-$USER}",
-    "dev:local": "alchemy dev",
-    "demo": "node scripts/local-demo.mjs",
+    "dev": "alchemy dev --stage ${BALLAST_CLOUD_STAGE:-dev-$USER}",
     "shares:bridge": "pnpm --filter @ballast/shares-api bridge",
     "deploy": "alchemy deploy",
-    "deploy:dev": "BALLAST_CLOUD_REMOTE_DEV=1 ALCHEMY_DEV_ONCE=1 alchemy dev --stage ${BALLAST_CLOUD_STAGE:-dev-$USER}"
+    "deploy:dev": "ALCHEMY_DEV_ONCE=1 alchemy dev --stage ${BALLAST_CLOUD_STAGE:-dev-$USER}"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@ballast/cloud-protocol": "workspace:*",
     "@ballast/module-twitch": "workspace:*",
     "@ballast/shares-api": "workspace:*",
+    "@brendonovich/alchemy-twitch": "0.0.1",
     "@effect/platform-node": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:",

@@ -12,7 +12,8 @@ generic hook) for Ballast's Twitch gateway. See
 | `GET /health` | Liveness |
 | `POST /api/twitch/authorize` | Machine-authenticated: start Twitch OAuth bound to the account |
 | `GET /oauth/twitch/callback` | Attach the Twitch connection to the account that started the flow |
-| `POST /webhooks/twitch/eventsub/:connectionId` | Twitch EventSub ingress |
+| `POST /webhooks/twitch/eventsub/:connectionId` | Legacy per-account EventSub ingress for pre-conduit subscriptions |
+| `POST /twitch/eventsub/BallastEventSub` | Twitch EventSub conduit ingress (deployments and remote dev); fanned out to accounts by provider subscription id |
 | `GET /.well-known/oauth-authorization-server` | OAuth authorization-server metadata (decision 0017) |
 | `POST /oauth2/device_authorization` | Start a device sign-in (RFC 8628) |
 | `POST /oauth2/token` | `device_code` and `refresh_token` grants |
@@ -62,27 +63,28 @@ Alchemy reads `.env` itself; variables set in the shell take precedence.
 ```sh
 pnpm typecheck
 pnpm test
-pnpm dev        # alchemy dev, remote: stage dev-brendonovich, real D1 + DO + Worker
-pnpm deploy:dev # alchemy dev, remote, one-shot (ALCHEMY_DEV_ONCE): the CI deployment path
-pnpm dev:local  # alchemy dev, fully local: local state + workerd, no Cloudflare account
-pnpm demo       # test Twitch provider + signed EventSub + relay WebSocket, against dev:local
-pnpm deploy     # alchemy deploy (the only command that contacts Cloudflare)
+pnpm dev        # alchemy dev: stage dev-brendonovich, real D1 + DO + Worker + Twitch conduit
+pnpm deploy:dev # one-shot dev apply (ALCHEMY_DEV_ONCE): the CI deployment path
+pnpm deploy     # alchemy deploy
 ```
+
+`alchemy dev` always uses `Alchemy.remote()` and the Ballast-owned Cloudflare state store.
+Twitch can only deliver EventSub to a public HTTPS URL, so there is no fully local dev mode:
+dev creates a real Worker, a real conduit shard and a public `workers.dev` URL while still
+watching files and reapplying on change.
 
 Alchemy requires Node 22.22.3+ or 24.11.1+. Use `fnm`/nvm if the system Node is older.
 
-## Remote dev (default)
+## Dev
 
-`pnpm dev` is `alchemy dev --stage dev-$USER` (override with `BALLAST_CLOUD_STAGE`) with
-`BALLAST_CLOUD_REMOTE_DEV=1`, which wraps the stack in `Alchemy.remote()` and uses the
-Cloudflare state store: `alchemy dev` creates/adopts real Cloudflare resources (the Worker, its
-D1 and the Relay Durable Object namespace) while still watching files and reapplying on change.
+`pnpm dev` is `alchemy dev --stage dev-$USER` (override with `BALLAST_CLOUD_STAGE`). It
+creates/adopts real Cloudflare resources (the Worker, its D1, the Relay Durable Object
+namespace and the EventSub conduit) while still watching files and reapplying on change.
 
-The Worker reads the URL it is served at with `Cloudflare.Worker.URL` (its `workers.dev` URL,
-a custom domain, or the local dev server), so OAuth `redirect_uri`, EventSub callbacks,
-`/hooks/...` and the share sign-in callback all use it; nothing is configured. Secrets still
-come from the gitignored `.env`. The `dev-*` stage guard in `alchemy.run.ts`
-keeps remote dev away from production.
+The Worker reads the URL it is served at with `Cloudflare.Worker.URL` (its `workers.dev` URL
+or a custom domain), so OAuth `redirect_uri`, EventSub callbacks, `/hooks/...` and the share
+sign-in callback all use it; nothing is configured. Secrets still come from the gitignored
+`.env`. The `dev-*` stage guard in `alchemy.run.ts` keeps dev away from production.
 
 `.github/workflows/cloud.yml` deploys from `dev` on every push. It runs `pnpm deploy:dev`,
 which is the remote-dev stack applied once against the same `alchemy-state-store-ballast` state
@@ -91,29 +93,14 @@ store, so it updates the existing stage and exits instead of watching. CI sets
 builds bake that URL in as their default cloud. See `docs/releasing.md` for the environment
 variables and secrets.
 
-## Local development without Cloudflare
+## No local cloud
 
-`pnpm dev:local` (and the e2e harness, which invokes `alchemy dev --stage e2e_…` directly)
-keeps the original local mode: `Alchemy.localState()` (files under `.alchemy/state`), the
-Cloudflare providers' local variants, the Worker and Relay Durable Object under `workerd`,
-and D1 migrations applied to a local SQLite simulator. No credentials, account or network
-access to Cloudflare is involved. The e2e suite uses this mode and must keep working without
-`CLOUDFLARE_*` credentials.
+The cloud has no fully local mode. EventSub ingress needs a public HTTPS callback, and the
+Worker, D1, Durable Objects and the conduit shard are real Cloudflare resources even during
+`alchemy dev`. Use a `dev-*` stage for development and `pnpm deploy` for production.
 
 `wrangler dev` is no longer used; `wrangler.toml` was removed so bindings cannot drift from
-`alchemy.run.ts`. The local demo exercises the real Worker + D1 + DO code path:
-
-```sh
-# terminal 1
-pnpm dev:local
-# terminal 2
-pnpm demo
-```
-
-The demo starts a test Twitch provider on `:4010`, runs OAuth → pairing → reconcile, sends a
-signed EventSub notification while the agent is offline (buffered by the relay), then connects
-a WebSocket and sends a live notification. Override the cloud URL with `BALLAST_CLOUD_URL` when
-the dev server is on another port, and `BALLAST_DEV_PORT` to move it.
+`alchemy.run.ts`.
 
 ## Project sharing (decisions 0013, 0014)
 
@@ -127,15 +114,9 @@ repo per share) and a Worker the cloud calls over a service binding
 (`Cloudflare.Workers.bindWorker(SharesApi)`). `alchemy.run.ts` includes those resources,
 so `pnpm deploy` deploys both Workers.
 
-`BALLAST_SHARES` selects the shares API's storage: `artifacts` (default, the Worker binding),
-`off`, or an `http(s)` URL of the local simulator bridge. Alchemy's local workerd only offers
-Artifacts as a remote binding, so `pnpm dev:local` defaults to `off`. To develop sharing
-locally (Git >= 2.32 on PATH, no Cloudflare account):
-
-```sh
-pnpm shares:bridge                                   # terminal 1: wrangler's Artifacts simulator
-BALLAST_SHARES=http://127.0.0.1:8799 pnpm dev:local  # terminal 2
-```
+`BALLAST_SHARES` can select the shares API's storage: `artifacts` (default, the Worker
+binding), `off`, or an `http(s)` URL of a simulator. Dev and deploys both use real Cloudflare
+resources, so the default is the Artifacts binding.
 
 ### Sign in with Anomaly
 
@@ -192,24 +173,34 @@ timestamp header and tolerance). Accepted requests are appended to that hook's s
 64 KiB body, 32 hooks/account, 32 response headers, 4 KiB response body, 60/min per hook,
 600/min per account, 120/min per IP, 30 registrations/min per account.
 
-EventSub revocations with `status: "notification_failures_exceeded"` are recoverable: the
-gateway deletes the dead provider subscription and creates it again with the stored condition
-and webhook secret. `authorization_revoked` / `user_removed` set `twitch_accounts.needs_reauth`
-(also surfaced on `GET /api/connections`), mark the subscription revoked with its reason, and
-send the relay's `subscription_revoked` frame. Every other reason marks the subscription revoked
-and notifies the connection's relay stream; the next reconcile decides whether to retry.
+For pre-conduit webhook subscriptions, EventSub
+revocations with `status: "notification_failures_exceeded"` are recoverable: the gateway deletes
+the dead provider subscription and creates it again with the stored condition (on the conduit
+when the deployment uses conduits). `authorization_revoked` / `user_removed` set
+`twitch_accounts.needs_reauth` (also surfaced on `GET /api/connections`), mark the subscription
+revoked with its reason, and send the relay's `subscription_revoked` frame. Every other reason
+marks the subscription revoked and notifies the connection's relay stream; the next reconcile
+decides whether to retry.
+
+Conduit deliveries are verified and decoded by `@brendonovich/alchemy-twitch`, which currently
+acknowledges revocations in its route. A revoked conduit subscription therefore disappears from
+Twitch's list; the next reconcile notices it is missing and recreates it. Authorization/user
+removals surface as a failed reconcile until the connection reauthorizes.
 
 ## Twitch protocol code
 
 Webhook HMAC verification and message schemas, the subscription registry (types, conditions,
 scopes), Helix request definitions/executor and OAuth exchange/refresh/validate come from
-`@ballast/module-twitch` (`packages/integrations/twitch`). `apps/cloud` keeps only the gateway
-glue: the raw Helix passthrough the agent proxy needs, the `client_credentials` app token (not
-yet in the module), D1 storage, rate limits and relay routing.
+`@ballast/module-twitch` (`packages/integrations/twitch`). The conduit itself and its
+subscription manager (`Twitch.EventSub.manage`, `subscribe`/`unsubscribe`) come from
+`@brendonovich/alchemy-twitch`; the cloud reconciles ownership, cost and freshness policy on
+top of it. `apps/cloud` keeps only the gateway glue: the raw Helix passthrough the agent proxy
+needs, the `client_credentials` app token (not yet in the module), D1 storage, rate limits and
+relay routing.
 
 ## Layout
 
-- `alchemy.run.ts` — stack and resources; local state in dev. No Worker `main` path: the
+- `alchemy.run.ts` — stack and resources; dev uses remote state and resources. No Worker `main` path: the
   Worker is an Effect program built by `src/worker.ts`.
 - `src/cloud-worker.ts` — the Worker class (declares the Relay Durable Object).
 - `src/worker.ts` — Effect Worker init (yields D1, Relay and Config bindings) and fetch handler.

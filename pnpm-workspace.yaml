@@ -52,3 +52,7 @@ minimumReleaseAgeExclude:
 overrides:
   # platform-node 4.0.6 accepts ^4.0.6, but 4.1.x peers on effect 4.1.x.
   "@effect/platform-node-shared": 4.1.7
+
+# Temporary until @brendonovich/alchemy-twitch publishes manage() in 0.0.2.
+patchedDependencies:
+  '@brendonovich/alchemy-twitch@0.0.1': patches/@brendonovich__alchemy-twitch@0.0.1.patch
