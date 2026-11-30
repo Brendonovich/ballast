@@ -295,7 +295,7 @@ export interface CloudAppDeps {
   readonly store: CloudStoreService;
   readonly vault: TokenVaultService;
   readonly twitch: TwitchApiService;
-  readonly eventSub: TwitchEventSub.EventSubConsumer<TwitchEventSub.SubscriptionType>;
+  readonly eventSub: TwitchEventSub.ConduitSubscriptions;
   readonly relay: RelayGatewayService;
   /**
    * The shares API Worker (`@ballast/shares-api`) for project sharing

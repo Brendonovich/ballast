@@ -184,7 +184,7 @@ overrides:
   '@effect/platform-node-shared': 4.1.7
 
 patchedDependencies:
-  '@brendonovich/alchemy-twitch@0.0.1': ba49b500e8c5311a26141e6fa311cfaab1d11c1677b7e55670b2aadabd2bdba4
+  '@brendonovich/alchemy-twitch@0.0.1': a7efc7b945e3e19428247d12780b10d67a7a13aece6e588d66aded87c9e9909c
 
 importers:
 
@@ -301,7 +301,7 @@ importers:
         version: link:../../packages/shares-api
       '@brendonovich/alchemy-twitch':
         specifier: 0.0.1
-        version: 0.0.1(patch_hash=ba49b500e8c5311a26141e6fa311cfaab1d11c1677b7e55670b2aadabd2bdba4)(@alchemy.run/cloudflare@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(@types/node@24.13.3)(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)(typescript@5.9.3)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1)))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)
+        version: 0.0.1(patch_hash=a7efc7b945e3e19428247d12780b10d67a7a13aece6e588d66aded87c9e9909c)(@alchemy.run/cloudflare@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(@types/node@24.13.3)(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)(typescript@5.9.3)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1)))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7)(redis@6.3.1)
@@ -4910,7 +4910,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.15
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@brendonovich/alchemy-twitch@0.0.1(patch_hash=ba49b500e8c5311a26141e6fa311cfaab1d11c1677b7e55670b2aadabd2bdba4)(@alchemy.run/cloudflare@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(@types/node@24.13.3)(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)(typescript@5.9.3)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1)))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)':
+  '@brendonovich/alchemy-twitch@0.0.1(patch_hash=a7efc7b945e3e19428247d12780b10d67a7a13aece6e588d66aded87c9e9909c)(@alchemy.run/cloudflare@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(@types/node@24.13.3)(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)(typescript@5.9.3)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1)))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)':
     dependencies:
       '@alchemy.run/cloudflare': 2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(@types/node@24.13.3)(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0))(effect@4.1.7)(typescript@5.9.3)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))
       alchemy: 2.0.0-beta.87(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.1))(effect@4.1.7)(vite@8.3.8(@types/node@24.13.3)(yaml@2.9.1))(ws@8.23.0)

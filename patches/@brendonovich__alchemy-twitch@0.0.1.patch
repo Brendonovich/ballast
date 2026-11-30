@@ -1,42 +1,43 @@
 diff --git adist/eventsub/ConduitSubscriptions.d.ts b/dist/eventsub/ConduitSubscriptions.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..01aa989a4898c8d3f35ffb04087e80ba846ca921
+index 0000000000000000000000000000000000000000..ddb7cef8e1f5309b71a363ea4e2d32e6f65d6c87
 --- /dev/null
 +++ b/dist/eventsub/ConduitSubscriptions.d.ts
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,8 @@
 +import type * as Effect from "effect/Effect";
 +import type { TwitchApp } from "../app.ts";
 +import type { Conduit } from "./Conduit.ts";
 +import type { EventSubConsumer, SubscriptionType } from "./EventSource.ts";
-+/**
-+ * The conduit-level subscription manager: create and delete app-token
-+ * subscriptions on a conduit without going through an ingress consumer.
-+ */
-+export declare const manage: (conduit: Pick<Conduit, "LogicalId" | "conduitId">) => Effect.Effect<EventSubConsumer<SubscriptionType>, never, TwitchApp>;
++/** The conduit-level subscription surface; scopes stay on the consumer. */
++export type ConduitSubscriptions = Pick<EventSubConsumer<SubscriptionType>, "conduitId" | "subscribe" | "unsubscribe">;
++/** The conduit-level subscription manager: create and delete app-token subscriptions on a conduit. */
++export declare const manage: (conduit: Pick<Conduit, "LogicalId" | "conduitId">) => Effect.Effect<ConduitSubscriptions, never, TwitchApp>;
 diff --git adist/eventsub/ConduitSubscriptions.js b/dist/eventsub/ConduitSubscriptions.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..566fce0a2cd2c4750effa31fa9a4519f93b58b7c
+index 0000000000000000000000000000000000000000..409105827bc870a64b714ba60663ae66a1d6c31f
 --- /dev/null
 +++ b/dist/eventsub/ConduitSubscriptions.js
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,21 @@
 +import * as Output from "alchemy/Output";
 +import * as Effect from "effect/Effect";
 +import { TwitchApp } from "../app.js";
 +import { conduitIdEnvName, eventSubPath } from "./EventSource.js";
 +import { makeConsumer } from "./EventSourceLive.js";
-+/**
-+ * The conduit-level subscription manager: create and delete app-token
-+ * subscriptions on a conduit without going through an ingress consumer.
-+ */
++/** The conduit-level subscription surface; scopes stay on the consumer. */
 +export const manage = (conduit) => Effect.gen(function* () {
 +    const app = yield* TwitchApp;
 +    const conduitId = yield* Output.named(conduit.conduitId, `${conduitIdEnvName(conduit)}_MANAGER`);
-+    return makeConsumer({
++    const consumer = makeConsumer({
 +        app,
 +        conduit: conduit.LogicalId,
 +        path: eventSubPath(conduit),
 +        conduitId,
 +    });
++    return {
++        conduitId: consumer.conduitId,
++        subscribe: consumer.subscribe,
++        unsubscribe: consumer.unsubscribe,
++    };
 +});
 diff --git a/dist/eventsub/index.d.ts b/dist/eventsub/index.d.ts
 index c8e31a95c5d9bead15c5b69a5ae8daa0fd882f91..85522b83cdf5c4cf8061adf2f569930992f9ff39 100644
@@ -62,10 +63,10 @@ index a9aa3ae6cf516a3f252aff02dd6cdb71c7514584..a9a351a6e846e8d8c6ff7700e474255f
  export { buildCondition, decodeEvent, isSubscriptionType, subscriptions, UnknownSubscriptionType, } from "./registry.js";
 diff --git asrc/eventsub/ConduitSubscriptions.ts b/src/eventsub/ConduitSubscriptions.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..48b78e666cad5aa02b9912793b19d7d6fd98d480
+index 0000000000000000000000000000000000000000..9ad2b47e673fdc05ca9f42799618523a841fc18b
 --- /dev/null
 +++ b/src/eventsub/ConduitSubscriptions.ts
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,41 @@
 +import * as Output from "alchemy/Output";
 +import * as Effect from "effect/Effect";
 +
@@ -79,22 +80,33 @@ index 0000000000000000000000000000000000000000..48b78e666cad5aa02b9912793b19d7d6
 +} from "./EventSource.ts";
 +import { makeConsumer } from "./EventSourceLive.ts";
 +
++/** The conduit-level subscription surface; scopes stay on the consumer. */
++export type ConduitSubscriptions = Pick<
++  EventSubConsumer<SubscriptionType>,
++  "conduitId" | "subscribe" | "unsubscribe"
++>;
++
 +/** The conduit-level subscription manager: create and delete app-token subscriptions on a conduit. */
 +export const manage = (
 +  conduit: Pick<Conduit, "LogicalId" | "conduitId">,
-+): Effect.Effect<EventSubConsumer<SubscriptionType>, never, TwitchApp> =>
++): Effect.Effect<ConduitSubscriptions, never, TwitchApp> =>
 +  Effect.gen(function* () {
 +    const app = yield* TwitchApp;
 +    const conduitId = yield* Output.named(
 +      conduit.conduitId,
 +      `${conduitIdEnvName(conduit)}_MANAGER`,
 +    );
-+    return makeConsumer<SubscriptionType>({
++    const consumer = makeConsumer<SubscriptionType>({
 +      app,
 +      conduit: conduit.LogicalId,
 +      path: eventSubPath(conduit),
 +      conduitId,
 +    });
++    return {
++      conduitId: consumer.conduitId,
++      subscribe: consumer.subscribe,
++      unsubscribe: consumer.unsubscribe,
++    };
 +  });
 diff --git a/src/eventsub/index.ts b/src/eventsub/index.ts
 index 306fb7b2579589dbdadb50b2d81d54d00cad642c..0e9a4fd98030d58c3b531d322c6de5fb3a0b9435 100644
