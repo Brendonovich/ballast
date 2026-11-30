@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Twitch from "@brendonovich/alchemy-twitch";
 import * as Alchemy from "alchemy";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 
 import { BallastCloudWorker } from "./src/cloud-worker.ts";
 import { SharesApi, SharesDatabase, makeSharesApiLayer } from "@ballast/shares-api";
@@ -11,43 +12,28 @@ const enabled = (value: string | undefined): boolean =>
   ["1", "true", "yes", "on"].includes((value ?? "").toLowerCase());
 
 /**
- * `alchemy dev` is local by default: local state and workerd, so tests and the
- * e2e suite never need a Cloudflare account. `pnpm dev` sets
- * BALLAST_CLOUD_REMOTE_DEV=1, which wraps the stack in `Alchemy.remote()` with
- * the Cloudflare state store: real resources and a public workers.dev URL for
- * OAuth redirects and EventSub webhooks. Deploys are always live.
+ * `alchemy dev` always runs against real Cloudflare resources, wrapped in
+ * `Alchemy.remote()`: Twitch can only deliver EventSub to a public HTTPS URL,
+ * so dev needs a real workers.dev URL just like a deployment. The state store
+ * is Ballast-owned and separate from the shared account store: the installed
+ * Alchemy contract must match the store's version, and another project's store
+ * may be newer. Deploys keep the account's default store.
  */
 const isDev = enabled(process.env.ALCHEMY_DEV);
-const remoteDev = isDev && enabled(process.env.BALLAST_CLOUD_REMOTE_DEV);
-
-// Project sharing runs in the shares API Worker (`@ballast/shares-api`). Local
-// workerd only offers Artifacts as a remote binding (credentials needed), so
-// local dev leaves sharing off unless BALLAST_SHARES points at the
-// simulator bridge (`pnpm shares:bridge`). The shares API reads it as a
-// Config during init, which binds the value into its env.
-if (isDev && !remoteDev) process.env.BALLAST_SHARES ??= "off";
 
 export default Alchemy.Stack(
   "Ballast",
   {
-    providers: Cloudflare.providers(),
-    // Remote dev uses a Ballast-owned state store, separate from the shared
-    // account store: the installed Alchemy contract must match the store's
-    // version, and another project's store may be newer. Local dev stays
-    // local; deploys keep the account's default store.
+    providers: Layer.mergeAll(Cloudflare.providers(), Twitch.providers()),
     state: isDev
-      ? remoteDev
-        ? Cloudflare.state({ workerName: "alchemy-state-store-ballast" })
-        : Alchemy.localState()
+      ? Cloudflare.state({ workerName: "alchemy-state-store-ballast" })
       : Cloudflare.state(),
   },
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
-    if (remoteDev && !/^dev[-_]/i.test(stage)) {
+    if (isDev && !/^dev[-_]/i.test(stage)) {
       return yield* Effect.die(
-        new Error(
-          `Remote dev must use a dev-* stage, not "${stage}". Pass --stage dev-<user>.`,
-        ),
+        new Error(`Dev must use a dev-* stage, not "${stage}". Pass --stage dev-<user>.`),
       );
     }
     const deploy = Effect.gen(function* () {
@@ -66,8 +52,8 @@ export default Alchemy.Stack(
     });
 
     // `remote()` flips this whole registration scope to live providers during
-    // `alchemy dev`, so D1, the Durable Object namespace and the Worker are
-    // real Cloudflare resources. The dev supervisor still watches and reapplies.
-    return yield* remoteDev ? deploy.pipe(Alchemy.remote()) : deploy;
+    // `alchemy dev`, so D1, the Durable Object namespace and the Worker are real
+    // Cloudflare resources with a public URL Twitch can call.
+    return yield* isDev ? deploy.pipe(Alchemy.remote()) : deploy;
   }),
 );

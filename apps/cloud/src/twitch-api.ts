@@ -35,6 +35,7 @@ export interface TwitchProviderSubscription {
   readonly transport: {
     readonly method: string;
     readonly callback: string | null;
+    readonly conduitId: string | null;
   };
 }
 
@@ -42,8 +43,9 @@ export interface CreateEventSubSubscription {
   readonly type: string;
   readonly version: number;
   readonly condition: Readonly<Record<string, string>>;
-  readonly callback: string;
-  readonly secret: string;
+  readonly transport:
+    | { readonly method: "webhook"; readonly callback: string; readonly secret: string }
+    | { readonly method: "conduit"; readonly conduitId: string };
 }
 
 export interface HelixCall {
@@ -227,11 +229,14 @@ export const makeTwitchApi = (
             type: input.type,
             version: String(input.version),
             condition: input.condition,
-            transport: {
-              method: "webhook",
-              callback: input.callback,
-              secret: input.secret,
-            },
+            transport:
+              input.transport.method === "conduit"
+                ? { method: "conduit", conduit_id: input.transport.conduitId }
+                : {
+                    method: "webhook",
+                    callback: input.transport.callback,
+                    secret: input.transport.secret,
+                  },
           });
           const subscription = response.data[0];
           if (subscription === undefined)
@@ -270,6 +275,10 @@ export const makeTwitchApi = (
                   callback:
                     subscription.transport?.method === "webhook"
                       ? subscription.transport.callback
+                      : null,
+                  conduitId:
+                    subscription.transport?.method === "conduit"
+                      ? subscription.transport.conduit_id
                       : null,
                 },
               })),

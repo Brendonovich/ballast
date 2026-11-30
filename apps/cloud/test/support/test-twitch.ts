@@ -1,3 +1,5 @@
+import * as Twitch from "@brendonovich/alchemy-twitch";
+import type { TwitchAppService } from "@brendonovich/alchemy-twitch";
 import { Duration, Effect } from "effect";
 
 import type {
@@ -19,6 +21,8 @@ export interface TestTwitchOptions {
 
 export interface TestTwitch {
   readonly service: TwitchApiService;
+  readonly eventsub: Twitch.EventSub.ConduitSubscriptions;
+  readonly conduitId: string;
   readonly createdSubscriptions: Array<CreateEventSubSubscription & { id: string }>;
   readonly deletedSubscriptions: string[];
   readonly helixCalls: HelixCall[];
@@ -40,6 +44,7 @@ export const makeTestTwitch = (options: TestTwitchOptions = {}): TestTwitch => {
     expiresAt: options.tokens?.expiresAt ?? Date.now() + 3_600_000,
     scopes: options.tokens?.scopes ?? ["user:read:email", "channel:read:redemptions"],
   };
+  const conduitId = "conduit-test";
   const created: Array<CreateEventSubSubscription & { id: string }> = [];
   const deleted: string[] = [];
   const helixCalls: HelixCall[] = [];
@@ -102,7 +107,18 @@ export const makeTestTwitch = (options: TestTwitchOptions = {}): TestTwitch => {
             version: String(input.version),
             condition: input.condition,
             status: "enabled",
-            transport: { method: "webhook", callback: input.callback },
+            transport:
+              input.transport.method === "conduit"
+                ? {
+                    method: "conduit",
+                    callback: null,
+                    conduitId: input.transport.conduitId,
+                  }
+                : {
+                    method: "webhook",
+                    callback: input.transport.callback,
+                    conduitId: null,
+                  },
           },
         ];
         return { id };
@@ -115,8 +131,126 @@ export const makeTestTwitch = (options: TestTwitchOptions = {}): TestTwitch => {
     listEventSubSubscriptions: () => Effect.sync(() => providerSubscriptions),
   };
 
+  const twitchApp: TwitchAppService = {
+    helix: (call) =>
+      Effect.sync(() => {
+        if (call.method === "POST" && call.path === "/eventsub/subscriptions") {
+          const payload = call.body as {
+            readonly type: string;
+            readonly version: string;
+            readonly condition: Readonly<Record<string, string>>;
+            readonly transport: {
+              readonly method: "conduit";
+              readonly conduit_id: string;
+            };
+          };
+          const existing = providerSubscriptions.find(
+            (subscription) =>
+              subscription.type === payload.type &&
+              subscription.transport.method === "conduit" &&
+              JSON.stringify(subscription.condition) === JSON.stringify(payload.condition),
+          );
+          if (existing !== undefined)
+            return { status: 409, body: { message: "subscription already exists" } };
+          const id = `sub_${nextSubscription++}`;
+          created.push({
+            type: payload.type,
+            version: Number(payload.version),
+            condition: payload.condition,
+            transport: {
+              method: "conduit",
+              conduitId: payload.transport.conduit_id,
+            },
+            id,
+          });
+          const subscription: TwitchProviderSubscription = {
+            id,
+            type: payload.type,
+            version: payload.version,
+            condition: payload.condition,
+            status: "enabled",
+            transport: {
+              method: "conduit",
+              callback: null,
+              conduitId: payload.transport.conduit_id,
+            },
+          };
+          providerSubscriptions = [...providerSubscriptions, subscription];
+          return {
+            status: 202,
+            body: {
+              data: [
+                {
+                  id,
+                  status: "enabled",
+                  type: subscription.type,
+                  version: subscription.version,
+                  condition: subscription.condition,
+                  transport: {
+                    method: "conduit",
+                    conduit_id: payload.transport.conduit_id,
+                  },
+                },
+              ],
+            },
+          };
+        }
+        if (call.method === "GET" && call.path === "/eventsub/subscriptions") {
+          const type =
+            typeof call.query?.type === "string" ? call.query.type : undefined;
+          return {
+            status: 200,
+            body: {
+              data: providerSubscriptions
+                .filter((subscription) => type === undefined || subscription.type === type)
+                .map((subscription) => ({
+                  id: subscription.id,
+                  status: subscription.status,
+                  type: subscription.type,
+                  version: subscription.version,
+                  condition: subscription.condition,
+                  transport:
+                    subscription.transport.method === "conduit"
+                      ? {
+                          method: "conduit",
+                          conduit_id: subscription.transport.conduitId ?? conduitId,
+                        }
+                      : {
+                          method: "webhook",
+                          callback: subscription.transport.callback ?? "",
+                        },
+                })),
+            },
+          };
+        }
+        if (call.method === "DELETE" && call.path === "/eventsub/subscriptions") {
+          const id = typeof call.query?.id === "string" ? call.query.id : undefined;
+          if (id !== undefined) {
+            deleted.push(id);
+            providerSubscriptions = providerSubscriptions.filter(
+              (subscription) => subscription.id !== id,
+            );
+          }
+          return { status: 204, body: null };
+        }
+        return {
+          status: 404,
+          body: { message: `no fake for ${call.method} ${call.path}` },
+        };
+      }),
+  };
+
+  const eventsub = Twitch.EventSub.makeConsumer<Twitch.EventSub.SubscriptionType>({
+    app: twitchApp,
+    conduit: "TestConduit",
+    path: "/twitch/eventsub/TestConduit",
+    conduitId: Effect.succeed(conduitId),
+  });
+
   return {
     service,
+    eventsub,
+    conduitId,
     createdSubscriptions: created,
     deletedSubscriptions: deleted,
     helixCalls,

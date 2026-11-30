@@ -187,6 +187,10 @@ export const EventSubTransportRequest = Schema.Union([
     method: Schema.Literal("websocket"),
     session_id: Schema.String,
   }),
+  Schema.Struct({
+    method: Schema.Literal("conduit"),
+    conduit_id: Schema.String,
+  }),
 ]);
 export type EventSubTransportRequest = Schema.Schema.Type<typeof EventSubTransportRequest>;
 

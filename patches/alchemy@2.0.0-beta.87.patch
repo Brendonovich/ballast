@@ -1,0 +1,169 @@
+diff --git a/lib/Workers/Workerd/WorkerRuntimeContext.js b/lib/Workers/Workerd/WorkerRuntimeContext.js
+index 55cca18a9c33b4f06dd86fde41af3c96c05d70ad..60e223af8453a6ab52b89cb4f36af50b4fadbbbc 100644
+--- a/lib/Workers/Workerd/WorkerRuntimeContext.js
++++ b/lib/Workers/Workerd/WorkerRuntimeContext.js
+@@ -17,6 +17,11 @@ const makeRequestHandler = (handler) => (event) => isWorkerEvent(event) && event
+     : undefined;
+ export const makeWorkerRuntimeContext = (id, options) => {
+     const listeners = [];
++    // Listeners registered by `serve` (the Worker's own fetch handler). A
++    // fetch event that any other listener claims (e.g. a WebhookHost route)
++    // never reaches them, so the two can't race over the request body.
++    const serveListeners = new Set();
++    let registeringServe = false;
+     const exports = {};
+     const env = {};
+     let userShape;
+@@ -45,7 +50,12 @@ export const makeWorkerRuntimeContext = (id, options) => {
+             // deployed `WorkerEntrypoint` subclass — see `__rpc__` below.
+             if (options?.shape)
+                 userShape = options.shape;
+-            return ctx.listen(makeRequestHandler(handler));
++            return Effect.suspend(() => {
++                registeringServe = true;
++                return ctx.listen(makeRequestHandler(handler));
++            }).pipe(Effect.ensuring(Effect.sync(() => {
++                registeringServe = false;
++            })));
+         },
+         listen: ((handler) => Effect.gen(function* () {
+             // Listeners (`cron`, `email`, queue consumers, webhook routes) are
+@@ -60,9 +70,12 @@ export const makeWorkerRuntimeContext = (id, options) => {
+                 const eff = listener(event);
+                 return Effect.isEffect(eff) ? Effect.provide(eff, services) : eff;
+             };
+-            listeners.push(Effect.isEffect(handler)
++            const registered = Effect.isEffect(handler)
+                 ? Effect.map(Effect.provide(handler, services), withServices)
+-                : Effect.succeed(withServices(handler)));
++                : Effect.succeed(withServices(handler));
++            if (registeringServe)
++                serveListeners.add(registered);
++            listeners.push(registered);
+         })),
+         export: (name, value) => Effect.sync(() => {
+             exports[name] = value;
+@@ -70,9 +83,13 @@ export const makeWorkerRuntimeContext = (id, options) => {
+         hostServices: options.hostServices,
+         planServices: Layer.mergeAll(Layer.succeed(WorkerEnvironment, {})),
+         exports: Effect.gen(function* () {
+-            const handlers = yield* Effect.all(listeners, {
++            const resolved = yield* Effect.all(listeners, {
+                 concurrency: "unbounded",
+             });
++            const handlers = resolved.map((handler, index) => ({
++                handler,
++                serve: serveListeners.has(listeners[index]),
++            }));
+             const services = yield* Effect.context();
+             const dispatch = (type) => (request, env, context) => {
+                 const event = {
+@@ -82,13 +99,17 @@ export const makeWorkerRuntimeContext = (id, options) => {
+                     env,
+                     context,
+                 };
+-                const effects = [];
+-                for (const handler of handlers) {
++                const claimed = [];
++                const served = [];
++                for (const { handler, serve } of handlers) {
+                     const eff = handler(event);
+                     if (Effect.isEffect(eff)) {
+-                        effects.push(eff);
++                        (serve ? served : claimed).push(eff);
+                     }
+                 }
++                // A fetch another listener matched is claimed: the host's own
++                // handler doesn't run for it. Other event types fan out to all.
++                const effects = type === "fetch" && claimed.length > 0 ? claimed : [...claimed, ...served];
+                 if (effects.length === 1) {
+                     return [effects[0], services];
+                 }
+diff --git a/src/Workers/Workerd/WorkerRuntimeContext.ts b/src/Workers/Workerd/WorkerRuntimeContext.ts
+index cbead6a4a93752d18223648d7204fe8a41d79093..bab81ca809cfa0ab42085c89eef937487f8e8b4e 100644
+--- a/src/Workers/Workerd/WorkerRuntimeContext.ts
++++ b/src/Workers/Workerd/WorkerRuntimeContext.ts
+@@ -51,6 +51,11 @@ export const makeWorkerRuntimeContext = (
+   options: WorkerRuntimeContextOptions,
+ ): WorkerRuntimeContext => {
+   const listeners: Effect.Effect<FunctionListener>[] = [];
++  // Listeners registered by `serve` (the Worker's own fetch handler). A
++  // fetch event that any other listener claims (e.g. a WebhookHost route)
++  // never reaches them, so the two can't race over the request body.
++  const serveListeners = new Set<Effect.Effect<FunctionListener>>();
++  let registeringServe = false;
+   const exports: Record<string, WorkerExportLike> = {};
+   const env: Record<string, any> = {};
+   let userShape: Record<string, unknown> | undefined;
+@@ -86,7 +91,16 @@ export const makeWorkerRuntimeContext = (
+       // expose any non-handler methods on it as RPC methods on the
+       // deployed `WorkerEntrypoint` subclass — see `__rpc__` below.
+       if (options?.shape) userShape = options.shape;
+-      return ctx.listen(makeRequestHandler(handler));
++      return Effect.suspend(() => {
++        registeringServe = true;
++        return ctx.listen(makeRequestHandler(handler));
++      }).pipe(
++        Effect.ensuring(
++          Effect.sync(() => {
++            registeringServe = false;
++          }),
++        ),
++      );
+     },
+     listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>
+       Effect.gen(function* () {
+@@ -116,11 +130,11 @@ export const makeWorkerRuntimeContext = (
+             const eff = listener(event);
+             return Effect.isEffect(eff) ? Effect.provide(eff, services) : eff;
+           };
+-        listeners.push(
+-          Effect.isEffect(handler)
+-            ? Effect.map(Effect.provide(handler, services), withServices)
+-            : Effect.succeed(withServices(handler)),
+-        );
++        const registered = Effect.isEffect(handler)
++          ? Effect.map(Effect.provide(handler, services), withServices)
++          : Effect.succeed(withServices(handler));
++        if (registeringServe) serveListeners.add(registered);
++        listeners.push(registered);
+       })) as any as FunctionContext["listen"],
+     export: (name: string, value: any) =>
+       Effect.sync(() => {
+@@ -129,9 +143,13 @@ export const makeWorkerRuntimeContext = (
+     hostServices: options.hostServices,
+     planServices: Layer.mergeAll(Layer.succeed(WorkerEnvironment, {})),
+     exports: Effect.gen(function* () {
+-      const handlers = yield* Effect.all(listeners, {
++      const resolved = yield* Effect.all(listeners, {
+         concurrency: "unbounded",
+       });
++      const handlers = resolved.map((handler, index) => ({
++        handler,
++        serve: serveListeners.has(listeners[index]!),
++      }));
+       const services = yield* Effect.context();
+ 
+       const dispatch =
+@@ -144,13 +162,18 @@ export const makeWorkerRuntimeContext = (
+             env,
+             context,
+           };
+-          const effects: Effect.Effect<unknown>[] = [];
+-          for (const handler of handlers) {
++          const claimed: Effect.Effect<unknown>[] = [];
++          const served: Effect.Effect<unknown>[] = [];
++          for (const { handler, serve } of handlers) {
+             const eff = handler(event);
+             if (Effect.isEffect(eff)) {
+-              effects.push(eff);
++              (serve ? served : claimed).push(eff);
+             }
+           }
++          // A fetch another listener matched is claimed: the host's own
++          // handler doesn't run for it. Other event types fan out to all.
++          const effects =
++            type === "fetch" && claimed.length > 0 ? claimed : [...claimed, ...served];
+           if (effects.length === 1) {
+             return [effects[0], services];
+           }

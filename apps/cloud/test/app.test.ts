@@ -610,6 +610,47 @@ describe("EventSub webhook ingress", () => {
 });
 
 
+describe("EventSub conduit ingress", () => {
+  it("fans a conduit notification out to the connection that owns the subscription", async () => {
+    const test = await makeTestApp();
+    const { account } = await test.seedAccount({});
+    await test.seedSubscription(account, { providerSubscriptionId: "sub-conduit" });
+    const receivedAt = new Date();
+
+    await Effect.runPromise(
+      test.app.handleEventSubNotification({
+        messageId: "conduit-msg-1",
+        messageTimestamp: receivedAt,
+        receivedAt,
+        subscription: {
+          id: "sub-conduit",
+          status: "enabled",
+          type: "channel.channel_points_custom_reward_redemption.add",
+          version: "1",
+          condition: { broadcaster_user_id: account.twitchUserId },
+        },
+        type: "channel.channel_points_custom_reward_redemption.add",
+        payload: {
+          id: "redemption-2",
+          redeemed_at: new Date("2026-01-01T00:00:00.000Z"),
+        },
+      }),
+    );
+
+    expect(test.relay.events).toHaveLength(1);
+    expect(test.relay.events[0]?.streamId).toBe(account.relayStreamId);
+    expect(test.relay.events[0]?.envelope).toMatchObject({
+      id: "twitch:conduit-msg-1",
+      connectionId: account.id,
+      topic: "twitch/channel.channel_points_custom_reward_redemption.add",
+      payload: {
+        id: "redemption-2",
+        redeemed_at: "2026-01-01T00:00:00.000Z",
+      },
+    });
+  });
+});
+
 describe("deployment hardening", () => {
   it("rate-limits device authorizations per client IP", async () => {
     const test = await makeTestApp();
@@ -931,7 +972,7 @@ describe("multi-owner EventSub reconciliation", () => {
 });
 
 describe("EventSub subscription reconciliation", () => {
-  it("uses the configured public origin for EventSub callbacks", async () => {
+  it("creates EventSub subscriptions on the app conduit", async () => {
     const publicOrigin = "https://ballast-cloud-dev-brendonovich.brendonovich.workers.dev";
     const test = await makeTestApp({ publicOrigin });
     const { account } = await test.seedAccount({});
@@ -952,9 +993,10 @@ describe("EventSub subscription reconciliation", () => {
     });
     expect(result.status).toBe(200);
     expect(test.twitch.createdSubscriptions).toHaveLength(1);
-    expect(test.twitch.createdSubscriptions[0]?.callback).toBe(
-      `${publicOrigin}/webhooks/twitch/eventsub/${account.id}`,
-    );
+    expect(test.twitch.createdSubscriptions[0]?.transport).toEqual({
+      method: "conduit",
+      conduitId: test.twitch.conduitId,
+    });
   });
 
   it("creates, keeps and deletes provider subscriptions and enforces cost limits", async () => {
@@ -979,7 +1021,10 @@ describe("EventSub subscription reconciliation", () => {
     expect(first.status).toBe(200);
     expect(json(first.body)).toMatchObject({ totalCost: 1, maxCost: 10 });
     expect(test.twitch.createdSubscriptions).toHaveLength(1);
-    expect(test.twitch.createdSubscriptions[0]?.secret).toBe("event-sub-secret");
+    expect(test.twitch.createdSubscriptions[0]?.transport).toEqual({
+      method: "conduit",
+      conduitId: test.twitch.conduitId,
+    });
 
     const second = await test.request({
       method: "POST",

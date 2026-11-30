@@ -120,6 +120,7 @@ export const makeTestApp = async (options: {
       store,
       vault,
       twitch: twitch.service,
+      eventSub: twitch.eventsub,
       relay: relayGateway,
       ...(options.identity === undefined ? {} : { identity: options.identity }),
       ...(options.shares === undefined ? {} : { shares: options.shares }),

@@ -1,4 +1,5 @@
 import { EventSub, Protocol } from "@ballast/module-twitch";
+import { EventSub as TwitchEventSub } from "@brendonovich/alchemy-twitch";
 import {
   HelixRequest,
   MACHINE_SCOPE,
@@ -19,10 +20,10 @@ import {
   type TwitchSubscription,
   type WebhookRelayDelivery,
 } from "@ballast/cloud-protocol";
-import { Cause, Clock, Context, Duration, Effect, Layer, Option, Schema } from "effect";
+import { Cause, Clock, Duration, Effect, Option, Schema } from "effect";
 import type { SharesApiRpc } from "@ballast/shares-api";
 
-import { CloudConfig, type CloudConfigService } from "./config.ts";
+import type { CloudConfigService } from "./config.ts";
 import {
   clientIp,
   decodeJson,
@@ -69,7 +70,7 @@ import {
   verificationValidationError,
   verifyHook,
 } from "./hooks.ts";
-import { RelayGateway, type RelayGatewayService } from "./relay/gateway.ts";
+import type { RelayGatewayService } from "./relay/gateway.ts";
 import { invalidAfter, parseRelayStreamPath } from "./relay/stream.ts";
 import { makeDeviceAuth } from "./oauth/device.ts";
 import { makeOAuthRoutes } from "./oauth/routes.ts";
@@ -84,11 +85,9 @@ import type { AuthPrincipal } from "./shares/principal.ts";
 import { shareLinkPage } from "./shares/link-page.ts";
 import {
   randomToken,
-  TokenVault,
   type TokenVaultService,
 } from "./secrets.ts";
 import {
-  CloudStore,
   type AccountRow,
   type CloudStoreService,
   type SubscriptionOwnerRow,
@@ -96,7 +95,7 @@ import {
   type TwitchAccountRow,
   type WebhookHookRow,
 } from "./store.ts";
-import { TwitchApi, type TwitchApiService, type TwitchUser } from "./twitch-api.ts";
+import type { TwitchApiService, TwitchUser } from "./twitch-api.ts";
 
 /** The account an access token speaks for. A machine is only an auth principal. */
 export interface AccountPrincipal {
@@ -109,6 +108,23 @@ export interface RelayStreamAccess {
   readonly relayStreamId: string;
 }
 
+export interface EventSubNotification {
+  readonly messageId: string;
+  readonly messageTimestamp: Date;
+  readonly receivedAt: Date;
+  readonly subscription: {
+    readonly id: string;
+    readonly status: string;
+    readonly type: string;
+    readonly version: string;
+    readonly condition: Readonly<Record<string, string>>;
+  };
+  /** The notification type, same as subscription.type. */
+  readonly type: string;
+  /** The event payload. */
+  readonly payload: unknown;
+}
+
 export interface CloudAppService {
   readonly fetch: (request: HttpRequest) => Effect.Effect<HttpResponse>;
   /**
@@ -119,9 +135,10 @@ export interface CloudAppService {
   readonly authenticateRelay: (
     request: HttpRequest,
   ) => Effect.Effect<RelayStreamAccess, HttpError>;
+  readonly handleEventSubNotification: (
+    notification: EventSubNotification,
+  ) => Effect.Effect<void, HttpError>;
 }
-
-export class CloudApp extends Context.Service<CloudApp, CloudAppService>()("Ballast/CloudApp") {}
 
 const oauthStateTtlMs = 10 * 60_000;
 const accessTokenMarginMs = 60_000;
@@ -132,6 +149,12 @@ export const REFRESH_LOCK_MS = 30_000;
 export const REFRESH_WAIT_MS = 2_000;
 
 const asJson = (value: unknown): Schema.Json => Schema.decodeUnknownSync(Schema.Json)(value);
+
+/** Relay payloads are JSON; decoded EventSub schemas may contain Dates. */
+const toRelayPayload = (value: unknown): Schema.Json => {
+  const encoded = JSON.stringify(value ?? null);
+  return asJson(JSON.parse(encoded ?? "null"));
+};
 
 const toConnection = (account: TwitchAccountRow): TwitchConnection => ({
   id: account.id,
@@ -266,6 +289,7 @@ export interface CloudAppDeps {
   readonly store: CloudStoreService;
   readonly vault: TokenVaultService;
   readonly twitch: TwitchApiService;
+  readonly eventSub: TwitchEventSub.ConduitSubscriptions;
   readonly relay: RelayGatewayService;
   /**
    * The shares API Worker (`@ballast/shares-api`) for project sharing
@@ -283,7 +307,7 @@ export const makeCloudApp = (
   deps: CloudAppDeps,
 ): Effect.Effect<CloudAppService> =>
   Effect.gen(function* () {
-    const { config, store, vault, twitch, relay } = deps;
+    const { config, store, vault, twitch, eventSub, relay } = deps;
 
     let appToken: { readonly token: string; readonly expiresAt: number } | undefined;
 
@@ -547,6 +571,86 @@ export const makeCloudApp = (
       return tokens.accessToken;
     });
 
+    const eventSubConduitId = eventSub.conduitId.pipe(
+      Effect.mapError(() =>
+        upstreamError("The Twitch EventSub conduit is unavailable"),
+      ),
+    );
+
+    const subscribeOnConduit = <T extends TwitchEventSub.SubscriptionType>(
+      type: T,
+      condition: TwitchEventSub.ConditionOf<T>,
+    ) => eventSub.subscribe(type, condition);
+
+    const createProviderSubscription = (
+      spec: {
+        readonly type: string;
+        readonly version: number;
+        readonly condition: Readonly<Record<string, string>>;
+      },
+      conduitId: string,
+    ): Effect.Effect<{ id: string; status: string; created: boolean }, HttpError> =>
+      Effect.gen(function* () {
+        if (!TwitchEventSub.isSubscriptionType(spec.type)) {
+          const token = yield* appAccessToken;
+          const created = yield* twitch.createEventSubSubscription(token, {
+            type: spec.type,
+            version: spec.version,
+            condition: spec.condition,
+            transport: { method: "conduit", conduitId },
+          });
+          return { id: created.id, status: "enabled", created: true };
+        }
+        const definition = TwitchEventSub.subscriptions[spec.type];
+        if (Number(definition.version) !== spec.version)
+          return yield* Effect.fail(
+            upstreamError(
+              `Twitch supports ${spec.type} version ${definition.version}, not ${spec.version}`,
+            ),
+          );
+        const condition = yield* Schema.decodeUnknownEffect(definition.condition)(
+          spec.condition,
+        ).pipe(
+          Effect.mapError(() =>
+            upstreamError(`Invalid condition for ${spec.type}`, {
+              type: spec.type,
+              condition: spec.condition,
+            }),
+          ),
+        );
+        const created = yield* subscribeOnConduit(spec.type, condition);
+        if (created.id === undefined)
+          return yield* Effect.fail(
+            upstreamError(
+              "Twitch reported a duplicate EventSub subscription but it could not be found",
+              { type: spec.type },
+            ),
+          );
+        return { id: created.id, status: created.status, created: created.created };
+      }).pipe(
+        Effect.mapError((error) =>
+          error instanceof HttpError
+            ? error
+            : upstreamError("Twitch rejected an EventSub subscription", {
+                type: spec.type,
+                status: "status" in error && typeof error.status === "number" ? error.status : 0,
+              }),
+        ),
+      );
+
+    const deleteProviderSubscription = (id: string): Effect.Effect<void, HttpError> =>
+      eventSub.unsubscribe(id).pipe(
+        Effect.catchTag("TwitchAppError", (error) =>
+          error.status === 404
+            ? Effect.void
+            : Effect.fail(
+                upstreamError("Could not delete a Twitch EventSub subscription", {
+                  status: error.status,
+                }),
+              ),
+        ),
+      );
+
     const reconcileSubscriptions = (
       principal: AccountPrincipal,
       request: ReconcileSubscriptionsRequest,
@@ -637,8 +741,9 @@ export const makeCloudApp = (
             { totalCost, maxCost: config.maxSubscriptionCost },
           );
 
+        const conduitId = yield* eventSubConduitId;
         const appTokenValue = yield* appAccessToken;
-        const callbackUrl = `${config.publicOrigin}/webhooks/twitch/eventsub/${account.id}`;
+        const legacyCallbackUrl = `${config.publicOrigin}/webhooks/twitch/eventsub/${account.id}`;
         const providerSubscriptions = yield* twitch
           .listEventSubSubscriptions(appTokenValue)
           .pipe(
@@ -652,11 +757,22 @@ export const makeCloudApp = (
 
         const ours = providerSubscriptions.filter(
           (subscription) =>
-            subscription.transport.method === "webhook" &&
-            subscription.transport.callback === callbackUrl,
+            subscription.transport.method === "conduit" &&
+            subscription.transport.conduitId === conduitId,
         );
+        // Subscriptions created before the conduit transport pointed at this
+        // connection's own callback. Recreate them on the conduit so Twitch
+        // does not deliver each event twice.
+        const legacy = providerSubscriptions.filter(
+          (subscription) =>
+            subscription.transport.method === "webhook" &&
+            subscription.transport.callback === legacyCallbackUrl,
+        );
+        for (const subscription of legacy) {
+          yield* deleteProviderSubscription(subscription.id);
+        }
 
-        // Remove provider subscriptions no owner wants any more.
+        // Remove conduit subscriptions no owner wants any more.
         for (const subscription of ours) {
           const key = subscriptionKey({
             type: subscription.type,
@@ -664,21 +780,9 @@ export const makeCloudApp = (
             condition: subscription.condition,
           });
           if (prospective.has(key)) continue;
-          yield* twitch.deleteEventSubSubscription(appTokenValue, subscription.id).pipe(
-            Effect.catchTag("TwitchError", (error) =>
-              error.status === 404
-                ? Effect.void
-                : Effect.fail(
-                    upstreamError("Could not delete a Twitch EventSub subscription", {
-                      status: error.status,
-                      body: error.body,
-                    }),
-                  ),
-            ),
-          );
+          yield* deleteProviderSubscription(subscription.id);
         }
 
-        const webhookSecret = yield* openSecret(account.secrets.webhookSecret);
         const rowsByKey = new Map<string, SubscriptionRow>();
 
         for (const [key, spec] of prospective) {
@@ -722,23 +826,7 @@ export const makeCloudApp = (
             continue;
           }
 
-          const created = yield* twitch
-            .createEventSubSubscription(appTokenValue, {
-              type: spec.type,
-              version: spec.version,
-              condition: spec.condition,
-              callback: callbackUrl,
-              secret: webhookSecret,
-            })
-            .pipe(
-              Effect.mapError((error) =>
-                upstreamError("Twitch rejected an EventSub subscription", {
-                  type: spec.type,
-                  status: error.status,
-                  body: error.body,
-                }),
-              ),
-            );
+          const created = yield* createProviderSubscription(spec, conduitId);
           const row: SubscriptionRow = {
             ...base,
             providerSubscriptionId: created.id,
@@ -1285,20 +1373,12 @@ export const makeCloudApp = (
 
         if (recoverableRevocation(reason)) {
           const recovered = yield* Effect.gen(function* () {
-            const appTokenValue = yield* appAccessToken;
-            yield* twitch.deleteEventSubSubscription(appTokenValue, subscription.id).pipe(
-              Effect.catchTag("TwitchError", (failure) =>
-                failure.status === 404 ? Effect.void : Effect.fail(failure),
-              ),
+            const conduitId = yield* eventSubConduitId;
+            yield* deleteProviderSubscription(subscription.id);
+            return yield* createProviderSubscription(
+              { type: stored.type, version: stored.version, condition: stored.condition },
+              conduitId,
             );
-            const webhookSecret = yield* openSecret(account.secrets.webhookSecret);
-            return yield* twitch.createEventSubSubscription(appTokenValue, {
-              type: stored.type,
-              version: stored.version,
-              condition: stored.condition,
-              callback: `${config.publicOrigin}/webhooks/twitch/eventsub/${account.id}`,
-              secret: webhookSecret,
-            });
           }).pipe(Effect.result);
 
           if (recovered._tag === "Success") {
@@ -1329,6 +1409,111 @@ export const makeCloudApp = (
           subscription.id,
           now,
         );
+      });
+
+    const validateSubscriptionCondition = (
+      account: TwitchAccountRow,
+      subscription: {
+        readonly type: string;
+        readonly condition: Readonly<Record<string, string>>;
+      },
+    ): Effect.Effect<void, HttpError> =>
+      Effect.gen(function* () {
+        const definition = EventSub.isSubscriptionType(subscription.type)
+          ? EventSub.subscriptions[subscription.type]
+          : undefined;
+        const needsLinkedAccounts =
+          definition !== undefined &&
+          Object.values(definition.conditionRoles).some((role) => role === "target") &&
+          definition.targetPolicy !== "linked-or-any";
+        const linkedIds = needsLinkedAccounts
+          ? new Set(
+              (yield* store.listTwitchAccounts(account.accountId)).map(
+                (linked) => linked.twitchUserId,
+              ),
+            )
+          : new Set<string>();
+        const invalid = conditionError(
+          subscription.type,
+          subscription.condition,
+          account.twitchUserId,
+          linkedIds,
+        );
+        if (invalid !== undefined) return yield* badRequest(invalid);
+      });
+
+    const processNotification = (input: {
+      readonly account: TwitchAccountRow;
+      readonly subscription: {
+        readonly id: string;
+        readonly type: string;
+        readonly version: string;
+        readonly condition: Readonly<Record<string, string>>;
+      };
+      readonly messageId: string;
+      readonly occurredAt: number;
+      readonly receivedAt: number;
+      readonly payload: unknown;
+    }): Effect.Effect<void, HttpError> =>
+      Effect.gen(function* () {
+        if (!Number.isFinite(input.occurredAt))
+          return yield* badRequest("Invalid EventSub timestamp");
+        if (yield* store.hasWebhookDelivery(input.messageId)) return;
+
+        const byProvider = yield* store.findSubscriptionByProviderId(input.subscription.id);
+        const subscription = Option.isSome(byProvider)
+          ? byProvider
+          : Option.fromNullishOr(
+              (yield* store.listSubscriptions(input.account.id)).find((row) =>
+                sameKey(row, {
+                  type: input.subscription.type,
+                  version: Number(input.subscription.version),
+                  condition: input.subscription.condition,
+                }),
+              ),
+            );
+        if (Option.isNone(subscription)) {
+          yield* store.recordWebhookDelivery(input.messageId, input.account.id, input.receivedAt);
+          return;
+        }
+
+        const envelope: EventEnvelope = {
+          id: `${Protocol.INTEGRATION}:${input.messageId}`,
+          integration: Protocol.INTEGRATION,
+          topic: Protocol.topicKey(input.subscription.type),
+          connectionId: input.account.id,
+          occurredAt: input.occurredAt,
+          receivedAt: input.receivedAt,
+          payload: toRelayPayload(input.payload),
+          onStale: subscription.value.onStale,
+          maxAgeMs: subscription.value.maxAgeMs,
+        };
+        yield* relay
+          .enqueueEvent(input.account.relayStreamId, envelope)
+          .pipe(Effect.mapError(() => internalError("The event could not be queued")));
+        yield* store.recordWebhookDelivery(input.messageId, input.account.id, input.receivedAt);
+        yield* store.pruneWebhookDeliveries(input.receivedAt - config.retentionMs);
+      });
+
+    const handleEventSubNotification = (
+      notification: EventSubNotification,
+    ): Effect.Effect<void, HttpError> =>
+      Effect.gen(function* () {
+        const byProvider = yield* store.findSubscriptionByProviderId(
+          notification.subscription.id,
+        );
+        if (Option.isNone(byProvider)) return;
+        const account = yield* store.findTwitchAccount(byProvider.value.accountId);
+        if (Option.isNone(account)) return;
+        yield* validateSubscriptionCondition(account.value, notification.subscription);
+        yield* processNotification({
+          account: account.value,
+          subscription: notification.subscription,
+          messageId: notification.messageId,
+          occurredAt: notification.messageTimestamp.getTime(),
+          receivedAt: notification.receivedAt.getTime(),
+          payload: notification.payload,
+        });
       });
 
     const handleWebhook = (
@@ -1362,27 +1547,7 @@ export const makeCloudApp = (
           ),
         );
 
-        const definition = EventSub.isSubscriptionType(delivery.subscription.type)
-          ? EventSub.subscriptions[delivery.subscription.type]
-          : undefined;
-        const needsLinkedAccounts =
-          definition !== undefined &&
-          Object.values(definition.conditionRoles).some((role) => role === "target") &&
-          definition.targetPolicy !== "linked-or-any";
-        const linkedIds = needsLinkedAccounts
-          ? new Set(
-              (yield* store.listTwitchAccounts(account.value.accountId)).map(
-                (linked) => linked.twitchUserId,
-              ),
-            )
-          : new Set<string>();
-        const invalid = conditionError(
-          delivery.subscription.type,
-          delivery.subscription.condition,
-          account.value.twitchUserId,
-          linkedIds,
-        );
-        if (invalid !== undefined) return yield* badRequest(invalid);
+        yield* validateSubscriptionCondition(account.value, delivery.subscription);
 
         if (delivery._tag === "verification") {
           if (messageType !== "webhook_callback_verification")
@@ -1399,44 +1564,14 @@ export const makeCloudApp = (
 
         if (messageType !== "notification")
           return yield* badRequest("EventSub message type does not match its body");
-        const messageId = delivery.messageId;
-        const occurredAt = delivery.messageTimestamp.getTime();
-        if (!Number.isFinite(occurredAt)) return yield* badRequest("Invalid EventSub timestamp");
-        if (yield* store.hasWebhookDelivery(messageId)) return { status: 204 };
-
-        const byProvider = yield* store.findSubscriptionByProviderId(delivery.subscription.id);
-        const subscription = Option.isSome(byProvider)
-          ? byProvider
-          : Option.fromNullishOr(
-              (yield* store.listSubscriptions(account.value.id)).find((row) =>
-                sameKey(row, {
-                  type: delivery.subscription.type,
-                  version: Number(delivery.subscription.version),
-                  condition: delivery.subscription.condition,
-                }),
-              ),
-            );
-        if (Option.isNone(subscription)) {
-          yield* store.recordWebhookDelivery(messageId, account.value.id, now);
-          return { status: 204 };
-        }
-
-        const envelope: EventEnvelope = {
-          id: `${Protocol.INTEGRATION}:${messageId}`,
-          integration: Protocol.INTEGRATION,
-          topic: Protocol.topicKey(delivery.subscription.type),
-          connectionId: account.value.id,
-          occurredAt,
+        yield* processNotification({
+          account: account.value,
+          subscription: delivery.subscription,
+          messageId: delivery.messageId,
+          occurredAt: delivery.messageTimestamp.getTime(),
           receivedAt: now,
-          payload: asJson(delivery.event ?? null),
-          onStale: subscription.value.onStale,
-          maxAgeMs: subscription.value.maxAgeMs,
-        };
-        yield* relay
-          .enqueueEvent(account.value.relayStreamId, envelope)
-          .pipe(Effect.mapError(() => internalError("The event could not be queued")));
-        yield* store.recordWebhookDelivery(messageId, account.value.id, now);
-        yield* store.pruneWebhookDeliveries(now - config.retentionMs);
+          payload: delivery.event,
+        });
         return { status: 204 };
       });
 
@@ -1528,20 +1663,5 @@ export const makeCloudApp = (
         }),
       );
 
-    return { fetch, authenticateRelay };
+    return { fetch, authenticateRelay, handleEventSubNotification };
   });
-
-export const CloudAppLive = Layer.effect(
-  CloudApp,
-  Effect.gen(function* () {
-    return CloudApp.of(
-      yield* makeCloudApp({
-        config: yield* CloudConfig,
-        store: yield* CloudStore,
-        vault: yield* TokenVault,
-        twitch: yield* TwitchApi,
-        relay: yield* RelayGateway,
-      }),
-    );
-  }),
-);

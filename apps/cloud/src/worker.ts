@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Twitch from "@brendonovich/alchemy-twitch";
 import * as Alchemy from "alchemy";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Effect, Result } from "effect";
@@ -104,14 +105,42 @@ export default BallastCloudWorker.make(
     };
     // Project sharing: the shares API Worker over a service binding.
     const shares = yield* Cloudflare.Workers.bindWorker(SharesApi);
+
+    const conduit = yield* Twitch.EventSub.Conduit("BallastEventSub");
+    const eventSub = yield* Twitch.EventSub.manage(conduit);
+
     // The URL binding is only readable at request time, so the app is built on first use.
     const app: Effect.Effect<CloudAppService> = yield* Effect.cached(
       Effect.gen(function* () {
         const config = configFor(yield* selfUrl.pipe(Effect.provideService(RuntimeContext, runtime)));
         const vault = yield* makeTokenVault(config).pipe(Effect.orDie);
         const twitch = yield* makeTwitchApi(config).pipe(Effect.provide(FetchHttpClient.layer));
-        return yield* makeCloudApp({ config, store, vault, twitch, relay: relayGateway, shares });
+        return yield* makeCloudApp({
+          config,
+          store,
+          vault,
+          twitch,
+          eventSub,
+          relay: relayGateway,
+          shares,
+        });
       }),
+    );
+
+    yield* Twitch.EventSub.consume(
+      conduit,
+      Twitch.EventSub.subscriptionTypes,
+      (notification) =>
+        Effect.flatMap(app, (service) =>
+          service.handleEventSubNotification({
+            messageId: notification.messageId,
+            messageTimestamp: notification.messageTimestamp,
+            receivedAt: notification.receivedAt,
+            subscription: notification.subscription,
+            type: notification.type,
+            payload: notification.payload,
+          }),
+        ),
     );
 
     return {
@@ -154,6 +183,8 @@ export default BallastCloudWorker.make(
       }),
     };
   }).pipe(
+    Effect.provide(Twitch.twitchAppLayerConfigFetch),
+    Effect.provide(Twitch.EventSub.EventSubSourceLive),
     Effect.provide(RelayLive),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     // Erase the RuntimeContext service from init's requirements; the Worker
