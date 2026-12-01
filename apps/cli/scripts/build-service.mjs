@@ -1,12 +1,13 @@
 // Build the staged service directory consumed by apps/desktop:
 //   main.mjs, plan-worker.mjs, web/, version.json, node_modules/ (runtime deps)
 // Run with `pnpm --filter @ballast/cli build:service`.
-import { createRequire, isBuiltin } from "node:module";
+import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { access, cp, mkdir, readFile, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
+import { integrationExternal, isAbsoluteSpecifier } from "./bundle-external.mjs";
 import { serviceContentHash } from "./service-version.mjs";
 
 const agentRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -116,6 +117,17 @@ const copyWorkspacePackage = async (name, sourceDir) => {
   });
 };
 
+/**
+ * A bundle must never keep a file-path import: it would refer to the machine
+ * that built it. Bare npm imports stay external by design.
+ */
+const assertNoAbsoluteImports = (input, chunk) => {
+  const absolute = [...chunk.imports, ...chunk.dynamicImports].filter(isAbsoluteSpecifier);
+  if (absolute.length > 0) {
+    throw new Error(`Bundling ${input} left absolute imports: ${absolute.join(", ")}`);
+  }
+};
+
 const bundle = async (input, output, options = {}) => {
   const build = await rolldown({
     input,
@@ -136,6 +148,7 @@ const bundle = async (input, output, options = {}) => {
     });
     const chunk = result.output.find((item) => item.type === "chunk");
     if (chunk === undefined) throw new Error(`Rolldown produced no chunk for ${input}`);
+    assertNoAbsoluteImports(input, chunk);
     const code = options.rewrite === undefined ? chunk.code : options.rewrite(chunk.code);
     await writeFile(output, code, "utf8");
     return code.length;
@@ -257,11 +270,8 @@ for (const pkg of integrations) {
 // Integration packages own their npm dependencies. Bundle their workspace
 // TypeScript sources, but leave bare npm imports external and stage the full
 // dependency closure below. This needs no package-specific external list.
-const integrationExternal = (id) =>
-  isBuiltin(id) ||
-  id === "effect" ||
-  id.startsWith("effect/") ||
-  (!id.startsWith(".") && !id.startsWith("/") && !id.startsWith("@ballast/"));
+// The rule lives in bundle-external.mjs because rolldown also passes resolved
+// absolute ids to it, and a Windows build must not mistake those for packages.
 for (const pkg of integrations) {
   if (pkg.entry === undefined) continue;
   const directory = join(outDir, "integrations", basename(pkg.directory));
@@ -276,6 +286,17 @@ for (const pkg of integrations) {
   await build.close();
   const chunk = output.output.find((item) => item.type === "chunk");
   if (chunk === undefined) throw new Error("No chunk for " + pkg.name);
+  // @ballast/* is inlined into every integration, and a file-path import would
+  // only resolve on the machine that built it. Fail the build instead of
+  // publishing a service whose drivers cannot load (dev-29 shipped D:\a\...).
+  const leaked = [...chunk.imports, ...chunk.dynamicImports].filter(
+    (id) => isAbsoluteSpecifier(id) || id.startsWith("@ballast/"),
+  );
+  if (leaked.length > 0) {
+    throw new Error(
+      `Integration ${pkg.name} left unresolved imports: ${leaked.join(", ")}`,
+    );
+  }
   await writeFile(join(directory, "integration.mjs"), chunk.code);
   await writeFile(
     join(directory, "package.json"),

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
@@ -59,7 +59,7 @@ export const resolverPlugin = (
       if (source.startsWith("node:") || isBuiltin(source)) {
         return { id: source, external: true };
       }
-      if (source.startsWith(".") || source.startsWith("/")) return null;
+      if (source.startsWith(".") || isAbsolute(source)) return null;
       // Node's require conditions pick the server builds. Artifact pages are
       // browser code, so resolve Solid's browser entries explicitly.
       if (browser) {
