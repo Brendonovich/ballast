@@ -1057,6 +1057,7 @@ export const checkText = (
           ":" +
           diagnostic.column +
           " " +
+          (diagnostic.severity === "warning" ? "warning " : "") +
           diagnostic.code +
           " " +
           diagnostic.message +
