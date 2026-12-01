@@ -9,6 +9,7 @@ import { listIntegrationPackages, resolvePackageImport } from "@ballast/integrat
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import { artifactEffectDiagnostics } from "./artifact-effects.ts";
+import { workerGlobalIoDiagnostics } from "./worker-io.ts";
 import {
   GENERATED_CONFIG_NOTICE,
   parseConfigText,
@@ -23,7 +24,15 @@ export interface TypecheckDiagnostic {
   readonly message: string;
   /** Which pass reported it; older callers can ignore it. */
   readonly kind?: "worker" | "artifact" | "config";
+  /** Warnings are reported to the author but do not fail the check. */
+  readonly severity?: "warning";
 }
+
+/** Diagnostics that fail a check. A warning is advisory. */
+export const blockingDiagnostics = (
+  diagnostics: ReadonlyArray<TypecheckDiagnostic>,
+): ReadonlyArray<TypecheckDiagnostic> =>
+  diagnostics.filter((diagnostic) => diagnostic.severity !== "warning");
 
 export interface TypecheckResult {
   readonly ok: boolean;
@@ -924,13 +933,24 @@ export const typecheckProject = (
             catch: (cause) =>
               new TypecheckError(`artifact check failed to run: ${String(cause)}`),
           });
+    // Worker code must use Effect's I/O, not the Node globals it can reach.
+    const globalIoChecks =
+      entry === undefined
+        ? []
+        : yield* Effect.tryPromise({
+            try: () => workerGlobalIoDiagnostics(root, entry),
+            catch: (cause) =>
+              new TypecheckError(`worker check failed to run: ${String(cause)}`),
+          });
     const checked: TypecheckResult = {
       ok:
         result.code === 0 &&
         (artifactResult === undefined || artifactResult.code === 0) &&
-        artifactEffectChecks.length === 0,
+        artifactEffectChecks.length === 0 &&
+        blockingDiagnostics(globalIoChecks).length === 0,
       diagnostics: [
         ...workerDiagnostics,
+        ...globalIoChecks,
         ...artifactDiagnostics,
         ...artifactEffectChecks,
         ...configs.warnings,

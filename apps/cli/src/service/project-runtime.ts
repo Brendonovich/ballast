@@ -1777,6 +1777,9 @@ export const ProjectRuntimeLive = (options: ProjectRuntimeOptions) =>
                     column: diagnostic.column,
                     code: parsed.code,
                     message: parsed.message,
+                    ...("severity" in diagnostic && diagnostic.severity === "warning"
+                      ? { severity: "warning" as const }
+                      : {}),
                   }];
                 })
               : [];
@@ -1857,6 +1860,7 @@ export const ProjectRuntimeLive = (options: ProjectRuntimeOptions) =>
               column: diagnostic.column,
               code: parsed.code,
               message: parsed.message,
+              ...(diagnostic.severity === "warning" ? { severity: "warning" as const } : {}),
             };
           }),
         };

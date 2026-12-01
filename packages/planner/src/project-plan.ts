@@ -68,7 +68,7 @@ export const planProject = (
     );
     if (!checked.ok) {
       const failures = checked.diagnostics.filter(
-        (diagnostic) => diagnostic.kind !== "config",
+        (diagnostic) => diagnostic.kind !== "config" && diagnostic.severity !== "warning",
       );
       const runtimeOnly =
         failures.length > 0 &&

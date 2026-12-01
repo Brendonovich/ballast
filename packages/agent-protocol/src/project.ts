@@ -340,6 +340,8 @@ export const ProjectDiagnostic = Schema.Struct({
   column: Schema.Number,
   code: Schema.String,
   message: Schema.String,
+  /** A warning is shown but does not fail the check. */
+  severity: Schema.optionalKey(Schema.Literals(["error", "warning"])),
 });
 export type ProjectDiagnostic = typeof ProjectDiagnostic.Type;
 
