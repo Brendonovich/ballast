@@ -1,4 +1,5 @@
 import { createRequire, isBuiltin } from "node:module";
+import { isAbsolute } from "node:path";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -34,7 +35,7 @@ const nodeResolvePlugin: Plugin = {
     if (source.startsWith("node:") || isBuiltin(source)) {
       return { id: source, external: true };
     }
-    if (source.startsWith(".") || source.startsWith("/")) {
+    if (source.startsWith(".") || isAbsolute(source)) {
       return null;
     }
     if (importer !== undefined) {
