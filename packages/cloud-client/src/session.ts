@@ -92,7 +92,10 @@ export const readCloudSession = (
     const path = yield* Path.Path;
     const root = yield* dataDirOf(dataDir);
     const value = yield* readJson(cloudPairingPath(path, root));
-    return value === undefined ? undefined : decodeCloudSession(value);
+    if (value === undefined) return undefined;
+    // A stale or corrupt file is a typed failure, not a defect: callers log it
+    // and treat the machine as signed out instead of failing to start.
+    return yield* Schema.decodeUnknownEffect(CloudSessionSchema)(value);
   });
 
 export const writeCloudSession = (

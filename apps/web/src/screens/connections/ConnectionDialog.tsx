@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 import type {
+  CloudLoginSession,
   ConnectionAuth,
   ConnectionField,
   ConnectionMode,
@@ -16,6 +17,7 @@ import {
   connectionStatusTone,
   integrationName,
 } from "../../lib/format.ts";
+import { readMachineName, rememberMachineName } from "../../lib/machine-name.ts";
 import { CopyIcon, ExternalLinkIcon } from "../../ui/icons.tsx";
 import {
   Button,
@@ -67,6 +69,8 @@ export const ConnectionDialog = (props: {
   readonly onRequestAccessibility: () => void;
   readonly onClose: () => void;
   readonly onCreated?: (connection: ConnectionSummary) => void;
+  /** Present when this instance may be deleted; bound instances omit it. */
+  readonly onDelete?: (() => void) | undefined;
 }): JSX.Element => {
   const store = useAgent();
   const [createdId, setCreatedId] = createSignal<string>();
@@ -78,6 +82,9 @@ export const ConnectionDialog = (props: {
   const [drafts, setDrafts] = createSignal<Readonly<Record<string, string>>>({});
   const [auth, setAuth] = createSignal<ConnectionAuth>();
   const [error, setError] = createSignal<string>();
+  const [cloudLogin, setCloudLogin] = createSignal<CloudLoginSession>();
+  const [cloudAuthPending, setCloudAuthPending] = createSignal(false);
+  const [machineName, setMachineName] = createSignal(readMachineName());
 
   const active = (): ConnectionSummary | undefined => {
     if (props.connection !== undefined) {
@@ -211,9 +218,43 @@ export const ConnectionDialog = (props: {
     else openExternal(result.url);
   };
 
+  const cloudSignedIn = (): boolean => store.cloud()?.state === "signed-in";
+
+  /** A Twitch cloud authorization needs this machine's cloud sign-in first. */
+  const cloudAuthBlocked = (): boolean =>
+    activeIntegration() === "twitch" && mode() === "cloud" && !cloudSignedIn();
+
+  /** The code this dialog is showing while the machine waits for approval. */
+  const cloudSignInCode = (): CloudLoginSession | undefined =>
+    cloudAuthBlocked() && store.cloud()?.state === "signing-in"
+      ? cloudLogin()
+      : undefined;
+
+  const beginCloudSignIn = async (continueAuth: boolean): Promise<void> => {
+    setError(undefined);
+    if (continueAuth) setCloudAuthPending(true);
+    if (store.isPending("cloud:begin")) return;
+    // A code is already on screen and waiting for the person at the browser.
+    if (cloudLogin() !== undefined && store.cloud()?.state === "signing-in") return;
+    const machine = machineName().trim();
+    if (machine === "") {
+      setCloudAuthPending(false);
+      setError("Enter a machine name first.");
+      return;
+    }
+    rememberMachineName(machine);
+    const created = await store.beginCloudLogin(machine);
+    if (created === undefined) {
+      setCloudAuthPending(false);
+      setError(store.lastActionError() ?? "Could not start the Ballast cloud sign-in.");
+      return;
+    }
+    setCloudLogin(created);
+  };
+
   const cloudSelectionReady = (): boolean => {
     if (activeIntegration() !== "twitch" || mode() !== "cloud") return true;
-    if (store.cloud()?.state !== "signed-in") return false;
+    if (!cloudSignedIn()) return false;
     return selectedCloudAccount() !== undefined;
   };
 
@@ -339,7 +380,17 @@ export const ConnectionDialog = (props: {
       mode(),
       missing.length > 0 ? missing : undefined,
     );
-    if (result !== undefined) setAuth(result);
+    if (result === undefined) {
+      setError(store.lastActionError() ?? "Could not start the authorization.");
+      return;
+    }
+    // The cloud answers with this placeholder when the machine is not paired;
+    // lead with the sign-in instead of handing the person an instruction.
+    if (result._tag === "none" && cloudAuthBlocked()) {
+      await beginCloudSignIn(true);
+      return;
+    }
+    setAuth(result);
   };
 
   const connect = async (
@@ -375,8 +426,25 @@ export const ConnectionDialog = (props: {
     if (current === undefined) return;
     const saved = await save();
     if (!saved) return;
+    if (cloudAuthBlocked()) {
+      await beginCloudSignIn(true);
+      return;
+    }
     await startAuth(current);
   };
+
+  // Once the machine is paired, finish the authorization that was waiting on it.
+  createEffect(() => {
+    if (!cloudAuthPending() || !cloudSignedIn()) return;
+    const current = active();
+    setCloudAuthPending(false);
+    setCloudLogin(undefined);
+    if (current === undefined) return;
+    void (async () => {
+      await store.loadCloudAccounts();
+      await startAuth(current);
+    })();
+  });
 
   const finishCloudAuth = async (): Promise<void> => {
     const current = active();
@@ -449,6 +517,14 @@ export const ConnectionDialog = (props: {
 
   const isConnected = (): boolean => active()?.status === "connected";
 
+  const boundTo = (): string =>
+    (active()?.boundBy ?? [])
+      .map((ref) => {
+        const project = store.project(ref.projectId);
+        return `${project?.name ?? ref.projectId} · ${ref.slot}`;
+      })
+      .join(", ");
+
   return (
     <Dialog
       title={isNew() ? "Add connection" : activeTitle()}
@@ -478,6 +554,16 @@ export const ConnectionDialog = (props: {
             </>
           }
         >
+          <Show when={props.onDelete !== undefined}>
+            <Button
+              variant="ghost"
+              class="mr-auto text-danger hover:text-danger"
+              data-testid="delete-connection"
+              onClick={() => props.onDelete?.()}
+            >
+              Delete
+            </Button>
+          </Show>
           <Show when={approval() === undefined}>
             <Show when={isConnected()}>
               <Button
@@ -494,10 +580,20 @@ export const ConnectionDialog = (props: {
                 size="normal"
                 variant="outline"
                 data-testid="connection-auth"
-                loading={store.isPending(`connection:${active()?.id}:auth`)}
+                loading={
+                  store.isPending(`connection:${active()?.id}:auth`) ||
+                  store.isPending("cloud:begin")
+                }
+                disabled={cloudSignInCode() !== undefined}
                 onClick={() => void reauthorize()}
               >
-                {(active()?.scopes.missing.length ?? 0) > 0 ? "Re-authorize" : "Sign in"}
+                {cloudSignInCode() !== undefined
+                  ? "Waiting for sign-in…"
+                  : cloudAuthBlocked()
+                    ? "Sign in to Ballast cloud"
+                    : (active()?.scopes.missing.length ?? 0) > 0
+                      ? "Re-authorize"
+                      : "Sign in"}
               </Button>
             </Show>
             <Show when={dirty() && isConnected()}>
@@ -546,6 +642,11 @@ export const ConnectionDialog = (props: {
               <span class="text-warning">authorization required</span>
             </Show>
           </div>
+          <Show when={(active()?.boundBy.length ?? 0) > 0}>
+            <p class="text-[11px] text-faint">
+              In use by {boundTo()}; unbind it from those projects before deleting.
+            </p>
+          </Show>
         </Show>
 
         <Show when={isNew()}>
@@ -603,11 +704,67 @@ export const ConnectionDialog = (props: {
         <Show when={activeIntegration() === "twitch" && mode() === "cloud"}>
           <Field label="Cloud account">
             <Show
-              when={store.cloud()?.state === "signed-in"}
+              when={cloudSignedIn()}
               fallback={
-                <p class="text-[11px] text-warning">
-                  This machine is not signed in to the Ballast cloud. Sign in under Settings → Cloud.
-                </p>
+                <div class="rounded-md border border-edge bg-layer-2 px-2.5 py-2">
+                  <Show
+                    when={cloudSignInCode()}
+                    fallback={
+                      <>
+                        <p class="text-[11px] text-muted">
+                          Cloud accounts belong to this machine's Ballast sign-in. Sign in
+                          first, then choose an account.
+                        </p>
+                        <div class="mt-2 flex items-end gap-2">
+                          <Field label="Machine name" class="w-40">
+                            <TextInput
+                              data-testid="connection-cloud-machine-name"
+                              value={machineName()}
+                              placeholder="Studio PC"
+                              onInput={(event) => setMachineName(event.currentTarget.value)}
+                            />
+                          </Field>
+                          <Button
+                            size="small"
+                            variant="primary"
+                            data-testid="connection-cloud-sign-in"
+                            loading={store.isPending("cloud:begin")}
+                            disabled={machineName().trim() === ""}
+                            onClick={() => void beginCloudSignIn(false)}
+                          >
+                            Sign in
+                          </Button>
+                        </div>
+                        <Show when={store.cloud()?.state === "error" && store.cloud()?.error}>
+                          <p class="mt-2 text-[11px] text-danger">{store.cloud()?.error}</p>
+                        </Show>
+                      </>
+                    }
+                  >
+                    {(login) => (
+                      <div>
+                        <div class="flex items-center gap-2 text-[12px]">
+                          <span class="text-muted">Enter this code:</span>
+                          <span class="font-mono text-[14px] tracking-widest text-strong">
+                            {login().userCode}
+                          </span>
+                          <a
+                            href={login().verificationUriComplete ?? login().verificationUri}
+                            target="_blank"
+                            rel="noreferrer"
+                            class="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
+                          >
+                            Open page <ExternalLinkIcon size={11} />
+                          </a>
+                        </div>
+                        <p class="mt-1 text-[11px] text-muted">
+                          Sign in with Anomaly and approve this machine. The accounts appear
+                          here when it finishes.
+                        </p>
+                      </div>
+                    )}
+                  </Show>
+                </div>
               }
             >
               <div class="space-y-1.5">
@@ -812,7 +969,13 @@ export const ConnectionDialog = (props: {
           )}
         </Show>
 
-        <Show when={active()?.lastError && approval() === undefined}>
+        <Show
+          when={
+            active()?.lastError &&
+            approval() === undefined &&
+            cloudSignInCode() === undefined
+          }
+        >
           <p class="rounded bg-[var(--v2-state-bg-danger)] px-2 py-1.5 text-[11px] text-danger">
             {active()?.lastError}
           </p>

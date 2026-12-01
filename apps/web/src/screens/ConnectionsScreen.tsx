@@ -7,19 +7,16 @@ import { useAccessibilityPermission } from "../permissions.ts";
 import { clearConnectionFocus, flash, pendingConnectionFocus } from "../lib/project-intent.ts";
 import { ConnectionDialog } from "./connections/ConnectionDialog.tsx";
 import {
-  connectionNeedsAttention,
   connectionStatusLabel,
   connectionStatusTone,
   integrationName,
 } from "../lib/format.ts";
-import { TrashIcon } from "../ui/icons.tsx";
+import { ChevronDownIcon } from "../ui/icons.tsx";
 import {
   Button,
   ConfirmDialog,
   EmptyState,
-  IconButton,
   PageHeader,
-  Status,
   StatusDot,
   cx,
 } from "../ui/primitives.tsx";
@@ -79,9 +76,56 @@ const detailOf = (connection: ConnectionSummary, approval: ApprovalView | undefi
   if (approval?.kind === "accessibility") return "Needs Accessibility permission";
   if (approval !== undefined) return approval.message;
   if (connection.integration === "keyboard") return connection.lastError ?? "";
-  if (connection.lastError !== undefined) return connection.lastError;
-  if (connection.detail !== undefined) return connection.detail;
-  return "";
+  return connection.lastError ?? connection.detail ?? "";
+};
+
+/** One instance: status, name, account and drill-in. Clicking opens its dialog. */
+const ConnectionRow = (props: {
+  readonly connection: ConnectionSummary;
+  readonly hasBridge: boolean;
+  readonly permission: PermissionStatus | undefined;
+  readonly onOpen: () => void;
+}): JSX.Element => {
+  const approval = (): ApprovalView | undefined =>
+    approvalFor(props.connection, props.hasBridge, props.permission);
+  const statusLabel = (): string => {
+    if (approval()?.kind === "accessibility") return "Needs permission";
+    if (approval()?.kind === "vtuber-studio") return "Waiting for approval";
+    return connectionStatusLabel(props.connection.status);
+  };
+  const statusTone = (): ReturnType<typeof connectionStatusTone> => {
+    if (approval()?.kind === "accessibility") return "warning";
+    if (approval()?.kind === "vtuber-studio") return "warning";
+    return connectionStatusTone(props.connection.status);
+  };
+  const statusClass = (): string => {
+    const tone = statusTone();
+    if (tone === "danger") return "text-danger";
+    if (tone === "warning") return "text-warning";
+    return "text-muted";
+  };
+
+  return (
+    <button
+      type="button"
+      data-testid="connection-row"
+      data-connection-id={props.connection.id}
+      data-approval={approval()?.kind}
+      title={detailOf(props.connection, approval()) || undefined}
+      class="flex min-h-12 w-full items-center gap-3 border-b border-edge px-3 text-left transition-colors last:border-b-0 hover:bg-hover"
+      onClick={props.onOpen}
+    >
+      <StatusDot tone={statusTone()} pulse={props.connection.status === "connecting"} />
+      <span class="min-w-0 flex-1 truncate text-[13px] text-body">{props.connection.label}</span>
+      <Show when={accountLabel(props.connection)}>
+        {(account) => (
+          <span class="shrink-0 truncate text-[11px] text-faint">{account()}</span>
+        )}
+      </Show>
+      <span class={cx("shrink-0 text-[12px]", statusClass())}>{statusLabel()}</span>
+      <ChevronDownIcon size={12} class="shrink-0 -rotate-90 text-faint" />
+    </button>
+  );
 };
 
 export const ConnectionsScreen = (): JSX.Element => {
@@ -121,25 +165,10 @@ export const ConnectionsScreen = (): JSX.Element => {
       .map(([integration, connections]) => ({
         integration,
         title: connections[0]?.title ?? integrationName(integration),
-        connections: connections
-          .slice()
-          .sort((left, right) => left.label.localeCompare(right.label)),
+        connections: connections.slice().sort((left, right) => left.label.localeCompare(right.label)),
       }))
       .sort((left, right) => left.title.localeCompare(right.title));
   });
-
-  const usedBy = (connection: ConnectionSummary): string =>
-    connection.boundBy
-      .map((ref) => {
-        const project = store.project(ref.projectId);
-        return `${project?.name ?? ref.projectId} · ${ref.slot}`;
-      })
-      .join(", ");
-
-  const blocked = (connection: ConnectionSummary): boolean => {
-    const approval = approvalFor(connection, permission.hasBridge, permission.status());
-    return approval?.kind === "accessibility" && approval.status !== "granted";
-  };
 
   const remove = async (): Promise<void> => {
     const connection = deleting();
@@ -148,11 +177,14 @@ export const ConnectionsScreen = (): JSX.Element => {
     if (deleted) setDeletingId(undefined);
   };
 
+  const open = (connection: ConnectionSummary): void => {
+    setEditingId(connection.id);
+  };
+
   return (
     <div>
       <PageHeader
         title="Connections"
-        description="Service-level instances. Projects bind their requirement slots to them."
         actions={
           <Button
             variant="primary"
@@ -178,110 +210,25 @@ export const ConnectionsScreen = (): JSX.Element => {
           />
         }
       >
-        <div class="mt-6 space-y-5">
+        <div class="mt-6 space-y-4">
           <For each={groups()}>
             {(group) => (
               <section data-testid="connection-group" data-integration={group.integration}>
-                <div class="flex items-baseline justify-between border-b border-edge pb-1">
+                <div class="px-1 pb-2.5">
                   <h2 class="text-[12px] font-medium text-body">{group.title}</h2>
-                  <span class="text-[10px] text-faint">
-                    {group.connections.length === 1
-                      ? "1 instance"
-                      : `${group.connections.length} instances`}
-                  </span>
                 </div>
-                <For each={group.connections}>
-                  {(connection) => {
-                    const approval = (): ApprovalView | undefined =>
-                      approvalFor(connection, permission.hasBridge, permission.status());
-                    const statusLabel = (): string => {
-                      if (blocked(connection)) return "Needs permission";
-                      if (approval()?.kind === "vtuber-studio") return "Waiting for approval";
-                      return connectionStatusLabel(connection.status);
-                    };
-                    const statusTone = (): ReturnType<typeof connectionStatusTone> => {
-                      if (blocked(connection)) return "warning";
-                      if (approval()?.kind === "vtuber-studio") return "warning";
-                      return connectionStatusTone(connection.status);
-                    };
-                    const bound = (): boolean => connection.boundBy.length > 0;
-                    return (
-                      <div
-                        data-testid="connection-row"
-                        data-connection-id={connection.id}
-                        data-approval={approval()?.kind}
-                        class="flex min-h-14 items-center gap-3 border-b border-edge py-2"
-                      >
-                        <StatusDot
-                          tone={statusTone()}
-                          pulse={connection.status === "connecting"}
-                          class="ml-1"
-                        />
-                        <div class="min-w-0 flex-1">
-                          <p class="flex items-baseline gap-2 text-[13px] font-medium text-strong">
-                            <span class="truncate">{connection.label}</span>
-                            <Show when={accountLabel(connection)}>
-                              {(account) => (
-                                <span class="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal text-faint">
-                                  <Show when={connection.account?.avatarUrl}>
-                                    {(url) => (
-                                      <img
-                                        src={url()}
-                                        alt=""
-                                        class="size-3.5 rounded-full object-cover"
-                                      />
-                                    )}
-                                  </Show>
-                                  <span class="truncate">{account()}</span>
-                                </span>
-                              )}
-                            </Show>
-                          </p>
-                          <p
-                            class={cx(
-                              "truncate text-[11px]",
-                              connection.lastError !== undefined && approval() === undefined
-                                ? "text-danger"
-                                : "text-muted",
-                            )}
-                          >
-                            {detailOf(connection, approval())}
-                          </p>
-                          <Show when={connection.boundBy.length > 0}>
-                            <p class="truncate text-[10px] text-faint">
-                              Bound to {usedBy(connection)}; unbind before deleting.
-                            </p>
-                          </Show>
-                        </div>
-                        <Status tone={statusTone()}>{statusLabel()}</Status>
-                        <IconButton
-                          label={
-                            bound()
-                              ? "Unbind this connection from its projects before deleting"
-                              : `Delete ${connection.label}`
-                          }
-                          disabled={bound()}
-                          onClick={() => setDeletingId(connection.id)}
-                        >
-                          <TrashIcon size={13} />
-                        </IconButton>
-                        <Button
-                          size="small"
-                          variant={
-                            connectionNeedsAttention(connection) ||
-                            approval() !== undefined ||
-                            blocked(connection)
-                              ? "neutral"
-                              : "outline"
-                          }
-                          onClick={() => setEditingId(connection.id)}
-                        >
-                          {approval() === undefined ? "Manage" : "Review"}
-                        </Button>
-                      </div>
-                    );
-                  }}
-                </For>
+                <div class="overflow-hidden rounded-lg border border-edge-strong bg-layer">
+                  <For each={group.connections}>
+                    {(connection) => (
+                      <ConnectionRow
+                        connection={connection}
+                        hasBridge={permission.hasBridge}
+                        permission={permission.status()}
+                        onOpen={() => open(connection)}
+                      />
+                    )}
+                  </For>
+                </div>
               </section>
             )}
           </For>
@@ -308,6 +255,14 @@ export const ConnectionsScreen = (): JSX.Element => {
             hasBridge={permission.hasBridge}
             onRequestAccessibility={() => void permission.request()}
             onClose={() => setEditingId(undefined)}
+            onDelete={
+              connection().boundBy.length === 0
+                ? () => {
+                    setEditingId(undefined);
+                    setDeletingId(connection().id);
+                  }
+                : undefined
+            }
           />
         )}
       </Show>

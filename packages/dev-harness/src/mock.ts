@@ -704,7 +704,7 @@ const twitchConnection = (catalog: ReadonlyArray<ConnectionIntegration>, input: 
   return {
     id: `twitch/${input.slot}`,
     integration: "twitch",
-    title: "Twitch",
+    title: "Twitch Account",
     label: input.label,
     location: "either",
     mode: input.mode,

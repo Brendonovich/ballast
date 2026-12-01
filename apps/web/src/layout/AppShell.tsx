@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import type { RouteSectionProps } from "@solidjs/router";
@@ -7,15 +7,19 @@ import { getDesktopBridge } from "../bridge.ts";
 import type { HomeRoute } from "../bridge.ts";
 import { useAgent } from "../state/context.tsx";
 import { connectionNeedsAttention } from "../lib/format.ts";
-import { issueTarget } from "../lib/project-health.ts";
+import { canRestart, issueTarget, projectAction } from "../lib/project-health.ts";
 import { focusConnection, requestProjectIntent } from "../lib/project-intent.ts";
-import type { ProjectIssue } from "@ballast/agent-protocol";
+import type { ProjectIssue, ProjectStatus } from "@ballast/agent-protocol";
 import { ProjectStatusButton } from "./IssuesPopover.tsx";
 import { TRAFFIC_LIGHT_INSET, insetTitleBar } from "../lib/titlebar.ts";
-import { ConnectionsIcon, PanelLeftIcon, ProjectsIcon, SettingsIcon } from "../ui/icons.tsx";
+import { ConnectionsIcon, PanelLeftIcon, PanelRightIcon, ProjectsIcon, SettingsIcon } from "../ui/icons.tsx";
 import { isSidebarShortcut } from "../lib/sidebar-layout.ts";
 import { leftSidebarHidden, toggleLeftSidebar } from "../state/left-sidebar.ts";
 import { projectMode, setProjectMode } from "../state/project-mode.ts";
+import {
+  projectSidebarCollapsed,
+  toggleProjectSidebar,
+} from "../state/project-sidebar.ts";
 import {
   artifactFromPath,
   projectIdFromPath,
@@ -32,7 +36,9 @@ import { ONBOARDING_PATH } from "../lib/onboarding.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.tsx";
 import { ProjectModeTabs } from "./ProjectModeTabs.tsx";
 import type { ProjectTab } from "./ProjectModeTabs.tsx";
-import { TopBarEndContext, TopBarSlotContext } from "./top-bar-slot.tsx";
+import { RunButton } from "../screens/project/RunButton.tsx";
+import { ShareButton } from "../screens/project/ShareButton.tsx";
+import { OpenInButton } from "../screens/project/OpenInButton.tsx";
 
 interface NavItem {
   readonly route: HomeRoute;
@@ -76,8 +82,6 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
   const navigate = useNavigate();
   const bridge = getDesktopBridge();
   const inset = insetTitleBar();
-  const [actionSlot, setActionSlot] = createSignal<HTMLElement>();
-  const [endSlot, setEndSlot] = createSignal<HTMLElement>();
   const [creating, setCreating] = createSignal(false);
   const [connectingAgent, setConnectingAgent] = createSignal(false);
 
@@ -101,6 +105,11 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
     const id = projectId();
     return id !== undefined && projectMode(id) === "view";
   };
+  /** The project this window shows; its status drives the run control. */
+  const currentProject = createMemo(() => {
+    const id = projectId();
+    return id === undefined ? undefined : store.project(id);
+  });
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const shortcutLabel = mac ? "⌘B" : "Ctrl+B";
   /** The sidebar toggle stays in place, disabled where the sidebar cannot show. */
@@ -237,14 +246,168 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
 
   // The project window's bar sits on the window background with no rule
   // under it; the panes below are raised surfaces (as in OpenCode's desktop app).
+  // Its three columns are the project with its issues and Start/Stop, the mode
+  // tabs, and Share with the sidebar toggle; equal side columns keep the tabs
+  // centred with the run controls against their left edge.
   const barClass = (variant: "project" | "artifact"): string =>
     cx(
-      "relative flex h-[34px] shrink-0 items-center gap-2 bg-rail pt-1.5 pr-2",
-      variant === "artifact" && "border-b border-edge",
+      "relative h-[34px] shrink-0 items-center gap-2 bg-rail pt-1.5 pr-2",
+      variant === "artifact"
+        ? "flex border-b border-edge"
+        : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]",
       inset ? "titlebar-drag" : "pl-2",
     );
   const barStyle = (): JSX.CSSProperties | undefined =>
     inset ? { "padding-left": `${TRAFFIC_LIGHT_INSET}px` } : undefined;
+
+  // The bar is assembled from these parts; every view shows all of them, so
+  // only their availability changes from view to view.
+  const sidebarToggle = (): JSX.Element => (
+    <button
+      type="button"
+      data-testid="toggle-left-sidebar"
+      aria-label={leftSidebarHidden() ? "Show sidebar" : "Hide sidebar"}
+      aria-pressed={!leftSidebarHidden()}
+      aria-keyshortcuts={mac ? "Meta+B" : "Control+B"}
+      title={
+        sidebarDisabled()
+          ? "The sidebar is available in Develop"
+          : `${leftSidebarHidden() ? "Show sidebar" : "Hide sidebar"} (${shortcutLabel})`
+      }
+      disabled={sidebarDisabled()}
+      class="grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors enabled:hover:bg-hover enabled:hover:text-body disabled:opacity-40"
+      onClick={toggleLeftSidebar}
+    >
+      <PanelLeftIcon size={15} />
+    </button>
+  );
+
+  const switcher = (): JSX.Element => (
+    <ProjectSwitcher
+      projectId={projectId() ?? ""}
+      onAllProjects={() => openHome("projects")}
+      onNewProject={() => setCreating(true)}
+      onConnectAgent={() => setConnectingAgent(true)}
+    />
+  );
+
+  /** The status word or issue count; nothing while the project runs cleanly. */
+  const status = (): JSX.Element => (
+    <Show when={currentProject()}>
+      {(project) => <ProjectStatusButton project={project()} onSelect={openIssue} />}
+    </Show>
+  );
+
+  const modes = (): JSX.Element => (
+    <ProjectModeTabs
+      selected={selectedTab()}
+      attention={attention()}
+      onSelect={selectTab}
+    />
+  );
+
+  /**
+   * Start/Stop acts on the project from every view. Set up… needs the project
+   * workspace, so it asks for it and switches back to the project view.
+   */
+  const runProject = (): void => {
+    const id = projectId();
+    const summary = currentProject();
+    if (id === undefined || summary === undefined) return;
+    switch (projectAction(summary.status)) {
+      case "stop":
+        void store.stopProject(id);
+        return;
+      case "start":
+        void store.startProject(id);
+        return;
+      case "set-up":
+        requestProjectIntent(id, { kind: "set-up" });
+        if (section() !== undefined) navigate(projectPath(id));
+        return;
+    }
+  };
+
+  const runControl = (): JSX.Element => {
+    const id = projectId() ?? "";
+    const projectStatus = (): ProjectStatus => currentProject()?.status ?? "stopped";
+    return (
+      <RunButton
+        action={projectAction(projectStatus())}
+        canRestart={canRestart(projectStatus())}
+        loading={store.isPending(`project:${id}:start`) || store.isPending(`project:${id}:stop`)}
+        restarting={store.isPending(`project:${id}:restart`)}
+        disabled={currentProject() === undefined}
+        onAction={runProject}
+        onRestart={() => void store.restartProject(id)}
+      />
+    );
+  };
+
+  /** Share acts on the project, so it stays available in every view. */
+  const shareControl = (): JSX.Element => <ShareButton project={currentProject()} />;
+
+  /** Open writes to the project folder, so View mode keeps it dimmed. */
+  const openControl = (): JSX.Element => (
+    <OpenInButton
+      projectId={projectId() ?? ""}
+      projectName={currentProject()?.name ?? ""}
+      disabled={viewMode() || currentProject() === undefined}
+      disabledTitle={
+        viewMode()
+          ? "Open is available in Develop"
+          : "Open is available once the project has loaded"
+      }
+    />
+  );
+
+  /** The project sidebar only exists in Develop, so every other view dims it. */
+  const projectSidebarToggle = (): JSX.Element => (
+    <button
+      type="button"
+      data-testid="toggle-project-sidebar"
+      aria-label={projectSidebarCollapsed() ? "Show project sidebar" : "Hide project sidebar"}
+      aria-expanded={!projectSidebarCollapsed()}
+      title={
+        sidebarDisabled()
+          ? "The project sidebar is available in Develop"
+          : projectSidebarCollapsed()
+            ? "Show project sidebar"
+            : "Hide project sidebar"
+      }
+      disabled={sidebarDisabled()}
+      class="grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors enabled:hover:bg-hover enabled:hover:text-body disabled:opacity-40"
+      onClick={toggleProjectSidebar}
+    >
+      <PanelRightIcon size={15} />
+    </button>
+  );
+
+  /**
+   * Issues and Start/Stop sit against the tabs' left edge, Share against their
+   * right; Open and the project sidebar toggle hold the far end of the bar.
+   * Every control stays in place in every view; only its availability changes.
+   */
+  const projectBar = (): JSX.Element => (
+    <header data-testid="top-bar" data-variant="project" class={barClass("project")} style={barStyle()}>
+      <div class="flex min-w-0 items-center gap-1">
+        {sidebarToggle()}
+        {switcher()}
+        <span class="min-w-1 flex-1" />
+        {status()}
+        {runControl()}
+      </div>
+      <div data-testid="top-bar-center" class="flex items-center justify-center">
+        {modes()}
+      </div>
+      <div class="flex min-w-0 items-center gap-1">
+        {shareControl()}
+        <span class="min-w-1 flex-1" />
+        {openControl()}
+        {projectSidebarToggle()}
+      </div>
+    </header>
+  );
 
   const content = (): JSX.Element => (
     <Show
@@ -383,57 +546,11 @@ export const AppShell = (props: RouteSectionProps): JSX.Element => {
               </header>
             }
           >
-            <header data-testid="top-bar" data-variant="project" class={barClass("project")} style={barStyle()}>
-              <button
-                type="button"
-                data-testid="toggle-left-sidebar"
-                aria-label={leftSidebarHidden() ? "Show sidebar" : "Hide sidebar"}
-                aria-pressed={!leftSidebarHidden()}
-                aria-keyshortcuts={mac ? "Meta+B" : "Control+B"}
-                title={
-                  sidebarDisabled()
-                    ? "The sidebar is available in Develop"
-                    : `${leftSidebarHidden() ? "Show sidebar" : "Hide sidebar"} (${shortcutLabel})`
-                }
-                disabled={sidebarDisabled()}
-                class="grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors enabled:hover:bg-hover enabled:hover:text-body disabled:opacity-40"
-                onClick={toggleLeftSidebar}
-              >
-                <PanelLeftIcon size={15} />
-              </button>
-              <div class="flex min-w-0 items-center gap-1">
-                <ProjectSwitcher
-                  projectId={projectId() ?? ""}
-                  onAllProjects={() => openHome("projects")}
-                  onNewProject={() => setCreating(true)}
-                  onConnectAgent={() => setConnectingAgent(true)}
-                />
-                <Show when={store.project(projectId() ?? "")}>
-                  {(project) => <ProjectStatusButton project={project()} onSelect={openIssue} />}
-                </Show>
-              </div>
-              <span class="min-w-0 flex-1" />
-              <div
-                data-testid="top-bar-center"
-                class="absolute inset-y-0 left-1/2 flex -translate-x-1/2 items-center pt-1.5"
-              >
-                <ProjectModeTabs
-                  selected={selectedTab()}
-                  attention={attention()}
-                  onSelect={selectTab}
-                />
-              </div>
-              <div ref={setActionSlot} data-testid="top-bar-actions" class="flex shrink-0 items-center" />
-              <div ref={setEndSlot} data-testid="top-bar-end" class="flex shrink-0 items-center" />
-            </header>
+            {projectBar()}
           </Show>
           {reconnectBanner()}
           <main class="min-h-0 flex-1 overflow-hidden">
-            <TopBarSlotContext.Provider value={actionSlot}>
-              <TopBarEndContext.Provider value={endSlot}>
-                <div class="h-full min-h-0">{content()}</div>
-              </TopBarEndContext.Provider>
-            </TopBarSlotContext.Provider>
+            <div class="h-full min-h-0">{content()}</div>
           </main>
         </div>
       </Show>

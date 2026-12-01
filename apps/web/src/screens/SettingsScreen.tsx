@@ -20,6 +20,7 @@ import {
 } from "../ui/primitives.tsx";
 import { toast } from "../ui/toast.tsx";
 import { SharingDetails } from "./settings/SharingSection.tsx";
+import { readMachineName, rememberMachineName } from "../lib/machine-name.ts";
 import { setThemeSetting, themeSetting } from "../ui/theme.ts";
 import type { ThemeSetting } from "../ui/theme.ts";
 
@@ -28,25 +29,6 @@ const themeOptions: ReadonlyArray<{ readonly value: ThemeSetting; readonly label
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
-
-const machineNameKey = "ballast.machineName";
-
-const readMachineName = (): string => {
-  if (typeof window === "undefined") return "Studio PC";
-  try {
-    return window.localStorage.getItem(machineNameKey) ?? "Studio PC";
-  } catch {
-    return "Studio PC";
-  }
-};
-
-const rememberMachineName = (value: string): void => {
-  try {
-    window.localStorage.setItem(machineNameKey, value);
-  } catch {
-    // Non-critical.
-  }
-};
 
 const rowClass =
   "flex min-h-11 w-full items-center gap-3 border-b border-edge px-2 text-left last:border-b-0";

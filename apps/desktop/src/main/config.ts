@@ -83,7 +83,7 @@ export function resolveConfig(input: ConfigInput): DesktopConfig {
     envValue(env, "BALLAST_SERVICE_BUILD_DIR") ??
       (input.isPackaged
         ? p.join(input.resourcesPath, "service")
-        : p.join(input.appPath, "..", "agent", "dist-service")),
+        : p.join(input.appPath, "..", "cli", "dist-service")),
   );
 
   return {

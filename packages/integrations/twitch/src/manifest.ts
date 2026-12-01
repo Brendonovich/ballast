@@ -31,7 +31,7 @@ export const connectionIntegrations = (
 ): ReadonlyArray<ConnectionIntegration> => [
   {
     integration: "twitch",
-    title: "Twitch",
+    title: "Twitch Account",
     location: "either",
     modes: ["auto", "local-app", "cloud"],
     requiresAuth: true,

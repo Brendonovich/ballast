@@ -18,7 +18,9 @@ type ShareState = "none" | "shared" | "subscribed" | "update";
  * its popover holds everything about it: share and deploy a project from
  * this machine, or check for and apply updates to a subscribed copy.
  */
-export const ShareButton = (props: { readonly project: ProjectSummary }): JSX.Element => {
+export const ShareButton = (props: {
+  readonly project: ProjectSummary | undefined;
+}): JSX.Element => {
   const store = useAgent();
   const signIn = useShareSignIn();
   const [open, setOpen] = createSignal(false);
@@ -31,8 +33,8 @@ export const ShareButton = (props: { readonly project: ProjectSummary }): JSX.El
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(copiedTimer));
 
-  const id = (): string => props.project.id;
-  const share = () => props.project.share;
+  const id = (): string => props.project?.id ?? "";
+  const share = () => props.project?.share;
   const shared = () => {
     const value = share();
     return value?._tag === "shared" ? value : undefined;
@@ -55,6 +57,7 @@ export const ShareButton = (props: { readonly project: ProjectSummary }): JSX.El
   const applying = (): boolean => store.isPending(`project:${id()}:update`);
 
   const toggle = (): void => {
+    if (props.project === undefined) return;
     const next = !open();
     setOpen(next);
     if (!next) return;
@@ -146,8 +149,13 @@ export const ShareButton = (props: { readonly project: ProjectSummary }): JSX.El
         data-share-state={state()}
         aria-haspopup="dialog"
         aria-expanded={open()}
+        disabled={props.project === undefined}
         title={
-          state() === "update" ? "An update to this shared project is available" : "Sharing"
+          props.project === undefined
+            ? "Sharing is available once the project has loaded"
+            : state() === "update"
+              ? "An update to this shared project is available"
+              : "Sharing"
         }
         loading={sharing() || checking() || applying()}
         icon={

@@ -12,6 +12,7 @@ export const RunButton = (props: {
   readonly canRestart: boolean;
   readonly loading: boolean;
   readonly restarting: boolean;
+  readonly disabled?: boolean;
   readonly onAction: () => void;
   readonly onRestart: () => void;
 }): JSX.Element => {
@@ -38,7 +39,7 @@ export const RunButton = (props: {
     });
   });
 
-  const split = (): boolean => props.canRestart;
+  const split = (): boolean => props.canRestart && props.disabled !== true;
 
   return (
     <div ref={root} class="relative flex items-center">
@@ -49,6 +50,7 @@ export const RunButton = (props: {
         data-testid="toggle-project"
         data-action={props.action}
         loading={props.loading || props.restarting}
+        disabled={props.disabled === true}
         icon={
           props.action === "stop" ? (
             <StopIcon size={12} />
@@ -67,7 +69,7 @@ export const RunButton = (props: {
           aria-label="More run options"
           aria-haspopup="true"
           aria-expanded={open()}
-          disabled={props.loading || props.restarting}
+          disabled={props.disabled === true || props.loading || props.restarting}
           class={cx(
             "inline-flex h-7 w-6 items-center justify-center rounded-r-md border border-l-0 border-edge-strong text-muted transition-colors hover:bg-hover hover:text-body disabled:pointer-events-none disabled:opacity-45",
             open() && "bg-hover",

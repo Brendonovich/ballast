@@ -63,6 +63,8 @@ export const OpenInButton = (props: {
   readonly projectId: string;
   readonly projectName: string;
   readonly disabled?: boolean;
+  /** Why Open is dimmed; View mode is the default reason. */
+  readonly disabledTitle?: string;
 }): JSX.Element => {
   const store = useAgent();
   const [openers, setOpeners] = createSignal<ProjectOpeners>();
@@ -115,6 +117,8 @@ export const OpenInButton = (props: {
     );
     return configuredApp ?? agentClis()[0] ?? choices[0];
   });
+
+  const disabledTitle = (): string => props.disabledTitle ?? "Open is available in Develop";
 
   const primaryTitle = (): string => {
     const choice = primary();
@@ -196,7 +200,7 @@ export const OpenInButton = (props: {
         variant="outline"
         class="h-7 rounded-r-none"
         data-testid="open-in-primary"
-        title={props.disabled === true ? "Open is available in Develop" : primaryTitle()}
+        title={props.disabled === true ? disabledTitle() : primaryTitle()}
         disabled={props.disabled === true || primary() === undefined}
         loading={store.isPending(`project:${props.projectId}:open`)}
         icon={<Show when={primary()}>{(choice) => <ChoiceIcon choice={choice()} size={12} />}</Show>}
@@ -213,7 +217,7 @@ export const OpenInButton = (props: {
         aria-label="Open in…"
         aria-haspopup="menu"
         aria-expanded={open()}
-        title={props.disabled === true ? "Open is available in Develop" : undefined}
+        title={props.disabled === true ? disabledTitle() : undefined}
         disabled={props.disabled === true}
         class={cx(
           "inline-flex h-7 w-6 items-center justify-center rounded-r-md border border-l-0 border-edge-strong text-muted transition-colors hover:bg-hover hover:text-body disabled:opacity-40 disabled:hover:bg-transparent",

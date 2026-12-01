@@ -23,11 +23,7 @@ import { useAgent } from "../state/context.tsx";
 import { getDesktopBridge } from "../bridge.ts";
 import { useAccessibilityPermission } from "../permissions.ts";
 import { blockingRequirements, integrationName } from "../lib/format.ts";
-import {
-  canRestart,
-  projectAction,
-  sourceMarkers,
-} from "../lib/project-health.ts";
+import { sourceMarkers } from "../lib/project-health.ts";
 import type { IssueTarget } from "../lib/project-health.ts";
 import { flash, pendingProjectIntent, takeProjectIntent } from "../lib/project-intent.ts";
 import type { ProjectIntent } from "../lib/project-intent.ts";
@@ -43,12 +39,7 @@ import {
   tabsStorageKey,
 } from "../lib/project-tabs.ts";
 import type { ProjectTab, TabsState } from "../lib/project-tabs.ts";
-import {
-  AlertIcon,
-  MaximizeIcon,
-  MinimizeIcon,
-  PanelRightIcon,
-} from "../ui/icons.tsx";
+import { AlertIcon, MaximizeIcon, MinimizeIcon } from "../ui/icons.tsx";
 import {
   Button,
   ConfirmDialog,
@@ -59,16 +50,12 @@ import {
   surface,
 } from "../ui/primitives.tsx";
 import { LogsPanel } from "./project/LogsPanel.tsx";
-import { TopBarActions, TopBarEnd } from "../layout/top-bar-slot.tsx";
 import { ProjectSidebar } from "./project/ProjectSidebar.tsx";
 import { FileView } from "./project/FileView.tsx";
 import type { SourceJump } from "./project/FileView.tsx";
 import { ProjectNavigator } from "./project/ProjectNavigator.tsx";
 import { TabStrip } from "./project/TabStrip.tsx";
 import { TopicEventsView } from "./project/TopicEventsView.tsx";
-import { ShareButton } from "./project/ShareButton.tsx";
-import { RunButton } from "./project/RunButton.tsx";
-import { OpenInButton } from "./project/OpenInButton.tsx";
 import { buildOutline } from "../lib/outline.ts";
 import type { OutlineItem } from "../lib/outline.ts";
 import {
@@ -80,12 +67,16 @@ import {
 import type { LogsLayout } from "../lib/logs-layout.ts";
 import { leftSidebarHidden } from "../state/left-sidebar.ts";
 import { projectMode } from "../state/project-mode.ts";
+import {
+  projectSidebarCollapsed,
+  setProjectSidebarCollapsed,
+  toggleProjectSidebar,
+} from "../state/project-sidebar.ts";
 import type { ProjectMode } from "../lib/project-mode.ts";
 import { ConnectionDialog } from "./connections/ConnectionDialog.tsx";
 import { ArtifactList } from "./project/ArtifactList.tsx";
 import { ArtifactActions, ArtifactPanel } from "./project/ArtifactPanel.tsx";
 
-const SIDEBAR_KEY = "ballast.projectSidebarCollapsed";
 /** The tab strip's height, which is all the tab area keeps while logs are maximized. */
 const STRIP_HEIGHT = 40;
 
@@ -129,23 +120,6 @@ const writeTabs = (projectId: string, state: TabsState): void => {
   }
 };
 
-const readSidebar = (): boolean => {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(SIDEBAR_KEY) === "true";
-  } catch {
-    return false;
-  }
-};
-
-const writeSidebar = (collapsed: boolean): void => {
-  try {
-    window.localStorage.setItem(SIDEBAR_KEY, String(collapsed));
-  } catch {
-    // Non-critical.
-  }
-};
-
 const fileName = (path: string): string => path.split("/").at(-1) ?? path;
 
 export const ProjectScreen = (props: { readonly projectId: string }): JSX.Element => {
@@ -165,7 +139,6 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
     const project = summary();
     return project === undefined ? "stopped" : project.status;
   });
-  const action = createMemo(() => projectAction(status()));
   const workerRunning = (): boolean => status() === "running";
   /** Gutter markers for a change that did not apply. Summary issues are canonical. */
   const markers = createMemo(() => sourceMarkers(summary()?.issues ?? []));
@@ -177,7 +150,6 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
   const [logsCollapsed, setLogsCollapsed] = createSignal(initialLogs.collapsed);
   const saveLogsLayout = (): void =>
     writeLogsLayout(projectId(), { collapsed: logsCollapsed(), split: split() });
-  const [sidebarCollapsed, setSidebarCollapsed] = createSignal(readSidebar());
   const [maximized, setMaximized] = createSignal<"tabs" | "logs">();
   const [selectedUnit, setSelectedUnit] = createSignal<UnitSummary>();
   const [jump, setJump] = createSignal<SourceJump>();
@@ -384,10 +356,7 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
     document.addEventListener("keydown", onKeyDown);
     const media = window.matchMedia("(max-width: 1200px)");
     const collapse = (): void => {
-      if (media.matches && !sidebarCollapsed()) {
-        setSidebarCollapsed(true);
-        writeSidebar(true);
-      }
+      if (media.matches && !projectSidebarCollapsed()) setProjectSidebarCollapsed(true);
     };
     collapse();
     media.addEventListener("change", collapse);
@@ -397,16 +366,9 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
     });
   });
 
-  const toggleSidebar = (): void => {
-    const next = !sidebarCollapsed();
-    setSidebarCollapsed(next);
-    writeSidebar(next);
-  };
-
   const openSidebar = (): void => {
-    if (!sidebarCollapsed()) return;
-    setSidebarCollapsed(false);
-    writeSidebar(false);
+    if (!projectSidebarCollapsed()) return;
+    setProjectSidebarCollapsed(false);
   };
 
   const toggleMaximize = (pane: "tabs" | "logs"): void => {
@@ -557,19 +519,6 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
     saveLogsLayout();
   };
 
-  const start = async (): Promise<void> => {
-    await store.startProject(projectId());
-    void refreshTimers();
-  };
-
-  const stop = async (): Promise<void> => {
-    await store.stopProject(projectId());
-  };
-
-  const restart = async (): Promise<void> => {
-    await store.restartProject(projectId());
-  };
-
   /**
    * The requirement row for a slot, matched by integration and slot. Without
    * a slot (Set up…) the first unbound requirement is shown.
@@ -671,20 +620,6 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
     if (intent !== undefined) untrack(() => runIntent(intent));
   });
 
-  const runAction = (): void => {
-    switch (action()) {
-      case "stop":
-        void stop();
-        return;
-      case "start":
-        void start();
-        return;
-      case "set-up":
-        setUp();
-        return;
-    }
-  };
-
   const bindRequirement = async (
     requirement: ProjectRequirement,
     instanceId: string | null,
@@ -775,39 +710,6 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
         <div class="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2" data-testid="project-workspace">
           {/* The top bar's switcher shows the name; keep a heading for assistive tech. */}
           <h1 class="sr-only">{project().name}</h1>
-          <TopBarActions>
-            <ShareButton project={project()} />
-            <OpenInButton
-              projectId={projectId()}
-              projectName={project().name}
-              disabled={viewOnly()}
-            />
-            <RunButton
-              action={action()}
-              canRestart={canRestart(status())}
-              loading={
-                store.isPending(`project:${projectId()}:start`) ||
-                store.isPending(`project:${projectId()}:stop`)
-              }
-              restarting={store.isPending(`project:${projectId()}:restart`)}
-              onAction={runAction}
-              onRestart={() => void restart()}
-            />
-          </TopBarActions>
-          <TopBarEnd>
-            <button
-              type="button"
-              data-testid="toggle-project-sidebar"
-              aria-label={sidebarCollapsed() ? "Show project sidebar" : "Hide project sidebar"}
-              aria-expanded={!sidebarCollapsed()}
-              title={sidebarCollapsed() ? "Show project sidebar" : "Hide project sidebar"}
-              class="grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-body"
-              onClick={toggleSidebar}
-            >
-              <PanelRightIcon size={15} />
-            </button>
-          </TopBarEnd>
-
           <Show when={pendingConsent()}>
             {(consent) => (
               <div
@@ -1044,14 +946,14 @@ export const ProjectScreen = (props: { readonly projectId: string }): JSX.Elemen
               </Show>
             </div>
 
-            <Show when={!artifactFullscreen() && !sidebarCollapsed() && detail()}>
+            <Show when={!artifactFullscreen() && !projectSidebarCollapsed() && detail()}>
               {(value) => (
                 <ProjectSidebar
                   detail={value()}
                   timers={timers()}
                   viewOnly={viewOnly()}
                   onRefreshTimers={() => void refreshTimers()}
-                  onCollapse={toggleSidebar}
+                  onCollapse={toggleProjectSidebar}
                   onBind={bindRequirement}
                   onAddConnection={setAddingConnection}
                 />
