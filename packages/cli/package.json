@@ -1,0 +1,16 @@
+{
+	"name": "@ballast/cli",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"bin": {
+		"ballast": "./src/cli.ts"
+	},
+	"dependencies": {
+		"@ballast/core": "workspace:*",
+		"@ballast/obs": "workspace:*",
+		"@ballast/twitch": "workspace:*",
+		"@effect/platform-node": "4.1.7",
+		"effect": "4.1.7"
+	}
+}

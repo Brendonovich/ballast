@@ -1,0 +1,7 @@
+{
+  "$schema": "./ballast.config.schema.json",
+  "main": {
+    "url": "ws://localhost:4455",
+    "password": "change-me"
+  }
+}

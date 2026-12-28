@@ -1,0 +1,38 @@
+{
+	"name": "ballast-2",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"packageManager": "pnpm@12.2.1",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"lint": "oxlint --deny-warnings",
+		"lint:fix": "oxlint --fix",
+		"test": "node --test test/*.test.ts",
+		"plan": "node packages/cli/src/cli.ts plan",
+		"preflight": "node packages/cli/src/cli.ts preflight",
+		"start": "node packages/cli/src/cli.ts run",
+		"cli": "node packages/cli/src/cli.ts",
+		"check": "node packages/cli/src/cli.ts check",
+		"schema": "node packages/cli/src/cli.ts schema"
+	},
+	"devDependencies": {
+		"@ballast/cli": "workspace:*",
+		"@ballast/core": "workspace:*",
+		"@ballast/obs": "workspace:*",
+		"@ballast/twitch": "workspace:*",
+		"@effect/platform-node": "4.1.7",
+		"@sceneify/core": "file:../sceneify/packages/core",
+		"@sceneify/sources": "file:../sceneify/packages/sources",
+		"@types/node": "24.13.3",
+		"@types/ws": "8.18.2",
+		"@typescript/native-preview": "7.0.0-dev.20260707.2",
+		"effect": "4.1.7",
+		"oxlint": "^1.98.0",
+		"typescript": "^5.9.3",
+		"ws": "8.23.3"
+	}
+}

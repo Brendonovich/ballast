@@ -1,0 +1,11 @@
+{
+	"$schema": "./ballast.config.schema.json",
+	"broadcaster": {
+		"clientId": "$TWITCH_CLIENT_ID",
+		"userId": "53168490",
+		"auth": {
+			"type": "accessToken",
+			"accessToken": "$TWITCH_ACCESS_TOKEN"
+		}
+	}
+}

@@ -1,0 +1,596 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "rules": {
+    "no-restricted-globals": [
+      "error",
+      {
+        "globals": [
+          {
+            "name": "WebSocket",
+            "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+          },
+          {
+            "name": "fetch",
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+          },
+          {
+            "name": "EventSource",
+            "message": "Use Effect HTTP/socket APIs (\"effect/http\" or \"effect/socket\") instead of EventSource."
+          },
+          {
+            "name": "navigator",
+            "message": "Use Effect's HTTP client (\"effect/http\") instead of navigator network APIs."
+          },
+          {
+            "name": "console",
+            "message": "Use Effect.log (or Effect.logInfo, Effect.logWarning, Effect.logError) instead of direct console logging."
+          },
+          {
+            "name": "process",
+            "message": "Use Ballast/Effect services instead of Node's process global (use Effect.log for logging and resource config for settings)."
+          },
+          {
+            "name": "Buffer",
+            "message": "Use Ballast/Effect services and standard JS APIs instead of Node's Buffer global."
+          },
+          {
+            "name": "require",
+            "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+          },
+          {
+            "name": "module",
+            "message": "Use ESM imports and Ballast/Effect services instead of Node's CommonJS module global."
+          },
+          {
+            "name": "exports",
+            "message": "Use ESM exports and Ballast/Effect services instead of Node's CommonJS exports global."
+          },
+          {
+            "name": "__dirname",
+            "message": "Use ESM imports and Ballast/Effect services instead of Node's __dirname global."
+          },
+          {
+            "name": "__filename",
+            "message": "Use ESM imports and Ballast/Effect services instead of Node's __filename global."
+          },
+          {
+            "name": "global",
+            "message": "Use standard JS globals or Effect services instead of Node's global."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setTimeout."
+          },
+          {
+            "name": "setInterval",
+            "message": "Use Effect scheduling APIs (Effect.sleep, Schedule) instead of setInterval."
+          },
+          {
+            "name": "setImmediate",
+            "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setImmediate."
+          },
+          {
+            "name": "clearTimeout",
+            "message": "Use Effect interruption/scope-based scheduling instead of clearTimeout."
+          },
+          {
+            "name": "clearInterval",
+            "message": "Use Effect interruption/scope-based scheduling instead of clearInterval."
+          },
+          {
+            "name": "clearImmediate",
+            "message": "Use Effect interruption/scope-based scheduling instead of clearImmediate."
+          },
+          {
+            "name": "queueMicrotask",
+            "message": "Use Effect scheduling/concurrency APIs (Effect.sleep, Effect.fork) instead of queueMicrotask."
+          }
+        ]
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "globalThis",
+        "property": "WebSocket",
+        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+      },
+      {
+        "object": "globalThis",
+        "property": "fetch",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+      },
+      {
+        "object": "globalThis",
+        "property": "XMLHttpRequest",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+      },
+      {
+        "object": "globalThis",
+        "property": "EventSource",
+        "message": "Use Effect HTTP/socket APIs (\"effect/http\" or \"effect/socket\") instead of EventSource."
+      },
+      {
+        "object": "globalThis",
+        "property": "navigator",
+        "message": "Use Effect's HTTP client (\"effect/http\") instead of navigator network APIs."
+      },
+      {
+        "object": "globalThis",
+        "property": "console",
+        "message": "Use Effect.log (or Effect.logInfo, Effect.logWarning, Effect.logError) instead of direct console logging."
+      },
+      {
+        "object": "globalThis",
+        "property": "process",
+        "message": "Use Ballast/Effect services instead of Node's process global (use Effect.log for logging and resource config for settings)."
+      },
+      {
+        "object": "globalThis",
+        "property": "Buffer",
+        "message": "Use Ballast/Effect services and standard JS APIs instead of Node's Buffer global."
+      },
+      {
+        "object": "globalThis",
+        "property": "require",
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+      },
+      {
+        "object": "globalThis",
+        "property": "module",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's CommonJS module global."
+      },
+      {
+        "object": "globalThis",
+        "property": "exports",
+        "message": "Use ESM exports and Ballast/Effect services instead of Node's CommonJS exports global."
+      },
+      {
+        "object": "globalThis",
+        "property": "__dirname",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __dirname global."
+      },
+      {
+        "object": "globalThis",
+        "property": "__filename",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __filename global."
+      },
+      {
+        "object": "globalThis",
+        "property": "global",
+        "message": "Use standard JS globals or Effect services instead of Node's global."
+      },
+      {
+        "object": "globalThis",
+        "property": "setTimeout",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setTimeout."
+      },
+      {
+        "object": "globalThis",
+        "property": "setInterval",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Schedule) instead of setInterval."
+      },
+      {
+        "object": "globalThis",
+        "property": "setImmediate",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setImmediate."
+      },
+      {
+        "object": "globalThis",
+        "property": "clearTimeout",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearTimeout."
+      },
+      {
+        "object": "globalThis",
+        "property": "clearInterval",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearInterval."
+      },
+      {
+        "object": "globalThis",
+        "property": "clearImmediate",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearImmediate."
+      },
+      {
+        "object": "globalThis",
+        "property": "queueMicrotask",
+        "message": "Use Effect scheduling/concurrency APIs (Effect.sleep, Effect.fork) instead of queueMicrotask."
+      },
+      {
+        "object": "self",
+        "property": "WebSocket",
+        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+      },
+      {
+        "object": "self",
+        "property": "fetch",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+      },
+      {
+        "object": "self",
+        "property": "XMLHttpRequest",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+      },
+      {
+        "object": "self",
+        "property": "EventSource",
+        "message": "Use Effect HTTP/socket APIs (\"effect/http\" or \"effect/socket\") instead of EventSource."
+      },
+      {
+        "object": "self",
+        "property": "navigator",
+        "message": "Use Effect's HTTP client (\"effect/http\") instead of navigator network APIs."
+      },
+      {
+        "object": "self",
+        "property": "console",
+        "message": "Use Effect.log (or Effect.logInfo, Effect.logWarning, Effect.logError) instead of direct console logging."
+      },
+      {
+        "object": "self",
+        "property": "process",
+        "message": "Use Ballast/Effect services instead of Node's process global (use Effect.log for logging and resource config for settings)."
+      },
+      {
+        "object": "self",
+        "property": "Buffer",
+        "message": "Use Ballast/Effect services and standard JS APIs instead of Node's Buffer global."
+      },
+      {
+        "object": "self",
+        "property": "require",
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+      },
+      {
+        "object": "self",
+        "property": "module",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's CommonJS module global."
+      },
+      {
+        "object": "self",
+        "property": "exports",
+        "message": "Use ESM exports and Ballast/Effect services instead of Node's CommonJS exports global."
+      },
+      {
+        "object": "self",
+        "property": "__dirname",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __dirname global."
+      },
+      {
+        "object": "self",
+        "property": "__filename",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __filename global."
+      },
+      {
+        "object": "self",
+        "property": "global",
+        "message": "Use standard JS globals or Effect services instead of Node's global."
+      },
+      {
+        "object": "self",
+        "property": "setTimeout",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setTimeout."
+      },
+      {
+        "object": "self",
+        "property": "setInterval",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Schedule) instead of setInterval."
+      },
+      {
+        "object": "self",
+        "property": "setImmediate",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setImmediate."
+      },
+      {
+        "object": "self",
+        "property": "clearTimeout",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearTimeout."
+      },
+      {
+        "object": "self",
+        "property": "clearInterval",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearInterval."
+      },
+      {
+        "object": "self",
+        "property": "clearImmediate",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearImmediate."
+      },
+      {
+        "object": "self",
+        "property": "queueMicrotask",
+        "message": "Use Effect scheduling/concurrency APIs (Effect.sleep, Effect.fork) instead of queueMicrotask."
+      },
+      {
+        "object": "window",
+        "property": "WebSocket",
+        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+      },
+      {
+        "object": "window",
+        "property": "fetch",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+      },
+      {
+        "object": "window",
+        "property": "XMLHttpRequest",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+      },
+      {
+        "object": "window",
+        "property": "EventSource",
+        "message": "Use Effect HTTP/socket APIs (\"effect/http\" or \"effect/socket\") instead of EventSource."
+      },
+      {
+        "object": "window",
+        "property": "navigator",
+        "message": "Use Effect's HTTP client (\"effect/http\") instead of navigator network APIs."
+      },
+      {
+        "object": "window",
+        "property": "console",
+        "message": "Use Effect.log (or Effect.logInfo, Effect.logWarning, Effect.logError) instead of direct console logging."
+      },
+      {
+        "object": "window",
+        "property": "process",
+        "message": "Use Ballast/Effect services instead of Node's process global (use Effect.log for logging and resource config for settings)."
+      },
+      {
+        "object": "window",
+        "property": "Buffer",
+        "message": "Use Ballast/Effect services and standard JS APIs instead of Node's Buffer global."
+      },
+      {
+        "object": "window",
+        "property": "require",
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+      },
+      {
+        "object": "window",
+        "property": "module",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's CommonJS module global."
+      },
+      {
+        "object": "window",
+        "property": "exports",
+        "message": "Use ESM exports and Ballast/Effect services instead of Node's CommonJS exports global."
+      },
+      {
+        "object": "window",
+        "property": "__dirname",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __dirname global."
+      },
+      {
+        "object": "window",
+        "property": "__filename",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __filename global."
+      },
+      {
+        "object": "window",
+        "property": "global",
+        "message": "Use standard JS globals or Effect services instead of Node's global."
+      },
+      {
+        "object": "window",
+        "property": "setTimeout",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setTimeout."
+      },
+      {
+        "object": "window",
+        "property": "setInterval",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Schedule) instead of setInterval."
+      },
+      {
+        "object": "window",
+        "property": "setImmediate",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setImmediate."
+      },
+      {
+        "object": "window",
+        "property": "clearTimeout",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearTimeout."
+      },
+      {
+        "object": "window",
+        "property": "clearInterval",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearInterval."
+      },
+      {
+        "object": "window",
+        "property": "clearImmediate",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearImmediate."
+      },
+      {
+        "object": "window",
+        "property": "queueMicrotask",
+        "message": "Use Effect scheduling/concurrency APIs (Effect.sleep, Effect.fork) instead of queueMicrotask."
+      },
+      {
+        "object": "global",
+        "property": "WebSocket",
+        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+      },
+      {
+        "object": "global",
+        "property": "fetch",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+      },
+      {
+        "object": "global",
+        "property": "XMLHttpRequest",
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+      },
+      {
+        "object": "global",
+        "property": "EventSource",
+        "message": "Use Effect HTTP/socket APIs (\"effect/http\" or \"effect/socket\") instead of EventSource."
+      },
+      {
+        "object": "global",
+        "property": "navigator",
+        "message": "Use Effect's HTTP client (\"effect/http\") instead of navigator network APIs."
+      },
+      {
+        "object": "global",
+        "property": "console",
+        "message": "Use Effect.log (or Effect.logInfo, Effect.logWarning, Effect.logError) instead of direct console logging."
+      },
+      {
+        "object": "global",
+        "property": "process",
+        "message": "Use Ballast/Effect services instead of Node's process global (use Effect.log for logging and resource config for settings)."
+      },
+      {
+        "object": "global",
+        "property": "Buffer",
+        "message": "Use Ballast/Effect services and standard JS APIs instead of Node's Buffer global."
+      },
+      {
+        "object": "global",
+        "property": "require",
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+      },
+      {
+        "object": "global",
+        "property": "module",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's CommonJS module global."
+      },
+      {
+        "object": "global",
+        "property": "exports",
+        "message": "Use ESM exports and Ballast/Effect services instead of Node's CommonJS exports global."
+      },
+      {
+        "object": "global",
+        "property": "__dirname",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __dirname global."
+      },
+      {
+        "object": "global",
+        "property": "__filename",
+        "message": "Use ESM imports and Ballast/Effect services instead of Node's __filename global."
+      },
+      {
+        "object": "global",
+        "property": "global",
+        "message": "Use standard JS globals or Effect services instead of Node's global."
+      },
+      {
+        "object": "global",
+        "property": "setTimeout",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setTimeout."
+      },
+      {
+        "object": "global",
+        "property": "setInterval",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Schedule) instead of setInterval."
+      },
+      {
+        "object": "global",
+        "property": "setImmediate",
+        "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of setImmediate."
+      },
+      {
+        "object": "global",
+        "property": "clearTimeout",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearTimeout."
+      },
+      {
+        "object": "global",
+        "property": "clearInterval",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearInterval."
+      },
+      {
+        "object": "global",
+        "property": "clearImmediate",
+        "message": "Use Effect interruption/scope-based scheduling instead of clearImmediate."
+      },
+      {
+        "object": "global",
+        "property": "queueMicrotask",
+        "message": "Use Effect scheduling/concurrency APIs (Effect.sleep, Effect.fork) instead of queueMicrotask."
+      }
+    ],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "http",
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of Node HTTP modules."
+          },
+          {
+            "name": "https",
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of Node HTTP modules."
+          },
+          {
+            "name": "http2",
+            "message": "Use Effect's HTTP client (\"effect/http\") or socket APIs (\"effect/socket\") instead of Node HTTP/2."
+          },
+          {
+            "name": "net",
+            "message": "Use Effect's socket/WebSocket APIs from \"effect/socket\" instead of Node net sockets."
+          },
+          {
+            "name": "tls",
+            "message": "Use Effect's socket/WebSocket APIs from \"effect/socket\" instead of Node TLS sockets."
+          },
+          {
+            "name": "dgram",
+            "message": "Use Effect's socket APIs from \"effect/socket\" instead of Node datagram sockets."
+          },
+          {
+            "name": "ws",
+            "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the ws package."
+          },
+          {
+            "name": "child_process",
+            "message": "Scripts should not spawn processes directly; use Effect/Ballast services instead of child_process."
+          },
+          {
+            "name": "fs",
+            "message": "Use Ballast resource config and declared resources instead of direct filesystem access."
+          },
+          {
+            "name": "fs/promises",
+            "message": "Use Ballast resource config and declared resources instead of direct filesystem access."
+          },
+          {
+            "name": "worker_threads",
+            "message": "Use Effect concurrency/fibers instead of worker_threads."
+          },
+          {
+            "name": "timers",
+            "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of Node timers."
+          },
+          {
+            "name": "timers/promises",
+            "message": "Use Effect scheduling APIs (Effect.sleep, Effect.timeout, Schedule) instead of Node timers."
+          },
+          {
+            "name": "console",
+            "message": "Use Effect.log (or Effect.logInfo, Effect.logWarning, Effect.logError) instead of console modules."
+          },
+          {
+            "name": "process",
+            "message": "Use Ballast/Effect services instead of Node's process module."
+          },
+          {
+            "name": "buffer",
+            "message": "Use Ballast/Effect services and standard JS APIs instead of Node's buffer module."
+          }
+        ],
+        "patterns": [
+          {
+            "regex": "^node:",
+            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, Effect's socket/WebSocket APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
+          }
+        ]
+      }
+    ]
+  }
+}

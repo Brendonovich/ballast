@@ -1,0 +1,15 @@
+{
+  "$schema": "./ballast.config.schema.json",
+  "main": {
+    "url": "ws://localhost:4455",
+    "password": "change-me"
+  },
+  "broadcaster": {
+    "clientId": "your-twitch-client-id",
+    "userId": "1337",
+    "auth": {
+      "type": "clientCredentials",
+      "clientSecret": "your-twitch-client-secret"
+    }
+  }
+}

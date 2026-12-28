@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ballast 2 — current TypeScript signatures</title>
+<style>:root {
+  color-scheme: light dark;
+  --bg: #fff; --surface: #fafafa; --fg: #161616; --fg-2: #5c5c5c; --fg-3: #808080; --line: rgb(0 0 0 / .1);
+  --accent: #3b5cf6; --green: #198b43; --amber: #a16207; --red: #b82d35;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root { --bg: #161616; --surface: #242424; --fg: #fafafa; --fg-2: #aeaeae; --line: rgb(255 255 255 / .1);
+    --accent: #a2bcff; --green: #6bd586; --amber: #f2cf76; --red: #f17471; }
+}
+*, ::before, ::after { box-sizing: border-box; } body { margin: 0; }
+html { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); overflow-wrap: break-word; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+main { max-width: 860px; margin: 0 24px 0 max(24px, calc(50% - 510px)); padding: 64px 0 96px; }
+h1, h2, h3 { margin: 48px 0 12px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+h1 { margin-top: 0; font-size: 32px; letter-spacing: -.02em; } h2 { font-size: 22px; } h3 { margin-top: 32px; font-size: 17px; }
+:is(h1, h2, h3) + :is(h2, h3) { margin-top: 12px; }
+h1 + p { font-size: 18px; color: var(--fg-2); }
+p, ul, ol, dl, table, pre, aside, blockquote, details { margin: 0 0 20px; }
+ul, ol { padding-left: 1.25em; } li + li { margin-top: 6px; }
+:is(li, aside, blockquote, td, dd, figure) > :last-child { margin-bottom: 0; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+small, figcaption, dt { color: var(--fg-2); font-size: 14px; }
+hr { margin: 48px 0; border: 0; border-top: 1px solid var(--line); }
+code, kbd, pre { font-family: var(--mono); }
+code, kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: .875em; }
+pre { padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; line-height: 1.5; overflow-x: auto; }
+pre code { padding: 0; border: 0; background: none; font-size: inherit; }
+aside { padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { color: var(--fg-2); font-size: 13px; font-weight: 500; }
+:is(th, td):last-child { padding-right: 0; }
+@media (max-width: 640px) { main { padding-top: 40px; } h1 { font-size: 28px; } pre { font-size: 13px; } }
+@media print { :root { color-scheme: light; } main { max-width: none; margin: 0; padding: 0; } pre, table, aside { break-inside: avoid; } }</style>
+</head>
+<body>
+<main>
+  <h1>Ballast 2 — current TypeScript signatures</h1>
+  <p>Exact declarations and aliases from the current Ballast 2 source and emitted declarations. Core (<code>ScriptHost</code>, <code>Runtime</code>) has no OBS imports, names or methods. Resource config is schema-backed per declaration, and OBS config lives in the isolated <code>src/obs.ts</code> slice.</p>
+
+  <h2 id="obs-client">1. <code>obs.client</code> — connection handle Effect</h2>
+  <pre><code>// src/obs.ts — declared on the handle returned by OBS.connection(name)
+import type { OBSSocket } from "@sceneify/core";
+import type { Layer } from "effect";
+
+export interface OBSConnection {
+  readonly name: string;
+  /** Runtime-only effect that obtains this connection's live Sceneify OBS socket. */
+  readonly client: Effect.Effect&lt;OBSSocket.OBSSocket, never, Runtime&gt;;
+  /** Runtime-only layer that provides this connection's Sceneify OBS socket. */
+  readonly layer: Layer.Layer&lt;OBSSocket.OBSSocket, never, Runtime&gt;;
+  /** Declare a top-level event subscription that runs its handler on each event. */
+  readonly on: &lt;Type extends keyof OBSSocket.OBSEventTypes&gt;(
+    event: Type,
+    handler: (
+      event: OBSSocket.OBSEventTypes[Type],
+      client: OBSSocket.OBSSocket,
+    ) =&gt; Effect.Effect&lt;void, any, Runtime&gt;,
+  ) =&gt; Effect.Effect&lt;void, never, ScriptHost&gt;;
+}</code></pre>
+  <pre><code>// src/runtime.ts — generic core, no OBS names or methods
+export interface RuntimeKey&lt;A&gt; {
+  readonly key: string;
+  readonly _value?: A;
+}
+
+export const runtimeKey: &lt;A&gt;(key: string) =&gt; RuntimeKey&lt;A&gt;;
+
+export interface RuntimeService {
+  readonly get: &lt;A&gt;(key: RuntimeKey&lt;A&gt;) =&gt; Effect.Effect&lt;A&gt;;
+}
+
+export class Runtime extends Context.Service&lt;Runtime, RuntimeService&gt;()(
+  "ballast-2/Runtime",
+) {}</code></pre>
+  <aside><strong>Channels:</strong> <code>Effect&lt;OBSSocket.OBSSocket, never, Runtime&gt;</code> — success is the raw Sceneify <code>OBSSocket</code> service, error <code>never</code>, requirement general <code>Runtime</code>. The OBS slice owns the resource key <code>obs.connection:&lt;name&gt;</code> and its <code>connect</code> returns the Sceneify socket unchanged. Plan provides only <code>ScriptHost</code>, so <code>obs.client</code> is unusable during planning.</aside>
+
+  <h2 id="obs-connection">2. <code>OBS.connection</code></h2>
+  <pre><code>// src/obs.ts — isolated OBS slice
+export const OBS: {
+  readonly connection: (
+    name: string,
+  ) =&gt; Effect.Effect&lt;OBSConnection, never, ScriptHost&gt;;
+};</code></pre>
+  <pre><code>// src/script.ts — generic core, no OBS names or methods
+export interface ResourceDeclaration {
+  readonly kind: string;
+  readonly name: string;
+}
+
+export interface ScriptHostService {
+  readonly declare: (declaration: ResourceDeclaration) =&gt; Effect.Effect&lt;void&gt;;
+  readonly registerRun: (handler: ScriptHandler) =&gt; Effect.Effect&lt;void&gt;;
+  readonly registerSubscription: (handler: ScriptHandler) =&gt; Effect.Effect&lt;void&gt;;
+}
+
+export class ScriptHost extends Context.Service&lt;ScriptHost, ScriptHostService&gt;()(
+  "ballast-2/ScriptHost",
+) {}</code></pre>
+  <pre><code>// OBS.connection("main") calls:
+//   host.declare({ kind: "obs.connection", name: "main" })
+// and builds the handle's client Effect from its stable resource key:
+//   Runtime.get(resourceRuntimeKey&lt;OBSSocket.OBSSocket&gt;("obs.connection", "main"))
+// Plan records the declaration and schema; Runtime resolves the capability
+// only at run time, after config validation and connect().</code></pre>
+  <aside><strong>Plan vs runtime:</strong> plan records generic declarations and exposes each definition's config JSON schema; any integration package declares through the same <code>ScriptHost.declare</code>. Runtime validates the JSON config for every declaration before calling <code>connect</code>, then resolves <code>obs.client</code> through the generic <code>Runtime.get</code> registry.</aside>
+
+  <h2 id="resource">Resource definition and config metadata</h2>
+  <pre><code>// src/resource.ts — schema-backed integration resource definition
+export interface ResourceDefinition&lt;Config, Capability&gt; {
+  readonly kind: string;
+  readonly config: Schema.Codec&lt;Config, unknown, never, never&gt;;
+  readonly connect: (
+    config: Config,
+  ) =&gt; Effect.Effect&lt;Capability, unknown, Scope&gt;;
+}
+
+export const resourceId = (resource: ResourceDeclaration): string =&gt;
+  `${resource.kind}:${resource.name}`;
+
+export const resourceRuntimeKey = &lt;A&gt;(
+  kind: string,
+  name: string,
+) =&gt; RuntimeKey&lt;A&gt;; // key = resourceId({ kind, name })</code></pre>
+  <pre><code>// src/obs.ts
+export const obsConnectionKind = "obs.connection";
+
+export const OBSConfigSchema = Schema.Struct({
+  url: Schema.String,
+  password: Schema.optional(Schema.String),
+});
+
+export const obsResources: readonly [
+  ResourceDefinition&lt;OBSConfig, OBSSocket.OBSSocket&gt;,
+];
+
+// Plan manifest declaration includes config metadata for a future UI:
+interface ManifestDeclaration {
+  readonly id: string;          // "obs.connection:main"
+  readonly kind: string;        // "obs.connection"
+  readonly name: string;        // "main"
+  readonly configSchema: unknown; // JSON Schema document from Effect Schema
+}</code></pre>
+  <pre><code>// Default config file: ballast.config.json in cwd
+// (pass another path: pnpm start examples/obs.ts path/to/config.json)
+{
+  "obs.connection:main": {
+    "url": "ws://localhost:4455",
+    "password": "change-me"
+  },
+  "obs.connection:secondary": {
+    "url": "ws://localhost:4456",
+    "password": "other-secret"
+  }
+}</code></pre>
+
+  <h2 id="ballast-run">3. <code>Ballast.run</code></h2>
+  <pre><code>// src/script.ts
+export const run: &lt;E&gt;(
+  handler: Effect.Effect&lt;void, E, Runtime&gt;,
+) =&gt; Effect.Effect&lt;void, never, ScriptHost&gt;;</code></pre>
+  <pre><code>// The handler Effect may fail with E and requires Runtime to run.
+// run discharges that Runtime requirement for the handler: its own Effect
+// never fails and requires only ScriptHost (to register the handler).
+// The runner supplies the live Runtime service when executing the handler.
+type ScriptHandler = () =&gt; Effect.Effect&lt;void, any, Runtime&gt;;</code></pre>
+
+  <h2 id="ballast-script">4. <code>Ballast.script</code></h2>
+  <pre><code>// src/script.ts — exact inferred declaration from emitted .d.ts
+export function script&lt;
+  Eff extends Effect.Effect&lt;any, any, ScriptHost&gt;,
+  A,
+&gt;(
+  program: () =&gt; Generator&lt;Eff, A, never&gt;,
+): Effect.Effect&lt;A, Effect.Error&lt;Eff&gt;, ScriptHost&gt;;
+
+export function script&lt;Eff extends Effect.Effect&lt;any, any, ScriptHost&gt;&gt;(
+  effect: Eff,
+): Eff;</code></pre>
+  <pre><code>// Effect.Error&lt;Eff&gt; extracts the error channel from the union of yielded effects.
+// A is the generator's return value.
+// Every yielded effect must require at most ScriptHost — not Runtime.
+// That is why yielding obs.client in script init is rejected by typecheck.</code></pre>
+
+  <h2 id="usage">Current single-file usage</h2>
+  <pre><code>import { Effect } from "effect";
+import * as Ballast from "../src/index.ts";
+import { OBS } from "../src/obs.ts";
+
+export default Ballast.script(function* () {
+  // obs: OBSConnection — records declaration, configSchema metadata, no socket
+  const obs = yield* OBS.connection("main");
+
+  yield* Ballast.run(
+    Effect.gen(function* () {
+      // client: OBSSocket.OBSSocket  (requires Runtime)
+      const client = yield* obs.client;
+      // Effect&lt;ResponseTypes["SetCurrentProgramScene"], OBSError&gt;
+      yield* client.call("SetCurrentProgramScene", { sceneName: "Live" });
+    }),
+  );
+});</code></pre>
+
+  <h2 id="events">Top-level OBS events</h2>
+  <pre><code>export default Ballast.script(function* () {
+  const obs = yield* OBS.connection("main");
+
+  yield* obs.on("CurrentProgramSceneChanged", (event, client) =&gt;
+    Effect.gen(function* () {
+      yield* client.call("SetCurrentProgramScene", { sceneName: event.sceneName });
+    }),
+  );
+});</code></pre>
+  <aside><strong>Subscriptions:</strong> <code>obs.on</code> registers a runtime subscription through <code>ScriptHost.registerSubscription</code>. Plan skips it; runtime starts each subscription stream concurrently with handlers, so active subscriptions keep the runtime open until interrupted or scope exit.</aside>
+
+  <h2 id="services">Service availability</h2>
+  <table>
+    <thead><tr><th>Phase</th><th>Provided</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td>Plan</td><td><code>ScriptHost</code> only</td><td>Records generic declarations plus their config JSON schema; skips <code>run</code> handlers; no <code>Runtime</code>, no socket I/O.</td></tr>
+      <tr><td>Runtime</td><td><code>ScriptHost</code> + <code>Runtime</code></td><td>Validates all configs first, connects each declared resource in a scope, provides capabilities to handlers, closes every connection on scope exit.</td></tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>

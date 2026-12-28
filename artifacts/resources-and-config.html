@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ballast 2 — resources and config</title>
+<style>:root {
+  color-scheme: light dark;
+  --bg: #fff; --surface: #fafafa; --fg: #161616; --fg-2: #5c5c5c; --fg-3: #808080; --line: rgb(0 0 0 / .1);
+  --accent: #3b5cf6; --green: #198b43; --amber: #a16207; --red: #b82d35;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root { --bg: #161616; --surface: #242424; --fg: #fafafa; --fg-2: #aeaeae; --line: rgb(255 255 255 / .1);
+    --accent: #a2bcff; --green: #6bd586; --amber: #f2cf76; --red: #f17471; }
+}
+*, ::before, ::after { box-sizing: border-box; } body { margin: 0; }
+html { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); overflow-wrap: break-word; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+main { max-width: 860px; margin: 0 24px 0 max(24px, calc(50% - 510px)); padding: 64px 0 96px; }
+h1, h2, h3 { margin: 48px 0 12px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+h1 { margin-top: 0; font-size: 32px; letter-spacing: -.02em; } h2 { font-size: 22px; } h3 { margin-top: 32px; font-size: 17px; }
+:is(h1, h2, h3) + :is(h2, h3) { margin-top: 12px; }
+h1 + p { font-size: 18px; color: var(--fg-2); }
+p, ul, ol, dl, table, pre, aside, blockquote, details { margin: 0 0 20px; }
+ul, ol { padding-left: 1.25em; } li + li { margin-top: 6px; }
+:is(li, aside, blockquote, td, dd, figure) > :last-child { margin-bottom: 0; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+small, figcaption, dt { color: var(--fg-2); font-size: 14px; }
+hr { margin: 48px 0; border: 0; border-top: 1px solid var(--line); }
+code, kbd, pre { font-family: var(--mono); }
+code, kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: .875em; }
+pre { padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; line-height: 1.5; overflow-x: auto; }
+pre code { padding: 0; border: 0; background: none; font-size: inherit; }
+aside { padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { color: var(--fg-2); font-size: 13px; font-weight: 500; }
+:is(th, td):last-child { padding-right: 0; }
+@media (max-width: 640px) { main { padding-top: 40px; } h1 { font-size: 28px; } pre { font-size: 13px; } }
+@media print { :root { color-scheme: light; } main { max-width: none; margin: 0; padding: 0; } pre, table, aside { break-inside: avoid; } }</style>
+</head>
+<body>
+<main>
+  <h1>Ballast 2 — resources and config</h1>
+  <p>What gets recorded are concrete resource <em>instances</em> (<code>kind</code>, <code>name</code>, stable id). Resource <em>definitions</em> are integration code supplied to the runner — not separately recorded or persisted resource types. OBS is one isolated slice (<code>src/obs.ts</code>, exported as <code>ballast-2/obs</code>); it supplies its own definition, schema, declaration helper, and connection code.</p>
+
+  <h2 id="definition">1. Resource definition — supplied integration code, not recorded</h2>
+  <p>A definition owns a stable <code>kind</code>, an Effect Schema for its JSON config, and a scoped <code>connect(config)</code> that produces a live capability. The CLI passes integration definitions such as <code>obsResources</code> to the generic planner/runner; they stay code and are never declared by the script or persisted as resource types.</p>
+  <pre><code>// src/resource.ts — generic core
+export interface ResourceDefinition&lt;Config, Capability&gt; {
+  readonly kind: string;
+  readonly config: Schema.Codec&lt;Config, unknown, never, never&gt;;
+  readonly connect: (
+    config: Config,
+  ) =&gt; Effect.Effect&lt;Capability, unknown, Scope&gt;;
+}
+
+export const resourceId = (resource: ResourceDeclaration): string =&gt;
+  `${resource.kind}:${resource.name}`;</code></pre>
+
+  <h2 id="declaration">2. Script declaration records one concrete instance</h2>
+  <p><code>OBS.connection("main")</code> uses generic <code>ScriptHost.declare({ kind, name })</code> and returns a handle. Only this instance is recorded: <code>{ kind: "obs.connection", name: "main" }</code>, with id <code>obs.connection:main</code>. That id keys both its config entry and its runtime capability.</p>
+  <pre><code>// src/obs.ts — only the OBS slice knows these names
+export const obsConnectionKind = "obs.connection";
+
+export const OBS = {
+  connection: (name: string): Effect.Effect&lt;OBSConnection, never, ScriptHost&gt; =&gt;
+    Effect.gen(function* () {
+      const host = yield* ScriptHost;
+      yield* host.declare({ kind: obsConnectionKind, name });
+      const key = resourceRuntimeKey&lt;OBSSocket.OBSSocket&gt;(obsConnectionKind, name);
+      return {
+        name,
+        client: Runtime.pipe(Effect.flatMap((runtime) =&gt; runtime.get(key))),
+      };
+    }),
+};</code></pre>
+
+  <h2 id="obs-slice">3. OBS is the integration slice</h2>
+  <p><code>OBSConfigSchema</code>, the Sceneify socket layer, and <code>obsResources</code> all live in <code>src/obs.ts</code>. Core has no OBS imports, names, or methods; another integration would define its own kind, schema, and <code>connect</code> the same way.</p>
+  <pre><code>// src/obs.ts — isolated OBS integration slice
+export const OBSConfigSchema = Schema.Struct({
+  url: Schema.String,
+  password: Schema.optional(Schema.String),
+});
+
+export const obsConnectionResource = makeOBSConnectionResource((config) =&gt;
+  OBSWebSocket.layer({
+    url: config.url,
+    ...(config.password === undefined ? {} : { password: config.password }),
+  }),
+);
+
+export const obsResources = [obsConnectionResource] as const;</code></pre>
+
+  <h2 id="plan">4. Plan adds derived schema metadata, never connects</h2>
+  <p><code>planScript(path, obsResources)</code> records the concrete declarations and skips handlers. For each recorded instance it looks up the supplied definition and attaches <code>configSchema</code>: derived JSON Schema metadata describing the settings a future UI could request for that instance. This is metadata about the instance's config, not a recorded resource type.</p>
+  <pre><code>// pnpm plan examples/obs.ts
+{
+  "declarations": [{
+    "id": "obs.connection:main",
+    "kind": "obs.connection",
+    "name": "main",
+    "configSchema": {
+      "dialect": "draft-2020-12",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string" },
+          "password": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+        },
+        "required": ["url"]
+      }
+    }
+  }]
+}</code></pre>
+
+  <h2 id="config">5. Per-resource config file</h2>
+  <p><code>pnpm start &lt;script.ts&gt;</code> reads <code>ballast.config.json</code> from the current directory by default, or a path passed as the second argument. Keys are stable resource IDs, so two named OBS connections get separate configs and separate clients.</p>
+  <pre><code>// ballast.config.json (default in cwd; optional path as second CLI arg)
+{
+  "obs.connection:main": {
+    "url": "ws://localhost:4455",
+    "password": "main-password"
+  },
+  "obs.connection:secondary": {
+    "url": "ws://localhost:4456",
+    "password": "secondary-password"
+  }
+}</code></pre>
+
+  <h2 id="runtime">6. Runtime validates, connects, cleans up</h2>
+  <pre><code>// Conceptual runtime order in src/runner.ts
+// 1. Evaluate script init with ScriptHost: collect declarations + handler thunks.
+// 2. Decode config[id] for every declaration with definition.config.
+//    Missing/invalid config fails here, before any connect().
+// 3. Call definition.connect(value) for each resource inside Effect.scoped.
+// 4. Build Runtime.get registry from resourceId -&gt; capability.
+// 5. Run handlers once with Runtime provided.
+// 6. Scope closes: each OBS layer's finalizer disconnects.</code></pre>
+  <p>Tests cover schema metadata and no-connect planning, invalid config rejected before any connect, two differently configured named connections using separate Sceneify <code>MockOBSSocket</code> instances, and scoped cleanup through the Effect scope.</p>
+</main>
+</body>
+</html>
