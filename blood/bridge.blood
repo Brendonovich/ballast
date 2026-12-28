@@ -54,6 +54,37 @@ fn wait_readable(raw: i32, timeout_ns: u64) -> bool needs { std.sys.Poll } {
     }
 }
 
+fn path_dirname(path: str) -> str {
+    let idx: i64 = -1
+    for i in 0..path.len {
+        if path.byte(i) == '/' {
+            idx = i.to_i64()
+        }
+    };
+    if idx < 0 {
+        return "."
+    };
+    if idx == 0 {
+        return "/"
+    };
+    path[0..idx.to_u64()].clone()
+}
+
+fn path_resolve(path: str) -> str needs { std.sys.FsSys } {
+    if path.starts_with("/") {
+        return path.clone()
+    };
+    let cwd: str = try {
+        provide { std.sys.FsSys } { std.sys.cwd()? }
+    } catch {
+        _ => ".",
+    };
+    if cwd == "/" {
+        return "/${path}"
+    };
+    "${cwd}/${path}"
+}
+
 fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.FsSys } {
     match std.sys.Env.var("BALLAST_BRIDGE") {
         .Some(path) => if path.len > 0u64 { return path.clone() },
@@ -66,8 +97,8 @@ fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     };
     match self_path {
         .Some(sp) => {
-            let dir: str = ballast.config.dirname(sp)
-            let parent: str = ballast.config.dirname(dir)
+            let dir: str = path_dirname(sp)
+            let parent: str = path_dirname(dir)
             let candidate: str = "${parent}/bridge/main.ts"
             let exists: bool = try {
                 std.sys.Fs.exists(candidate.clone())?
@@ -77,7 +108,7 @@ fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
             if exists {
                 return candidate
             };
-            let cwd_candidate: str = ballast.config.resolve_path("bridge/main.ts")
+            let cwd_candidate: str = path_resolve("bridge/main.ts")
             let cwd_exists: bool = try {
                 std.sys.Fs.exists(cwd_candidate.clone())?
             } catch {
@@ -88,11 +119,11 @@ fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
             };
             return candidate
         },
-        .None => ballast.config.resolve_path("bridge/main.ts"),
+        .None => path_resolve("bridge/main.ts"),
     }
 }
 
-pub fn spawn(script_path: str, mode: str) -> Result<Bridge, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool) -> Result<Bridge, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
     let listen_result: Result<std.os.Fd, std.sys.IoError> = try {
         .Ok(std.sys.Net.listen(2130706433u32, 0u16, 1)?)
     } catch {
@@ -117,12 +148,13 @@ pub fn spawn(script_path: str, mode: str) -> Result<Bridge, str> needs { std.sys
         },
     };
     let entry: str = bridge_entry()
-    let script_abs: str = ballast.config.resolve_path(script_path)
     let cmd: std.sys.Command = std.sys.command("node")
     std.sys.arg(mut cmd, entry)
     std.sys.arg(mut cmd, "${port}")
-    std.sys.arg(mut cmd, script_abs)
-    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, command)
+    std.sys.arg(mut cmd, script_path)
+    std.sys.arg(mut cmd, config_path)
+    std.sys.arg(mut cmd, if interactive { "1" } else { "0" })
     let spawn_result: Result<std.sys.PipeChild, std.sys.IoError> = try {
         .Ok(std.sys.spawn_stdin(cmd)?)
     } catch {

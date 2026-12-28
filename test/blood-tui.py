@@ -113,7 +113,7 @@ def test_tui_reconnect_lifecycle():
     try:
         term.wait_for(lambda text, _: "✓ finished" in text, timeout=12)
         term.send(b"\t")
-        term.wait_for(lambda text, _: "main (obs.connection) · connected" in text)
+        term.wait_for(lambda text, _: "main (obs.connection)" in text)
         term.wait_for(lambda text, _: "reconnecting: connection closed" in text and "reconnected" in text)
     finally:
         term.quit_and_close()

@@ -29,26 +29,31 @@ export default Ballast.script(function* () {
 
 ## Blood runtime (current vertical slice)
 
-The runner is being rewritten in Blood. The Blood workspace lives at the repo root
-(`workspace.blood`, `blood/`), and the TypeScript packages remain as the script
-authoring SDK. Blood spawns a small Node bridge (`bridge/main.ts`) over a loopback
-TCP socket to evaluate the user's TypeScript script; Blood itself owns the CLI,
-config/schema/preflight, the OBS WebSocket v5 client (handshake, SHA-256 auth,
-requests, events, 3s reconnect), request routing, and the interactive TUI.
+The launcher, CLI, and interactive TUI are being rewritten in Blood. The Blood
+workspace lives at the repo root (`workspace.blood`, `blood/`); TypeScript stays
+as the script authoring SDK and runtime. A Blood command launches a Node worker
+(`bridge/main.ts`) over a loopback TCP socket and hands the script to it. From
+there Node takes over completely: it evaluates the user's TypeScript/Effect
+script and owns config validation, env/.env resolution, plan/preflight/schema,
+OBS/Sceneify connections, Twitch, event subscriptions, reconnects, and run
+lifetimes. Nothing is proxied back to Blood as a capability RPC — Blood has no
+OBS or Twitch protocol code. Node only streams results and display events
+(logs, resource/subscription lifecycle, subscription events) to Blood so the
+native CLI can print them and the native TUI can render them.
 
 Implemented in this slice:
 
 - `plan`, `preflight`, `schema`, and `run` / `start` (plain output and full-screen
-  TUI with the same sidebar panes, keys, lifecycle entries, subscription events,
-  scrolling, and reconnection as the TypeScript runner).
-- OBS connections over `ws://` with events, concurrent requests, reconnects, and
-  calls that wait for reconnection.
-- Config `$NAME` environment references, `.env` loading next to the config, and
-  draft-07 config schema generation.
+  TUI with Output/Resources/Subscriptions panes, keys, lifecycle entries,
+  subscription events, scrolling, and the same session behavior as the
+  TypeScript runner).
+- The existing TypeScript runtime underneath: Sceneify OBS WebSocket client with
+  reconnects and waiting calls, Twitch Helix/EventSub wiring, `$NAME` config
+  environment references, `.env` loading, and draft-07 config schema output
+  (matching the TypeScript CLI byte-for-byte).
 
-Still handled by the TypeScript packages: Twitch (Helix/EventSub), Sceneify
-request batches, and the `check` command. `wss://` URLs are not supported by the
-Blood OBS client yet.
+Still pending in the Blood slice: `check` remains on the TypeScript CLI
+(`pnpm check <script.ts>`) for now.
 
 ```sh
 bash scripts/bootstrap-blood.sh   # prepares .toolchain/blood and std/ (not committed)
@@ -60,9 +65,11 @@ pnpm blood:build                  # .build/ballast
 pnpm test:blood                   # Blood unit tests + Node integration + TUI pty test
 ```
 
-The Blood unit tests live in `blood/tests.blood`; integration tests
-(`test/blood-integration.mjs`, `test/blood-tui.py`) run the built binary against
-a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
+`blood/` is the Blood package (CLI, runtime launcher, TUI, JSON/path helpers and
+unit tests). `bridge/main.ts` is the Node worker that takes over after launch.
+Integration tests (`test/blood-integration.mjs`, `test/blood-tui.py`) run the built
+binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
+
 The project is a pnpm monorepo with four workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker), `@ballast/cli` (commands and TUI), `@ballast/obs`

@@ -72,13 +72,8 @@ pub fn main() -> u8 {
                 return failure("Missing script path: ballast preflight <script.ts> [config]")
             };
             let script: str = args[1]
-            let script_abs: str = ballast.config.resolve_path(script)
-            let config_path: str = if args.len() >= 3u64 {
-                ballast.config.resolve_path(args[2])
-            } else {
-                ballast.config.default_config_path(script_abs)
-            };
-            match ballast.runtime.preflight(script, config_path) {
+            let config_arg: str = if args.len() >= 3u64 { args[2] } else { "" };
+            match ballast.runtime.preflight(script, config_arg) {
                 .Ok(results) => {
                     let on: bool = color_stdout()
                     out_line(paint(on, "1", "Resources"))
@@ -114,13 +109,8 @@ pub fn main() -> u8 {
                 return failure("Missing script path: ballast schema <script.ts> [config]")
             };
             let script: str = args[1]
-            let script_abs: str = ballast.config.resolve_path(script)
-            let config_path: str = if args.len() >= 3u64 {
-                ballast.config.resolve_path(args[2])
-            } else {
-                ballast.config.default_config_path(script_abs)
-            };
-            match ballast.runtime.schema_command(script, config_path) {
+            let config_arg: str = if args.len() >= 3u64 { args[2] } else { "" };
+            match ballast.runtime.schema_command(script, config_arg) {
                 .Ok(paths) => {
                     out_line("schema: ${paths.0}")
                     out_line("config: ${paths.1}")
@@ -133,15 +123,10 @@ pub fn main() -> u8 {
                 return failure("Missing script path: ballast run <script.ts> [config]")
             };
             let script: str = args[1]
-            let script_abs: str = ballast.config.resolve_path(script)
-            let config_path: str = if args.len() >= 3u64 {
-                ballast.config.resolve_path(args[2])
-            } else {
-                ballast.config.default_config_path(script_abs)
-            };
+            let config_arg: str = if args.len() >= 3u64 { args[2] } else { "" };
             let term: str = std.sys.Env.var("TERM") ?? ""
             let interactive: bool = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && term != "dumb"
-            match ballast.runtime.run_command(script, config_path, interactive) {
+            match ballast.runtime.run_command(script, config_arg, interactive) {
                 .Ok(_) => {
                     if !interactive {
                         let on: bool = color_stdout()
