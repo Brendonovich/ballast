@@ -4,3 +4,7 @@ dist/
 .env
 .DS_Store
 .ballast/
+/.toolchain/
+/.blood/
+/std/
+/.build/

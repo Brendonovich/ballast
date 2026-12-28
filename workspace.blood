@@ -1,0 +1,4 @@
+Workspace {
+    members: ["std", "blood"]
+    default: ["blood"]
+}

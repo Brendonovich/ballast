@@ -1,0 +1,111 @@
+namespace ballast.util;
+
+pub fn val_str(s: str) -> std.json.Value {
+    std.json.Value.Str { value: s.clone() }
+}
+
+pub fn val_num(n: i64) -> std.json.Value {
+    let text: str = ""
+    text.push_i64(n)
+    std.json.Value.Number { value: std.json.Number { text } }
+}
+
+pub fn val_bool(b: bool) -> std.json.Value {
+    std.json.Value.Bool { value: b }
+}
+
+pub fn val_null() -> std.json.Value {
+    std.json.Value.Null
+}
+
+pub fn obj() -> std.json.ObjectBuilder {
+    std.json.object()
+}
+
+pub fn add(mut o: std.json.ObjectBuilder, key: str, value: std.json.Value) {
+    o.add(key, value)
+}
+
+pub fn add_str(mut o: std.json.ObjectBuilder, key: str, value: str) {
+    o.add(key, val_str(value))
+}
+
+pub fn add_num(mut o: std.json.ObjectBuilder, key: str, value: i64) {
+    o.add(key, val_num(value))
+}
+
+pub fn get_opt(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    try {
+        .Some(v.get(key)?)
+    } catch {
+        std.NotFound { .. } => .None,
+    }
+}
+
+pub fn get_str(v: std.json.Value, key: str) -> Option<str> {
+    match get_opt(v, key) {
+        .Some(std.json.Value.Str { value }) => .Some(value),
+        _ => .None,
+    }
+}
+
+pub fn get_i64(v: std.json.Value, key: str) -> Option<i64> {
+    match get_opt(v, key) {
+        .Some(std.json.Value.Number { value }) => {
+            let parsed: Option<i64> = try {
+                .Some(std.num.parse_i64(value.text)?)
+            } catch {
+                _ => .None,
+            };
+            parsed
+        },
+        _ => .None,
+    }
+}
+
+pub fn get_bool(v: std.json.Value, key: str) -> Option<bool> {
+    match get_opt(v, key) {
+        .Some(std.json.Value.Bool { value }) => .Some(value),
+        _ => .None,
+    }
+}
+
+pub fn encode(v: std.json.Value) -> str {
+    std.json.encode<std.json.Value>(v)
+}
+
+pub fn decode(bytes: [u8]) -> Result<std.json.Value, std.json.Bad> {
+    try {
+        .Ok(std.json.decode_value_bytes(bytes, 128)?)
+    } catch {
+        e => .Err(e),
+    }
+}
+
+pub fn parse(text: str) -> Result<std.json.Value, std.json.Bad> {
+    decode(std.text.to_bytes(text))
+}
+
+pub fn is_null(v: std.json.Value) -> bool {
+    match v {
+        .Null => true,
+        _ => false,
+    }
+}
+
+pub fn take_line(mut inbox: std.bytes.Bytes) -> Option<str> {
+    let view: [u8] = inbox.view_of()
+    let n: u64 = view.len
+    let nl: u64 = std.bytes.find_byte(view, 0u64, n, '\n')
+    if nl == n {
+        return .None
+    };
+    let span: std.bytes.Span = std.bytes.Span { off: 0u32, len: nl.to_u32() }
+    let line: str = try {
+        std.bytes.to_str_view(inbox.slice(span))?.trim_end().clone()
+    } catch {
+        _ => ""
+    };
+    inbox.consume(nl + 1u64)
+    .Some(line)
+}

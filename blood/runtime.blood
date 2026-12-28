@@ -1,0 +1,1051 @@
+namespace ballast.runtime;
+
+pub struct Decl {
+    id: str,
+    kind: str
+}
+
+pub struct SubInfo {
+    id: str,
+    display: Option<str>,
+    event_type: Option<str>
+}
+
+pub struct Session {
+    bridge: ballast.bridge.Bridge,
+    decls: Vec<Decl>,
+    subs: Vec<SubInfo>,
+    manifest_decls: Vec<std.json.Value>
+}
+
+pub struct PreflightResult {
+    id: str,
+    kind: str,
+    ok: bool,
+    error: Option<str>
+}
+
+pub struct Slot {
+    resource: str,
+    config: ballast.obs.Config,
+    conn: Option<ballast.obs.Conn>,
+    reconnect_at_ms: i64,
+    status: str
+}
+
+fn now_ms() -> i64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() / 1_000_000u64).to_i64()
+}
+
+pub fn print_line(text: str) needs { std.os.Libc } {
+    let _ = try {
+        std.os.print("${text}\n")?
+    } catch {
+        _ => (),
+    }
+}
+
+fn print_stderr(text: str) needs { std.os.Libc } {
+    let _ = try {
+        std.os.eprint("${text}\n")?
+    } catch {
+        _ => (),
+    }
+}
+
+fn color_enabled() -> bool needs { std.sys.Stdio, std.sys.Env } {
+    if !std.sys.Stdio.is_tty(1) {
+        return false
+    };
+    match std.sys.Env.var("NO_COLOR") {
+        .Some(_) => false,
+        .None => true,
+    }
+}
+
+fn green(text: str, on: bool) -> str {
+    if on { "\u{1b}[32m${text}\u{1b}[0m" } else { text.clone() }
+}
+
+fn red(text: str, on: bool) -> str {
+    if on { "\u{1b}[31m${text}\u{1b}[0m" } else { text.clone() }
+}
+
+fn gray(text: str, on: bool) -> str {
+    if on { "\u{1b}[90m${text}\u{1b}[0m" } else { text.clone() }
+}
+
+fn bold(text: str, on: bool) -> str {
+    if on { "\u{1b}[1m${text}\u{1b}[0m" } else { text.clone() }
+}
+
+fn init_session(script_path: str, mode: str) -> Result<Session, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+    let b: ballast.bridge.Bridge = match ballast.bridge.spawn(script_path, mode) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    };
+    let session: Session = Session {
+        bridge: b,
+        decls: Vec.new<Decl>(),
+        subs: Vec.new<SubInfo>(),
+        manifest_decls: Vec.new<std.json.Value>()
+    };
+    loop {
+        let message: std.json.Value = match ballast.bridge.read_message(mut session.bridge, 30_000_000_000u64) {
+            .Ok(m) => m,
+            .Err(e) => {
+                close_session(move session)
+                return .Err(e)
+            },
+        };
+        let kind: str = ballast.util.get_str(message, "type") ?? ""
+        if kind == "declare" {
+            let id: str = ballast.util.get_str(message, "id") ?? ""
+            let rkind: str = ballast.util.get_str(message, "kind") ?? ""
+            let existing: Option<str> = Option.None
+            for i in 0..session.decls.len() {
+                if session.decls[i].id == id {
+                    existing = Option.Some(session.decls[i].kind.clone())
+                    break
+                }
+            };
+            match existing {
+                .Some(prev_kind) => {
+                    if prev_kind != rkind {
+                        close_session(move session)
+                        return .Err("Resource id \"${id}\" is already used by a \"${prev_kind}\" resource")
+                    }
+                },
+                .None => {
+                    let schema_doc: std.json.Value = match ballast.config.schema_doc_for_kind(rkind) {
+                        .Some(doc) => doc,
+                        .None => {
+                            close_session(move session)
+                            return .Err("Unknown resource kind \"${rkind}\"")
+                        },
+                    };
+                    session.decls.push(Decl { id: id.clone(), kind: rkind.clone() })
+                    let decl_obj: std.json.ObjectBuilder = ballast.util.obj()
+                    ballast.util.add_str(mut decl_obj, "id", id)
+                    ballast.util.add_str(mut decl_obj, "kind", rkind)
+                    decl_obj.add("configSchema", schema_doc)
+                    decl_obj.add("requirements", std.json.Value.List { items: std.buf.new<std.json.Value>() })
+                    session.manifest_decls.push(decl_obj.finish())
+                },
+            }
+        } else if kind == "subscription" {
+            let id: str = ballast.util.get_str(message, "id") ?? ""
+            let display: Option<str> = ballast.util.get_str(message, "display")
+            let event_type: Option<str> = ballast.util.get_str(message, "eventType")
+            session.subs.push(SubInfo { id, display, event_type })
+        } else if kind == "ready" {
+            break
+        } else if kind == "error" {
+            let msg: str = ballast.util.get_str(message, "message") ?? "script failed"
+            close_session(move session)
+            return .Err(msg)
+        }
+    };
+    .Ok(session)
+}
+
+fn close_session(move session: Session) needs { std.sys.Net, std.sys.Process } {
+    let Session { bridge, .. } = move session
+    let mut b: ballast.bridge.Bridge = bridge
+    ballast.bridge.close(move b)
+}
+
+pub fn plan_manifest(script_path: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+    let session: Session = match init_session(script_path, "plan") {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    };
+    let declarations_copy: Vec<std.json.Value> = clone_values(session.manifest_decls)
+    close_session(move session)
+    let decl_buf: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for i in 0..declarations_copy.len() {
+        decl_buf.push(declarations_copy[i].clone())
+    };
+    let manifest: std.json.ObjectBuilder = ballast.util.obj()
+    manifest.add("declarations", std.json.Value.List { items: decl_buf })
+    manifest.add("configSchema", ballast.config.build_manifest_config_schema(declarations_copy))
+    .Ok(manifest.finish())
+}
+
+fn clone_values(items: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = Vec.new<std.json.Value>()
+    for i in 0..items.len() {
+        out.push(items[i].clone())
+    };
+    out
+}
+
+pub fn load_config_object(config_path: str) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let text: str = match ballast.config.read_text(config_path) {
+        .Ok(t) => t,
+        .Err(e) => return .Err("Could not read ${config_path}"),
+    };
+    let value: std.json.Value = match ballast.util.parse(text) {
+        .Ok(v) => v,
+        .Err(_) => return .Err("Could not parse config file ${config_path}"),
+    };
+    match value {
+        .Object { .. } => .Ok(value),
+        _ => .Err("Config file must contain a JSON object keyed by resource id"),
+    }
+}
+
+fn validate_decl(decl: Decl, config_root: std.json.Value, dotenv: Map<str, str>) -> Result<ballast.config.ObsConfig, str> needs { std.os.Libc } {
+    if decl.kind != "obs.connection" {
+        return .Err("Unknown resource kind \"${decl.kind}\"")
+    };
+    let raw: std.json.Value = match ballast.util.get_opt(config_root, decl.id) {
+        .Some(v) => v,
+        .None => return .Err("Missing config for resource \"${decl.id}\""),
+    };
+    let resolved: std.json.Value = match ballast.config.resolve_env(raw, dotenv, decl.id.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err("Invalid config for resource \"${decl.id}\": ${e}"),
+    };
+    ballast.config.validate_obs(decl.id, resolved)
+}
+
+pub fn preflight(script_path: str, config_path: str) -> Result<Vec<PreflightResult>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc } {
+    let session: Session = match init_session(script_path, "plan") {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    };
+    let decls: Vec<Decl> = clone_decls(session.decls)
+    close_session(move session)
+    let config_root: std.json.Value = match load_config_object(config_path) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    };
+    let dotenv: Map<str, str> = ballast.config.load_dotenv(config_path)
+    let results: Vec<PreflightResult> = Vec.new<PreflightResult>()
+    for i in 0..decls.len() {
+        let decl: Decl = decls[i]
+        if decl.kind != "obs.connection" {
+            results.push(PreflightResult { id: decl.id.clone(), kind: decl.kind.clone(), ok: false, error: Option.Some("Unknown resource kind \"${decl.kind}\"") })
+        } else {
+            match ballast.util.get_opt(config_root, decl.id) {
+                .None => results.push(PreflightResult { id: decl.id.clone(), kind: decl.kind.clone(), ok: false, error: Option.Some("Missing config") }),
+                .Some(raw) => {
+                    let outcome: Result<ballast.config.ObsConfig, str> = validate_decl(decl.clone(), config_root.clone(), dotenv.clone())
+                    match outcome {
+                        .Ok(_) => results.push(PreflightResult { id: decl.id.clone(), kind: decl.kind.clone(), ok: true, error: Option.None }),
+                        .Err(e) => results.push(PreflightResult { id: decl.id.clone(), kind: decl.kind.clone(), ok: false, error: Option.Some(if decl.kind == "obs.connection" { strip_prefix(e) } else { e }) }),
+                    }
+                },
+            }
+        }
+    };
+    .Ok(results)
+}
+
+fn strip_prefix(message: str) -> str {
+    // Preflight reports "Invalid config: ..." rather than resource-prefixed wording.
+    let prefix: str = "Invalid config for resource \""
+    if message.starts_with(prefix) {
+        let found: Option<u64> = try {
+            .Some(message.find("\": ")?)
+        } catch {
+            _ => .None,
+        };
+        match found {
+            .Some(at) => return "Invalid config: ${message[at + 3u64..message.len].clone()}",
+            .None => (),
+        }
+    };
+    message.clone()
+}
+
+fn clone_decls(items: Vec<Decl>) -> Vec<Decl> {
+    let out: Vec<Decl> = Vec.new<Decl>()
+    for i in 0..items.len() {
+        out.push(Decl { id: items[i].id.clone(), kind: items[i].kind.clone() })
+    };
+    out
+}
+
+pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+    let manifest: std.json.Value = match plan_manifest(script_path) {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    };
+    let config_schema: std.json.Value = ballast.util.get_opt(manifest, "configSchema") ?? ballast.util.val_null()
+    let schema_dir: str = ballast.config.dirname(config_path)
+    let base: str = ballast.config.basename(config_path)
+    let ext: str = ballast.config.extension(config_path)
+    let stem: str = if ext.len > 0u64 { base[0..base.len - ext.len].clone() } else { base.clone() }
+    let schema_name: str = "${stem}.schema.json"
+    let schema_path: str = ballast.config.join(schema_dir, schema_name)
+    match ballast.config.write_text(schema_path.clone(), ballast.config.pretty_json(config_schema)) {
+        .Ok(_) => (),
+        .Err(e) => return .Err(e),
+    };
+    let existing_result: Result<std.json.Value, str> = if (try { std.sys.Fs.exists(config_path.clone())? } catch { _ => false }) {
+        load_config_object(config_path)
+    } else {
+        .Ok(std.json.Value.Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() })
+    };
+    let existing: std.json.Value = match existing_result {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    };
+    let next: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_str(mut next, "$$schema", "./${schema_name}")
+    match existing {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] != "$$schema" {
+                    next.add(keys[i], values[i].clone())
+                }
+            }
+        },
+        _ => (),
+    };
+    match ballast.config.write_text(config_path.clone(), ballast.config.pretty_json(next.finish())) {
+        .Ok(_) => (),
+        .Err(e) => return .Err(e),
+    };
+    .Ok((schema_path, config_path.clone()))
+}
+
+fn take_conn(move held: Option<ballast.obs.Conn>) -> Option<ballast.obs.Conn> {
+    held
+}
+
+fn put_conn(mut slot: Slot, move conn: ballast.obs.Conn) {
+    slot.conn = Option.Some(conn)
+}
+
+fn take_slot_conn(mut slot: Slot) -> Option<ballast.obs.Conn> {
+    let held: Option<ballast.obs.Conn> = take_conn(move slot.conn)
+    slot.conn = Option.None
+    held
+}
+
+fn close_slots(mut slots: Vec<Slot>) needs { std.sys.Net } {
+    for i in 0..slots.len() {
+        let held: Option<ballast.obs.Conn> = take_slot_conn(mut slots[i])
+        match held {
+            .Some(c) => {
+                let cc: ballast.obs.Conn = c
+                ballast.obs.close(mut cc)
+            },
+            .None => (),
+        }
+    }
+}
+
+fn send_event(mut b: ballast.bridge.Bridge, resource: str, ev: ballast.obs.EventMsg) -> Result<(), str> needs { std.sys.Net } {
+    let o: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_str(mut o, "type", "event")
+    ballast.util.add_str(mut o, "resource", resource)
+    ballast.util.add_str(mut o, "event", ev.event_type)
+    o.add("data", ev.data)
+    ballast.bridge.send(mut b, o.finish())
+}
+
+fn forward_conn_events(mut c: ballast.obs.Conn, resource: str, mut b: ballast.bridge.Bridge) -> Result<(), str> needs { std.sys.Net } {
+    loop {
+        match ballast.obs.take_event(mut c) {
+            .Some(ev) => match send_event(mut b, resource, ev) {
+                .Ok(_) => (),
+                .Err(e) => return .Err(e),
+            },
+            .None => break,
+        }
+    };
+    .Ok(())
+}
+
+fn send_json_message(mut b: ballast.bridge.Bridge, value: std.json.Value) -> Result<(), str> needs { std.sys.Net } {
+    ballast.bridge.send(mut b, value)
+}
+
+fn poll_watch(mut poll: std.sys.Poller, fd: i32, token_raw: u64) -> bool needs { std.sys.Poll } {
+    let result: Result<(), std.sys.IoError> = try {
+        std.sys.Poll.register(mut poll, fd, std.sys.Token { raw: token_raw }, std.sys.interest(std.sys.READABLE))?
+        .Ok(())
+    } catch {
+        e => .Err(e),
+    };
+    match result {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn poll_unwatch(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll } {
+    let _ = try { std.sys.Poll.deregister(mut poll, fd)? } catch { _ => () }
+}
+
+fn connect_slot(mut slot: Slot, mut poller: std.sys.Poller, token_raw: u64, mut state: ballast.tui.State, tui_on: bool) -> Result<(), str> needs { std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Time, std.sys.Sleep } {
+    let cfg: ballast.obs.Config = ballast.obs.Config { url: slot.config.url.clone(), password: slot.config.password.clone() }
+    match ballast.obs.connect(cfg) {
+        .Ok(c) => {
+            let fd: i32 = c.fd
+            if !poll_watch(mut poller, fd, token_raw) {
+                let cc: ballast.obs.Conn = c
+                ballast.obs.close(mut cc)
+                return .Err("Could not watch OBS connection")
+            };
+            slot.conn = Option.Some(c)
+            slot.status = "connected".clone()
+            slot.reconnect_at_ms = 0i64
+            if tui_on {
+                ballast.tui.set_resource_status(mut state, slot.resource.clone(), "connected", Option.None)
+            }
+            .Ok(())
+        },
+        .Err(e) => .Err(e.message),
+    }
+}
+
+fn tui_write(text: str) needs { std.sys.Stdio } {
+    let bytes: Vec<u8> = std.text.to_bytes(text)
+    let _ = try { std.sys.Stdio.write_out(bytes)? } catch { _ => () }
+}
+
+fn get_terminal_size() -> (u64, u64) needs { std.sys.Tty } {
+    let fd: std.os.Fd = std.os.from_raw(1)
+    let result: Result<std.sys.Winsize, std.sys.IoError> = try {
+        .Ok(std.sys.Tty.winsize(fd)?)
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match result {
+        .Ok(ws) => (ws.cols.to_u64(), ws.rows.to_u64()),
+        .Err(_) => (80u64, 24u64),
+    }
+}
+
+fn enter_tui() -> Option<std.sys.TtyMode> needs { std.sys.Tty, std.sys.Stdio } {
+    let fd: std.os.Fd = std.os.from_raw(0)
+    let result: Result<std.sys.TtyMode, std.sys.IoError> = try {
+        .Ok(std.sys.Tty.raw_mode(fd)?)
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match result {
+        .Ok(mode) => {
+            tui_write("\u{1b}[?1049h\u{1b}[?25l")
+            Option.Some(mode)
+        },
+        .Err(_) => Option.None,
+    }
+}
+
+fn leave_tui(mode: std.sys.TtyMode) needs { std.sys.Tty, std.sys.Stdio } {
+    tui_write("\u{1b}[?25h\u{1b}[?1049l")
+    let fd: std.os.Fd = std.os.from_raw(0)
+    let _ = try { std.sys.Tty.restore(fd, mode)? } catch { _ => () }
+    let _ = std.os.into_raw(move fd)
+}
+
+fn read_stdin_into(mut buf: std.bytes.Bytes) needs { std.sys.Stdio } {
+    let chunk: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256)
+    let result: Result<u64, std.sys.IoError> = try {
+        .Ok(std.sys.Stdio.read_in(mut chunk)?)
+    } catch {
+        e => .Err(e),
+    };
+    match result {
+        .Ok(n) => {
+            if n > 0u64 {
+                buf.push_bytes(chunk.view_of())
+            }
+        },
+        .Err(_) => (),
+    }
+}
+
+fn send_rpc_result(mut b: ballast.bridge.Bridge, id: i64, ok: bool, value: std.json.Value, error: Option<str>) -> Result<(), str> needs { std.sys.Net } {
+    let fixed: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_str(mut fixed, "type", "rpcResult")
+    ballast.util.add_num(mut fixed, "id", id)
+    fixed.add("ok", std.json.Value.Bool { value: ok })
+    if ok {
+        fixed.add("value", value)
+    } else {
+        ballast.util.add_str(mut fixed, "error", error ?? "RPC failed")
+    };
+    send_json_message(mut b, fixed.finish())
+}
+
+fn handle_rpc(
+    mut session: Session,
+    mut slots: Vec<Slot>,
+    mut poller: std.sys.Poller,
+    mut state: ballast.tui.State,
+    tui_on: bool,
+    message: std.json.Value
+) -> Result<(), str> needs { std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Clock, std.sys.Sleep, std.sys.Stdio } {
+    let id: i64 = ballast.util.get_i64(message, "id") ?? -1
+    let method: str = ballast.util.get_str(message, "method") ?? ""
+    let resource: str = ballast.util.get_str(message, "resource") ?? ""
+    let slot_idx: Option<u64> = Option.None
+    for i in 0..slots.len() {
+        if slots[i].resource == resource {
+            slot_idx = Option.Some(i)
+            break
+        }
+    };
+    let idx: u64 = match slot_idx {
+        .Some(i) => i,
+        .None => {
+            let _ = send_rpc_result(mut session.bridge, id, false, ballast.util.val_null(), Option.Some("Unknown resource \"${resource}\""))
+            return .Ok(())
+        },
+    };
+    if method == "call" {
+        let request_type: str = ballast.util.get_str(message, "requestType") ?? ""
+        let request_data: std.json.Value = ballast.util.get_opt(message, "requestData") ?? ballast.util.val_null()
+        loop {
+            let held: Option<ballast.obs.Conn> = take_slot_conn(mut slots[idx])
+            match held {
+                .Some(c) => {
+                    let cc: ballast.obs.Conn = c
+                    let outcome: Result<std.json.Value, ballast.obs.Failure> = ballast.obs.call(mut cc, request_type.clone(), request_data.clone())
+                    let resource_name: str = slots[idx].resource.clone()
+                    let fwd: Result<(), str> = forward_conn_events(mut cc, resource_name.clone(), mut session.bridge)
+                    match outcome {
+                        .Ok(value) => {
+                            put_conn(mut slots[idx], move cc)
+                            let _ = fwd
+                            let _ = send_rpc_result(mut session.bridge, id, true, value, Option.None)
+                            return .Ok(())
+                        },
+                        .Err(failure) => {
+                            let raw_fd: i32 = cc.fd
+                            ballast.obs.close(mut cc)
+                            poll_unwatch(mut poller, raw_fd)
+                            slots[idx].conn = Option.None
+                            slots[idx].status = "reconnecting".clone()
+                            slots[idx].reconnect_at_ms = now_ms() + 3000i64
+                            if tui_on {
+                                ballast.tui.set_resource_status(mut state, resource_name, "reconnecting", Option.Some(failure.message.clone()))
+                            };
+                            // Fall through to reconnect loop below.
+                        },
+                    }
+                },
+                .None => (),
+            };
+            // Wait/reconnect until a live socket is restored.
+            loop {
+                let deadline: i64 = slots[idx].reconnect_at_ms
+                let now: i64 = now_ms()
+                if now < deadline {
+                    let wait_ns: u64 = ((deadline - now) * 1_000_000i64).to_u64()
+                    std.sys.Sleep.sleep(wait_ns)
+                };
+                let cfg: ballast.obs.Config = ballast.obs.Config { url: slots[idx].config.url.clone(), password: slots[idx].config.password.clone() }
+                match ballast.obs.connect(cfg) {
+                    .Ok(c) => {
+                        let token: u64 = 10u64 + idx
+                        let raw_fd: i32 = c.fd
+                        if poll_watch(mut poller, raw_fd, token) {
+                            slots[idx].conn = Option.Some(c)
+                            slots[idx].status = "connected".clone()
+                            slots[idx].reconnect_at_ms = 0i64
+                            if tui_on {
+                                ballast.tui.set_resource_status(mut state, resource.clone(), "connected", Option.None)
+                            };
+                            break
+                        } else {
+                            let cc: ballast.obs.Conn = c
+                            ballast.obs.close(mut cc)
+                            slots[idx].reconnect_at_ms = now_ms() + 3000i64
+                        }
+                    },
+                    .Err(e) => {
+                        slots[idx].reconnect_at_ms = now_ms() + 3000i64
+                        if tui_on {
+                            ballast.tui.set_resource_status(mut state, resource.clone(), "reconnecting", Option.Some(e.message.clone()))
+                        }
+                    },
+                }
+            }
+        }
+    };
+    if method == "batch" {
+        let _ = send_rpc_result(mut session.bridge, id, false, ballast.util.val_null(), Option.Some("Request batches are not supported by the Blood OBS runtime yet"))
+        return .Ok(())
+    };
+    let _ = send_rpc_result(mut session.bridge, id, false, ballast.util.val_null(), Option.Some("Unsupported bridge RPC method \"${method}\""))
+    .Ok(())
+}
+
+fn handle_bridge_message(
+    mut session: Session,
+    mut slots: Vec<Slot>,
+    mut poller: std.sys.Poller,
+    mut state: ballast.tui.State,
+    tui_on: bool,
+    message: std.json.Value
+) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Clock, std.sys.Sleep, std.sys.Stdio, std.os.Libc } {
+    let kind: str = ballast.util.get_str(message, "type") ?? ""
+    if kind == "rpc" {
+        return handle_rpc(mut session, mut slots, mut poller, mut state, tui_on, message)
+    };
+    if kind == "log" {
+        let level: str = ballast.util.get_str(message, "level") ?? "INFO"
+        let text: str = ballast.util.get_str(message, "message") ?? ""
+        if tui_on {
+            let resource: Option<str> = ballast.util.get_str(message, "resource")
+            let subscription: Option<str> = ballast.util.get_str(message, "subscription")
+            match resource {
+                .Some(id) => ballast.tui.add_resource_log(mut state, id, level.clone(), text.clone()),
+                .None => match subscription {
+                    .Some(id) => ballast.tui.add_subscription_log(mut state, id, level.clone(), text.clone()),
+                    .None => ballast.tui.add_stdout_log(mut state, level.clone(), text.clone()),
+                },
+            }
+        } else {
+            print_line("[${ballast.tui.now_text()}] ${level} (#1): ${text}")
+        }
+        return .Ok(())
+    };
+    if kind == "subscriptionEvent" {
+        if tui_on {
+            let id: str = ballast.util.get_str(message, "id") ?? ""
+            let event: std.json.Value = ballast.util.get_opt(message, "event") ?? ballast.util.val_null()
+            ballast.tui.add_subscription_event(mut state, id, event)
+        };
+        return .Ok(())
+    };
+    if kind == "subscriptionChanged" {
+        if tui_on {
+            let id: str = ballast.util.get_str(message, "id") ?? ""
+            let status: str = ballast.util.get_str(message, "status") ?? ""
+            let error: Option<str> = ballast.util.get_str(message, "error")
+            ballast.tui.set_subscription_status(mut state, id, status, error)
+        };
+        return .Ok(())
+    };
+    if kind == "done" {
+        ballast.tui.set_run_status(mut state, "finished", Option.None)
+        return .Ok(())
+    };
+    if kind == "error" {
+        let text: str = ballast.util.get_str(message, "message") ?? "script failed"
+        ballast.tui.set_run_status(mut state, "failed", Option.Some(text.clone()))
+        return .Err(text)
+    };
+    .Ok(())
+}
+
+fn find_decl_slot(slots: Vec<Slot>, resource: str) -> Option<u64> {
+    for i in 0..slots.len() {
+        if slots[i].resource == resource {
+            return .Some(i)
+        }
+    };
+    .None
+}
+
+fn run_after_init(
+    mut session: Session,
+    script_path: str,
+    config_path: str,
+    interactive: bool
+) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Dns, std.sys.Random, std.sys.Time, std.sys.Clock, std.sys.Sleep, std.sys.Stdio, std.sys.Tty, std.os.Libc } {
+    let config_root: std.json.Value = match load_config_object(config_path) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    };
+    let dotenv: Map<str, str> = ballast.config.load_dotenv(config_path)
+    let title: str = ballast.config.basename(script_path)
+    let state: ballast.tui.State = ballast.tui.new_state(title.clone())
+    let ids: Vec<str> = Vec.new<str>()
+    let kinds: Vec<str> = Vec.new<str>()
+    for i in 0..session.decls.len() {
+        ids.push(session.decls[i].id.clone())
+        kinds.push(session.decls[i].kind.clone())
+    };
+    ballast.tui.declare_resources(mut state, ids, kinds)
+    let sub_ids: Vec<str> = Vec.new<str>()
+    let sub_displays: Vec<Option<str>> = Vec.new<Option<str>>()
+    let sub_types: Vec<Option<str>> = Vec.new<Option<str>>()
+    for i in 0..session.subs.len() {
+        sub_ids.push(session.subs[i].id.clone())
+        sub_displays.push(session.subs[i].display.clone())
+        sub_types.push(session.subs[i].event_type.clone())
+    };
+    ballast.tui.declare_subscriptions(mut state, sub_ids, sub_displays, sub_types)
+
+    let configs: Vec<ballast.obs.Config> = Vec.new<ballast.obs.Config>()
+    for i in 0..session.decls.len() {
+        let decl: Decl = Decl { id: session.decls[i].id.clone(), kind: session.decls[i].kind.clone() }
+        match validate_decl(decl.clone(), config_root.clone(), dotenv.clone()) {
+            .Ok(cfg) => configs.push(ballast.obs.Config { url: cfg.url, password: cfg.password }),
+            .Err(e) => {
+                if interactive {
+                    ballast.tui.set_resource_status(mut state, decl.id.clone(), "failed", Option.Some(e.clone()))
+                };
+                return .Err(e)
+            },
+        }
+    };
+
+    let slots: Vec<Slot> = Vec.new<Slot>()
+    for i in 0..session.decls.len() {
+        slots.push(Slot {
+            resource: session.decls[i].id.clone(),
+            config: ballast.obs.Config { url: configs[i].url.clone(), password: configs[i].password.clone() },
+            conn: Option.None,
+            reconnect_at_ms: 0i64,
+            status: "pending".clone()
+        })
+    };
+
+    let tui_mode: Option<std.sys.TtyMode> = Option.None
+    if interactive {
+        tui_mode = enter_tui()
+    } else {
+        tui_mode = Option.None
+    };
+
+    // Connect resources.
+    let open_result: Result<std.sys.Poller, std.sys.IoError> = try {
+        .Ok(std.sys.Poll.open()?)
+    } catch {
+        e => .Err(e),
+    };
+    let poller: std.sys.Poller = match open_result {
+        .Ok(p) => p,
+        .Err(_) => {
+            match tui_mode { .Some(mode) => leave_tui(mode), .None => () };
+            return .Err("Could not create poller")
+        },
+    };
+    let connect_error: Option<str> = Option.None
+    for i in 0..slots.len() {
+        if interactive {
+            ballast.tui.set_resource_status(mut state, slots[i].resource.clone(), "connecting", Option.None)
+        };
+        let token: u64 = 10u64 + i
+        match connect_slot(mut slots[i], mut poller, token, mut state, interactive) {
+            .Ok(_) => (),
+            .Err(e) => {
+                if interactive {
+                    ballast.tui.set_resource_status(mut state, slots[i].resource.clone(), "failed", Option.Some(e.clone()))
+                };
+                connect_error = Option.Some(e)
+                break
+            },
+        }
+    };
+    match connect_error {
+        .Some(e) => {
+            close_slots(mut slots)
+            match tui_mode { .Some(mode) => leave_tui(mode), .None => () };
+            return .Err(e)
+        },
+        .None => (),
+    };
+
+    // Start the script runtime.
+    let start_msg: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_str(mut start_msg, "type", "start")
+    match ballast.bridge.send(mut session.bridge, start_msg.finish()) {
+        .Ok(_) => (),
+        .Err(e) => {
+            close_slots(mut slots)
+            match tui_mode { .Some(mode) => leave_tui(mode), .None => () };
+            return .Err(e)
+        },
+    };
+
+    let bridge_token: u64 = 1u64
+    if !poll_watch(mut poller, session.bridge.fd, bridge_token) {
+        close_slots(mut slots)
+        match tui_mode { .Some(mode) => leave_tui(mode), .None => () };
+        return .Err("Could not watch script bridge")
+    };
+    let stdin_token: u64 = 2u64
+    if interactive {
+        let _ = poll_watch(mut poller, 0i32, stdin_token)
+    };
+
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let input_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64)
+    let quit: bool = false
+    let finished: bool = false
+    let run_error: Option<str> = Option.None
+    let dirty: bool = true
+    let color: bool = if interactive { color_enabled() } else { false }
+
+    // Draw initial TUI frame.
+    if interactive {
+        let (cols, rows) = get_terminal_size()
+        tui_write(ballast.tui.render(state, cols, rows, color))
+        dirty = false
+    };
+
+    while true {
+        if quit || (!interactive && (finished || run_error is .Some(_))) {
+            break
+        };
+        // Reconnect timers for disconnected slots.
+        let next_wait_ns: u64 = if interactive { 100_000_000u64 } else { 500_000_000u64 }
+        let now: i64 = now_ms()
+        let reconnect_idx: i64 = -1
+        for i in 0..slots.len() {
+            if slots[i].conn is .None && slots[i].reconnect_at_ms > 0i64 {
+                if slots[i].reconnect_at_ms <= now {
+                    reconnect_idx = i.to_i64()
+                    break
+                };
+                let delta: i64 = slots[i].reconnect_at_ms - now
+                let wait_ns: u64 = (delta * 1_000_000i64).to_u64()
+                if wait_ns < next_wait_ns { next_wait_ns = wait_ns }
+            }
+        };
+        if reconnect_idx >= 0i64 {
+            let idx: u64 = reconnect_idx.to_u64()
+            let token: u64 = 10u64 + idx
+            let cfg: ballast.obs.Config = ballast.obs.Config { url: slots[idx].config.url.clone(), password: slots[idx].config.password.clone() }
+            let resource_name: str = slots[idx].resource.clone()
+            match ballast.obs.connect(cfg) {
+                .Ok(c) => {
+                    let raw_fd: i32 = c.fd
+                    if poll_watch(mut poller, raw_fd, token) {
+                        slots[idx].conn = Option.Some(c)
+                        slots[idx].status = "connected".clone()
+                        slots[idx].reconnect_at_ms = 0i64
+                        if interactive {
+                            ballast.tui.set_resource_status(mut state, resource_name, "connected", Option.None)
+                        }
+                        dirty = true
+                    } else {
+                        let cc: ballast.obs.Conn = c
+                        ballast.obs.close(mut cc)
+                        slots[idx].reconnect_at_ms = now_ms() + 3000i64
+                    }
+                },
+                .Err(e) => {
+                    slots[idx].reconnect_at_ms = now_ms() + 3000i64
+                    if interactive {
+                        ballast.tui.set_resource_status(mut state, resource_name, "reconnecting", Option.Some(e.message.clone()))
+                    };
+                    dirty = true
+                },
+            };
+            continue
+        };
+
+        let waited: Result<u64, std.sys.IoError> = try {
+            .Ok(std.sys.Poll.wait(mut poller, mut events, .Some(next_wait_ns))?)
+        } catch {
+            e => .Err(e),
+        };
+        let ready_count: u64 = match waited {
+            .Ok(n) => n,
+            .Err(_) => {
+                run_error = Option.Some("Poll failed")
+                break
+            },
+        };
+        for ei in 0..ready_count {
+            let ev: std.sys.PollEvent = events[ei]
+            let tok: u64 = ev.token.raw
+            if tok == bridge_token {
+                let alive: bool = ballast.bridge.fill(mut session.bridge)
+                let messages: Vec<std.json.Value> = ballast.bridge.drain(mut session.bridge)
+                for mi in 0..messages.len() {
+                    let msg: std.json.Value = messages[mi]
+                    let kind: str = ballast.util.get_str(msg, "type") ?? ""
+                    if kind == "done" {
+                        if interactive {
+                            let _ = handle_bridge_message(mut session, mut slots, mut poller, mut state, interactive, msg)
+                            finished = true
+                            dirty = true
+                        } else {
+                            finished = true
+                        }
+                    } else if kind == "error" {
+                        let text: str = ballast.util.get_str(msg, "message") ?? "script failed"
+                        run_error = Option.Some(text)
+                        if interactive {
+                            let _ = handle_bridge_message(mut session, mut slots, mut poller, mut state, interactive, msg)
+                            dirty = true
+                        }
+                    } else {
+                        match handle_bridge_message(mut session, mut slots, mut poller, mut state, interactive, msg) {
+                            .Ok(_) => (),
+                            .Err(e) => {
+                                run_error = Option.Some(e)
+                            },
+                        }
+                    };
+                    dirty = true
+                };
+                if !alive && !finished && run_error is .None {
+                    run_error = Option.Some("Script bridge closed unexpectedly")
+                }
+            } else if tok == stdin_token {
+                read_stdin_into(mut input_buf)
+                // Parse raw terminal key bytes.
+                while input_buf.len() > 0u64 && !quit {
+                    let b0: u8 = peek_byte(input_buf, 0u64)
+                    if b0 == 27u8 {
+                        if input_buf.len() == 1u64 {
+                            quit = true
+                            break
+                        };
+                        if input_buf.len() >= 3u64 && peek_byte(input_buf, 1u64) == 91u8 {
+                            let code: u8 = peek_byte(input_buf, 2u64)
+                            if code == 65u8 {
+                                ballast.tui.move_selection(mut state, -1i64)
+                                consume_input(mut input_buf, 3u64)
+                                dirty = true
+                                break
+                            } else if code == 66u8 {
+                                ballast.tui.move_selection(mut state, 1i64)
+                                consume_input(mut input_buf, 3u64)
+                                dirty = true
+                                break
+                            } else if code == 70u8 {
+                                ballast.tui.follow_selected(mut state)
+                                consume_input(mut input_buf, 3u64)
+                                dirty = true
+                                break
+                            } else if code == 53u8 || code == 54u8 || code == 52u8 {
+                                let (cols_tmp, rows_tmp) = get_terminal_size()
+                                let page: i64 = if rows_tmp > 4u64 { (rows_tmp - 4u64).to_i64() } else { 1i64 }
+                                if code == 53u8 {
+                                    ballast.tui.scroll_selected(mut state, page)
+                                } else if code == 54u8 {
+                                    ballast.tui.scroll_selected(mut state, -page)
+                                } else {
+                                    ballast.tui.follow_selected(mut state)
+                                };
+                                consume_input(mut input_buf, 4u64)
+                                dirty = true
+                                break
+                            } else {
+                                consume_input(mut input_buf, 1u64)
+                                continue
+                            }
+                        } else {
+                            consume_input(mut input_buf, 1u64)
+                            continue
+                        }
+                    } else if b0 == 9u8 {
+                        let count: u64 = ballast.tui.selectable_count(state)
+                        if state.selected + 1u64 >= count {
+                            let steps: i64 = -(count.to_i64())
+                            ballast.tui.move_selection(mut state, steps)
+                        } else {
+                            ballast.tui.move_selection(mut state, 1i64)
+                        }
+                        consume_input(mut input_buf, 1u64)
+                        dirty = true
+                        break
+                    } else if b0 == 113u8 || b0 == 3u8 {
+                        quit = true
+                        break
+                    } else {
+                        consume_input(mut input_buf, 1u64)
+                        continue
+                    }
+                }            } else if tok >= 10u64 {
+                let idx: u64 = tok - 10u64
+                if idx < slots.len() {
+                    let held: Option<ballast.obs.Conn> = take_slot_conn(mut slots[idx])
+                    match held {
+                        .Some(c) => {
+                            let cc: ballast.obs.Conn = c
+                            let out_events: Vec<ballast.obs.EventMsg> = Vec.new<ballast.obs.EventMsg>()
+                            let resource_name: str = slots[idx].resource.clone()
+                            let outcome: Result<bool, ballast.obs.Failure> = ballast.obs.pump(mut cc, mut out_events)
+                            let raw_fd: i32 = cc.fd
+                            let still_open: bool = false
+                            let reason: str = "connection closed".clone()
+                            match outcome {
+                                .Ok(open) => if open {
+                                    still_open = true
+                                } else {
+                                    reason = "connection closed".clone()
+                                },
+                                .Err(f) => reason = f.message.clone(),
+                            };
+                            if still_open {
+                                slots[idx].conn = Option.Some(cc)
+                                // forward events collected by pump
+                                for evi in 0..out_events.len() {
+                                    let ev: ballast.obs.EventMsg = out_events[evi]
+                                    match send_event(mut session.bridge, resource_name.clone(), ev) {
+                                        .Ok(_) => (),
+                                        .Err(e) => {
+                                            run_error = Option.Some(e)
+                                        },
+                                    }
+                                    dirty = true
+                                }
+                            } else {
+                                ballast.obs.close(mut cc)
+                                poll_unwatch(mut poller, raw_fd)
+                                slots[idx].conn = Option.None
+                                slots[idx].status = "reconnecting".clone()
+                                slots[idx].reconnect_at_ms = now_ms() + 3000i64
+                                if interactive {
+                                    ballast.tui.set_resource_status(mut state, resource_name, "reconnecting", Option.Some(reason))
+                                };
+                                dirty = true
+                            }
+                        },
+                        .None => (),
+                    }
+                }
+            }
+        };
+        if dirty && interactive {
+            let (cols, rows) = get_terminal_size()
+            tui_write(ballast.tui.render(state, cols, rows, color))
+            dirty = false
+        }
+    };
+
+    close_slots(mut slots)
+    if interactive {
+        for i in 0..slots.len() {
+            ballast.tui.set_resource_status(mut state, slots[i].resource.clone(), "disconnected", Option.None)
+        }
+    };
+    poll_unwatch(mut poller, 0i32)
+    let _ = try { std.sys.Poll.close(mut poller)? } catch { _ => () }
+    match tui_mode { .Some(mode) => leave_tui(mode), .None => () };
+    match run_error {
+        .Some(e) => .Err(e),
+        .None => .Ok(()),
+    }
+}
+
+fn peek_byte(buf: std.bytes.Bytes, idx: u64) -> u8 {
+    buf.view_of()[idx]
+}
+
+fn consume_input(mut buf: std.bytes.Bytes, n: u64) {
+    if n >= buf.len() {
+        buf.clear()
+    } else {
+        buf.consume(n)
+    }
+}
+
+pub fn run_command(script_path: str, config_path: str, interactive: bool) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Dns, std.sys.Random, std.sys.Time, std.sys.Clock, std.sys.Sleep, std.sys.Stdio, std.sys.Tty, std.os.Libc } {
+    let session: Session = match init_session(script_path, "run") {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    };
+    let result: Result<(), str> = run_after_init(mut session, script_path, config_path, interactive);
+    close_session(move session)
+    result
+}

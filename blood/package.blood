@@ -1,0 +1,7 @@
+Package {
+    name: "ballast"
+    entry: "ballast.main"
+    ffi: .Some { value: Ffi {} }
+    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Tty, .Clock, .Time, .Sleep, .Random]
+    test_caps: [.Fs, .Net, .Process, .Env, .Stdio, .Tty, .Clock, .Time, .Sleep, .Random]
+}

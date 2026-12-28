@@ -1,0 +1,690 @@
+namespace ballast.obs;
+
+pub struct Failure {
+    message: str
+}
+
+pub struct Config {
+    url: str,
+    password: Option<str>
+}
+
+pub struct EventMsg {
+    event_type: str,
+    data: std.json.Value
+}
+
+pub struct Conn {
+    fd: i32,
+    open: bool,
+    inbox: std.bytes.Bytes,
+    next_id: u64,
+    pending_events: Vec<EventMsg>
+}
+
+pub struct ParsedUrl {
+    host: str,
+    port: u16,
+    path: str
+}
+
+pub fn failure(message: str) -> Failure {
+    Failure { message: message.clone() }
+}
+
+pub fn parse_ws_url(url: str) -> Result<ParsedUrl, Failure> {
+    if url.starts_with("wss://") {
+        return .Err(failure("wss:// connections are not supported in the Blood runtime yet"))
+    };
+    if !url.starts_with("ws://") {
+        return .Err(failure("Invalid OBS WebSocket URL \"${url}\": expected ws://host:port/path"))
+    };
+    let rest: str = url[5..url.len]
+    let slash: Option<u64> = try {
+        .Some(rest.find("/")?)
+    } catch {
+        _ => .None,
+    };
+    let authority: str = ""
+    let path: str = "/"
+    match slash {
+        .Some(idx) => {
+            authority = rest[0..idx].clone()
+            path = rest[idx..rest.len].clone()
+        },
+        .None => {
+            authority = rest.clone()
+        },
+    };
+    if authority.len == 0 {
+        return .Err(failure("Invalid OBS WebSocket URL \"${url}\": missing host"))
+    };
+    let colon: Option<u64> = try {
+        .Some(authority.find(":")?)
+    } catch {
+        _ => .None,
+    };
+    let host: str = authority.clone()
+    let port: u16 = 80
+    match colon {
+        .Some(idx) => {
+            host = authority[0..idx].clone()
+            let port_text: str = authority[idx + 1..authority.len]
+            let parsed: Option<u16> = try {
+                let v: u64 = std.num.parse_u64(port_text)?
+                if v > 65535u64 { .None } else { .Some(v.to_u16()) }
+            } catch {
+                _ => .None,
+            };
+            match parsed {
+                .Some(p) => port = p,
+                .None => return .Err(failure("Invalid OBS WebSocket URL \"${url}\": bad port")),
+            }
+        },
+        .None => (),
+    };
+    .Ok(ParsedUrl { host, port, path })
+}
+
+fn index_of(text: str, needle: str) -> u64 {
+    let i: u64 = 0
+    while i + needle.len <= text.len {
+        if text[i..i + needle.len] == needle {
+            return i
+        };
+        i += 1
+    };
+    text.len
+}
+
+fn parse_ipv4(host: str) -> Option<u32> {
+    let parts: Vec<str> = host.split(".")
+    if parts.len() != 4u64 {
+        return .None
+    };
+    let acc: u32 = 0
+    for i in 0..4 {
+        let text: str = parts[i].trim()
+        let v: Option<u32> = try {
+            let n: u64 = std.num.parse_u64(text)?
+            if n > 255u64 { .None } else { .Some(n.to_u32()) }
+        } catch {
+            _ => .None,
+        };
+        match v {
+            .Some(n) => acc = (acc << 8) | n,
+            .None => return .None,
+        }
+    };
+    .Some(acc)
+}
+
+fn resolve_host(host: str) -> Result<u32, Failure> needs { std.sys.Dns } {
+    if host == "localhost" {
+        return .Ok(2130706433u32)
+    };
+    match parse_ipv4(host) {
+        .Some(ip) => return .Ok(ip),
+        .None => (),
+    };
+    let addresses: Vec<str> = try {
+        std.sys.Dns.resolve(host)?
+    } catch {
+        _ => return .Err(failure("Could not resolve host \"${host}\"")),
+    };
+    for i in 0..addresses.len() {
+        match parse_ipv4(addresses[i]) {
+            .Some(ip) => return .Ok(ip),
+            .None => (),
+        }
+    };
+    .Err(failure("Could not resolve \"${host}\" to an IPv4 address"))
+}
+
+fn wait_readable(raw: i32, timeout_ns: u64) -> bool needs { std.sys.Poll } {
+    let result: Result<bool, std.sys.IoError> = try {
+        let mut poll: std.sys.Poller = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: 1u64 }, std.sys.interest(std.sys.READABLE))?
+        let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+        let count: u64 = std.sys.Poll.wait(mut poll, mut ready, .Some(timeout_ns))?
+        let _ = try { std.sys.Poll.close(mut poll)? } catch { _ => () }
+        .Ok(count > 0u64 && ready.len() > 0u64)
+    } catch {
+        e => .Err(e),
+    };
+    match result {
+        .Ok(v) => v,
+        .Err(_) => false,
+    }
+}
+
+fn raw_close(raw: i32) needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let _ = try { std.sys.Net.close(move fd)? } catch { _ => () }
+}
+
+fn raw_send(raw: i32, bytes: [u8]) -> Result<(), Failure> needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let outcome: Result<(), std.sys.IoError> = try {
+        std.sys.Net.send(fd, bytes)?
+        .Ok(())
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(failure("socket write failed")),
+    }
+}
+
+fn raw_recv(raw: i32, mut into: std.bytes.Bytes, spare: u64) -> Result<u64, Failure> needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let outcome: Result<u64, std.sys.IoError> = try {
+        let n: u64 = std.sys.Net.recv_upto(fd, mut into, spare)?
+        .Ok(n)
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(n) => .Ok(n),
+        .Err(_) => .Err(failure("socket read failed")),
+    }
+}
+
+fn fill_blocking(mut c: Conn, timeout_ns: u64) -> Result<(), Failure> needs { std.sys.Net, std.sys.Poll } {
+    if !c.open {
+        return .Err(failure("connection closed"))
+    };
+    if !wait_readable(c.fd, timeout_ns) {
+        return .Err(failure("connection timed out"))
+    };
+    match raw_recv(c.fd, mut c.inbox, 8192) {
+        .Ok(n) => if n == 0u64 {
+            c.open = false
+            .Err(failure("connection closed"))
+        } else {
+            .Ok(())
+        },
+        .Err(e) => {
+            c.open = false
+            .Err(e)
+        },
+    }
+}
+
+pub enum Frame {
+    Incomplete,
+    Text { payload: str },
+    Ping { payload: std.bytes.Bytes },
+    Pong,
+    Close,
+    Other
+}
+
+fn take_frame(mut inbox: std.bytes.Bytes) -> Frame {
+    let view: [u8] = inbox.view_of()
+    let len: u64 = view.len
+    if len < 2u64 {
+        return .Incomplete
+    };
+    let b0: u8 = view[0]
+    let b1: u8 = view[1]
+    let opcode: u8 = b0 & 0x0F
+    let mut_at: u64 = 2u64
+    let mut_plen: u64 = (b1 & 0x7F).to_u64()
+    if mut_plen == 126u64 {
+        if len < 4u64 {
+            return .Incomplete
+        };
+        mut_plen = (view[2].to_u64() << 8) | view[3].to_u64()
+        mut_at = 4u64
+    } else if mut_plen == 127u64 {
+        if len < 10u64 {
+            return .Incomplete
+        };
+        mut_plen = 0u64
+        for i in 2..10 {
+            mut_plen = (mut_plen << 8) | view[i].to_u64()
+        };
+        mut_at = 10u64
+    };
+    let masked: bool = (b1 & 0x80) != 0u8
+    let mask: [u8; 4] = [0u8; 4]
+    if masked {
+        if len < mut_at + 4u64 {
+            return .Incomplete
+        };
+        mask[0] = view[mut_at]
+        mask[1] = view[mut_at + 1u64]
+        mask[2] = view[mut_at + 2u64]
+        mask[3] = view[mut_at + 3u64]
+        mut_at += 4u64
+    };
+    if len < mut_at + mut_plen {
+        return .Incomplete
+    };
+    let payload: std.bytes.Bytes = std.bytes.Bytes.with_capacity(mut_plen)
+    for i in 0..mut_plen {
+        let byte: u8 = view[mut_at + i]
+        if masked {
+            payload.push_byte(byte ^ mask[i % 4u64])
+        } else {
+            payload.push_byte(byte)
+        }
+    };
+    inbox.consume(mut_at + mut_plen)
+    if opcode == 1u8 {
+        return .Text { payload: std.text.from_utf8_lossy(payload.view_of()) }
+    };
+    if opcode == 9u8 {
+        return .Ping { payload }
+    };
+    if opcode == 8u8 {
+        return .Close
+    };
+    if opcode == 10u8 {
+        return .Pong
+    };
+    .Other
+}
+
+fn send_frame(mut c: Conn, opcode: u8, payload: [u8]) -> Result<(), Failure> needs { std.sys.Net, std.sys.Random } {
+    let mask_vec: Vec<u8> = try {
+        std.sys.Random.bytes(4)?
+    } catch {
+        _ => return .Err(failure("could not generate websocket mask")),
+    };
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(payload.len + 14u64)
+    out.push_byte(0x80u8 | (opcode & 0x0Fu8))
+    if payload.len < 126u64 {
+        out.push_byte(0x80u8 | payload.len.to_u8())
+    } else if payload.len <= 65535u64 {
+        out.push_byte(0x80u8 | 126u8)
+        out.push_byte((payload.len >> 8u64).to_u8())
+        out.push_byte((payload.len & 0xFFu64).to_u8())
+    } else {
+        out.push_byte(0x80u8 | 127u8)
+        for i in 0..8u64 {
+            out.push_byte((payload.len >> (56u64 - i * 8u64)).to_u8())
+        }
+    };
+    for i in 0..4u64 {
+        out.push_byte(mask_vec[i])
+    };
+    for i in 0..payload.len {
+        out.push_byte(payload[i] ^ mask_vec[i % 4u64])
+    };
+    raw_send(c.fd, out.view_of())
+}
+
+pub fn send_text(mut c: Conn, text: str) -> Result<(), Failure> needs { std.sys.Net, std.sys.Random } {
+    send_frame(mut c, 1u8, std.text.to_bytes(text))
+}
+
+fn read_text(mut c: Conn, timeout_ns: u64) -> Result<str, Failure> needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
+    loop {
+        match take_frame(mut c.inbox) {
+            .Text { payload } => return .Ok(payload),
+            .Ping { payload } => {
+                match send_frame(mut c, 10u8, payload.view_of()) {
+                    .Ok(_) => (),
+                    .Err(e) => return .Err(e),
+                }
+                continue
+            },
+            .Close => {
+                c.open = false
+                return .Err(failure("connection closed"))
+            },
+            .Pong | .Other => continue,
+            .Incomplete => match fill_blocking(mut c, timeout_ns) {
+                .Ok(_) => continue,
+                .Err(e) => return .Err(e),
+            },
+        }
+    }
+}
+
+fn base64_of(bytes: [u8]) -> str {
+    let out: str = ""
+    std.enc.push_base64(mut out, bytes, bytes.len, std.enc.Base64.Standard)
+    out
+}
+
+fn auth_response(password: str, salt: str, challenge: str) -> str {
+    let first_input: str = "${password}${salt}"
+    let first_digest: [u8; 32] = std.crypto.sha256(std.text.to_bytes(first_input))
+    let secret: str = base64_of(first_digest)
+    let second_input: str = "${secret}${challenge}"
+    let second_digest: [u8; 32] = std.crypto.sha256(std.text.to_bytes(second_input))
+    base64_of(second_digest)
+}
+
+fn parse_hello(text: str) -> Result<std.json.Value, Failure> {
+    match ballast.util.parse(text) {
+        .Ok(v) => {
+            let op: i64 = ballast.util.get_i64(v, "op") ?? -1
+            if op != 0 {
+                return .Err(failure("OBS hello failed: unexpected opcode ${op}"))
+            };
+            match ballast.util.get_opt(v, "d") {
+                .Some(d) => .Ok(d),
+                .None => .Err(failure("OBS hello missing data")),
+            }
+        },
+        .Err(_) => .Err(failure("OBS sent malformed JSON during handshake")),
+    }
+}
+
+pub fn connect(config: Config) -> Result<Conn, Failure> needs { std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll } {
+    match connect_inner(config) {
+        .Ok(c) => .Ok(c),
+        .Err(e) => .Err(e),
+    }
+}
+
+fn connect_inner(config: Config) -> Result<Conn, Failure> needs { std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll } {
+    let parsed: ParsedUrl = match parse_ws_url(config.url) {
+        .Ok(u) => u,
+        .Err(e) => return .Err(e),
+    };
+    let addr: u32 = match resolve_host(parsed.host) {
+        .Ok(ip) => ip,
+        .Err(e) => return .Err(e),
+    };
+    let connected: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Net.connect(addr, parsed.port, .None)?)
+    } catch {
+        e => .Err(e),
+    };
+    let fd: std.os.Fd = match connected {
+        .Ok(f) => f,
+        .Err(_) => return .Err(failure("Could not connect to OBS at ${config.url}")),
+    };
+    let raw: i32 = std.os.into_raw(move fd)
+    let mut c: Conn = Conn {
+        fd: raw,
+        open: true,
+        inbox: std.bytes.Bytes.with_capacity(8192),
+        next_id: 0u64,
+        pending_events: Vec.new<EventMsg>()
+    };
+    let key_bytes: Vec<u8> = try {
+        std.sys.Random.bytes(16)?
+    } catch {
+        _ => {
+            raw_close(raw)
+            return .Err(failure("could not generate websocket key"))
+        },
+    };
+    let key: str = base64_of(key_bytes.view_of())
+    let host_header: str = if parsed.port == 80u16 {
+        parsed.host
+    } else {
+        "${parsed.host}:${parsed.port}"
+    };
+    let request: str = "GET ${parsed.path} HTTP/1.1\r\nHost: ${host_header}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n"
+    match raw_send(raw, std.text.to_bytes(request)) {
+        .Ok(_) => (),
+        .Err(e) => {
+            raw_close(raw)
+            return .Err(e)
+        },
+    };
+    // Read HTTP upgrade response.
+    let header_end: Option<u64> = loop {
+        let view: [u8] = c.inbox.view_of()
+        let text: str = std.text.from_utf8_lossy(view)
+        let found: Option<u64> = try {
+            .Some(text.find("\r\n\r\n")?)
+        } catch {
+            _ => .None,
+        };
+        match found {
+            .Some(at) => break .Some(at + 4u64),
+            .None => {
+                match fill_blocking(mut c, 5_000_000_000u64) {
+                    .Ok(_) => continue,
+                    .Err(_) => break .None,
+                }
+            },
+        }
+    };
+    let header_len: u64 = match header_end {
+        .Some(n) => n,
+        .None => {
+            raw_close(raw)
+            return .Err(failure("OBS WebSocket handshake failed"))
+        },
+    };
+    let head_text: str = std.text.from_utf8_lossy(c.inbox.view_of())
+    let head: str = head_text[0..header_len].clone()
+    if !head.starts_with("HTTP/1.1 101") {
+        raw_close(raw)
+        let status: str = head.split("\r\n")[0].trim().clone()
+        return .Err(failure("OBS WebSocket handshake failed: ${status}"))
+    };
+    c.inbox.consume(header_len)
+    // OBS Hello (op 0)
+    let hello_text: str = match read_text(mut c, 5_000_000_000u64) {
+        .Ok(t) => t,
+        .Err(e) => {
+            raw_close(raw)
+            return .Err(e)
+        },
+    };
+    let hello: std.json.Value = match parse_hello(hello_text) {
+        .Ok(v) => v,
+        .Err(e) => {
+            raw_close(raw)
+            return .Err(e)
+        },
+    };
+    let identify: std.json.ObjectBuilder = ballast.util.obj()
+    let data_builder: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_num(mut identify, "op", 1)
+    ballast.util.add_num(mut data_builder, "rpcVersion", 1)
+    let auth_opt: Option<std.json.Value> = ballast.util.get_opt(hello, "authentication")
+    match auth_opt {
+        .Some(auth) => {
+            let pw: Option<str> = match config.password {
+                .Some(p) => .Some(p.clone()),
+                .None => .None,
+            };
+            match pw {
+                .Some(password) => {
+                    let salt: str = ballast.util.get_str(auth, "salt") ?? ""
+                    let challenge: str = ballast.util.get_str(auth, "challenge") ?? ""
+                    let response: str = auth_response(password, salt, challenge)
+                    ballast.util.add_str(mut data_builder, "authentication", response)
+                },
+                .None => {
+                    raw_close(raw)
+                    return .Err(failure("OBS requires a password but none was configured"))
+                },
+            }
+        },
+        .None => (),
+    };
+    ballast.util.add(mut identify, "d", data_builder.finish())
+    let identify_text: str = ballast.util.encode(identify.finish())
+    match send_text(mut c, identify_text) {
+        .Ok(_) => (),
+        .Err(e) => {
+            raw_close(raw)
+            return .Err(e)
+        },
+    };
+    // Wait for Identified (op 2)
+    let identified: Option<Failure> = loop {
+        let text: str = match read_text(mut c, 5_000_000_000u64) {
+            .Ok(t) => t,
+            .Err(e) => break .Some(e),
+        };
+        let value: std.json.Value = match ballast.util.parse(text) {
+            .Ok(v) => v,
+            .Err(_) => break .Some(failure("OBS sent malformed JSON")),
+        };
+        let op: i64 = ballast.util.get_i64(value, "op") ?? -1
+        if op == 2 {
+            break .None
+        };
+        if op == 5 {
+            let d: std.json.Value = ballast.util.get_opt(value, "d") ?? ballast.util.val_null()
+            let event_type: str = ballast.util.get_str(d, "eventType") ?? ""
+            let event_data: std.json.Value = ballast.util.get_opt(d, "eventData") ?? ballast.util.val_null()
+            c.pending_events.push(EventMsg { event_type, data: event_data })
+            continue
+        };
+        if op == 5 {
+            continue
+        };
+        continue
+    };
+    match identified {
+        .Some(e) => {
+            raw_close(raw)
+            return .Err(e)
+        },
+        .None => (),
+    };
+    .Ok(c)
+}
+
+pub fn close(mut c: Conn) needs { std.sys.Net } {
+    if c.open || c.fd >= 0 {
+        raw_close(c.fd)
+        c.fd = -1
+        c.open = false
+    }
+}
+
+fn response_builder(request_type: str, request_id: str) -> std.json.Value {
+    ballast.util.val_null()
+}
+
+pub fn call(mut c: Conn, request_type: str, request_data: std.json.Value) -> Result<std.json.Value, Failure> needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
+    c.next_id += 1u64
+    let id: str = ""
+    id.push_u64(c.next_id)
+    let envelope: std.json.ObjectBuilder = ballast.util.obj()
+    let body: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_num(mut envelope, "op", 6)
+    ballast.util.add_str(mut body, "requestType", request_type)
+    ballast.util.add_str(mut body, "requestId", id)
+    match request_data {
+        .Null => (),
+        _ => ballast.util.add(mut body, "requestData", request_data),
+    };
+    ballast.util.add(mut envelope, "d", body.finish())
+    let text: str = ballast.util.encode(envelope.finish())
+    match send_text(mut c, text) {
+        .Ok(_) => (),
+        .Err(e) => return .Err(e),
+    };
+    loop {
+        let incoming: str = match read_text(mut c, 10_000_000_000u64) {
+            .Ok(t) => t,
+            .Err(e) => return .Err(e),
+        };
+        let value: std.json.Value = match ballast.util.parse(incoming) {
+            .Ok(v) => v,
+            .Err(_) => continue,
+        };
+        let op: i64 = ballast.util.get_i64(value, "op") ?? -1
+        if op == 5 {
+            let d: std.json.Value = ballast.util.get_opt(value, "d") ?? ballast.util.val_null()
+            let event_type: str = ballast.util.get_str(d, "eventType") ?? ""
+            let event_data: std.json.Value = ballast.util.get_opt(d, "eventData") ?? ballast.util.val_null()
+            c.pending_events.push(EventMsg { event_type, data: event_data })
+            continue
+        };
+        if op == 7 {
+            let d: std.json.Value = ballast.util.get_opt(value, "d") ?? ballast.util.val_null()
+            let response_id: str = ballast.util.get_str(d, "requestId") ?? ""
+            if response_id != id {
+                continue
+            };
+            let status: std.json.Value = ballast.util.get_opt(d, "requestStatus") ?? ballast.util.val_null()
+            let ok: bool = ballast.util.get_bool(status, "result") ?? false
+            if ok {
+                let data: std.json.Value = ballast.util.get_opt(d, "responseData") ?? ballast.util.val_null()
+                return .Ok(data)
+            };
+            let comment: str = ballast.util.get_str(status, "comment") ?? ""
+            let code: i64 = ballast.util.get_i64(status, "code") ?? 0
+            return .Err(failure("OBS request \"${request_type}\" failed: ${comment} (code ${code})"))
+        };
+        continue
+    }
+}
+
+pub fn take_event(mut c: Conn) -> Option<EventMsg> {
+    if c.pending_events.len() == 0u64 {
+        return .None
+    };
+    let item: Option<EventMsg> = try {
+        .Some(c.pending_events.pop()?)
+    } catch {
+        _ => .None,
+    };
+    item
+}
+
+/// Reads whatever bytes are currently available without waiting, then handles frames already buffered.
+/// Returns Ok(true) if the connection is still open.
+pub fn pump(mut c: Conn, mut out_events: Vec<EventMsg>) -> Result<bool, Failure> needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
+    // Drain pending events from synchronous calls first.
+    loop {
+        match take_event(mut c) {
+            .Some(ev) => out_events.push(ev),
+            .None => break,
+        }
+    };
+    if !c.open {
+        return .Ok(false)
+    };
+    // Try a non-blocking-ish read: poll with zero timeout to see readiness.
+    if wait_readable(c.fd, 0u64) {
+        match raw_recv(c.fd, mut c.inbox, 8192) {
+            .Ok(n) => if n == 0u64 {
+                c.open = false
+                return .Ok(false)
+            },
+            .Err(e) => return .Err(e),
+        }
+    };
+    loop {
+        match take_frame(mut c.inbox) {
+            .Text { payload } => {
+                match ballast.util.parse(payload) {
+                    .Ok(value) => {
+                        let op: i64 = ballast.util.get_i64(value, "op") ?? -1
+                        if op == 5 {
+                            let d: std.json.Value = ballast.util.get_opt(value, "d") ?? ballast.util.val_null()
+                            let event_type: str = ballast.util.get_str(d, "eventType") ?? ""
+                            let event_data: std.json.Value = ballast.util.get_opt(value, "d") ?? ballast.util.val_null()
+                            let data: std.json.Value = ballast.util.get_opt(d, "eventData") ?? ballast.util.val_null()
+                            out_events.push(EventMsg { event_type, data })
+                        }
+                    },
+                    .Err(_) => (),
+                }
+                continue
+            },
+            .Ping { payload } => {
+                let _ = send_frame(mut c, 10u8, payload.view_of())
+                continue
+            },
+            .Close => {
+                c.open = false
+                return .Ok(false)
+            },
+            .Pong | .Other => continue,
+            .Incomplete => break,
+        }
+    };
+    .Ok(c.open)
+}

@@ -1,0 +1,570 @@
+namespace ballast.tui;
+
+pub struct Entry {
+    time: str,
+    tag: str,
+    tone: str,
+    text: str
+}
+
+pub struct ResourcePane {
+    id: str,
+    kind: str,
+    status: str,
+    error: Option<str>,
+    entries: Vec<Entry>
+}
+
+pub struct SubscriptionPane {
+    id: str,
+    display: Option<str>,
+    event_type: Option<str>,
+    status: str,
+    error: Option<str>,
+    entries: Vec<Entry>
+}
+
+pub struct State {
+    title: str,
+    stdout: Vec<Entry>,
+    resources: Vec<ResourcePane>,
+    subscriptions: Vec<SubscriptionPane>,
+    selected: u64,
+    scroll: Vec<i64>,
+    run_status: str,
+    run_error: Option<str>
+}
+
+pub fn now_text() -> str needs { std.sys.Time } {
+    let ns: i64 = std.time.wall_ns()
+    let stamp: std.time.Timestamp = std.time.Timestamp { ns }
+    let dt: std.time.DateTime = std.time.utc(stamp)
+    let hour: u64 = dt.time.hour.to_u64()
+    let minute: u64 = dt.time.minute.to_u64()
+    let second: u64 = dt.time.second.to_u64()
+    let millis: u64 = (dt.time.nano.to_u64() / 1_000_000u64)
+    "${pad2(hour)}:${pad2(minute)}:${pad2(second)}.${pad3(millis)}"
+}
+
+fn pad2(v: u64) -> str {
+    if v < 10u64 { "0${v}" } else { "${v}" }
+}
+
+fn pad3(v: u64) -> str {
+    if v < 10u64 { "00${v}" } else if v < 100u64 { "0${v}" } else { "${v}" }
+}
+
+pub fn make_entry(tag: str, tone: str, text: str) -> Entry needs { std.sys.Time } {
+    Entry { time: now_text(), tag: tag.clone(), tone: tone.clone(), text: text.clone() }
+}
+
+fn push_limit(mut entries: Vec<Entry>, move entry: Entry) {
+    entries.push(entry)
+    if entries.len() > 5000u64 {
+        let removed: Option<Entry> = try { .Some(entries.remove(0u64)?) } catch { _ => .None }
+    }
+}
+
+pub fn new_state(title: str) -> State {
+    State {
+        title: title.clone(),
+        stdout: Vec.new<Entry>(),
+        resources: Vec.new<ResourcePane>(),
+        subscriptions: Vec.new<SubscriptionPane>(),
+        selected: 0u64,
+        scroll: Vec.new<i64>(),
+        run_status: "running".clone(),
+        run_error: Option.None
+    }
+}
+
+pub fn selectable_count(s: State) -> u64 {
+    1u64 + s.resources.len() + s.subscriptions.len()
+}
+
+fn ensure_scroll(mut s: State) {
+    while s.scroll.len() < selectable_count(s) {
+        s.scroll.push(0)
+    }
+}
+
+pub fn declare_resources(mut s: State, ids: Vec<str>, kinds: Vec<str>) {
+    for i in 0..ids.len() {
+        s.resources.push(ResourcePane {
+            id: ids[i].clone(),
+            kind: kinds[i].clone(),
+            status: "pending".clone(),
+            error: Option.None,
+            entries: Vec.new<Entry>()
+        })
+    };
+    ensure_scroll(mut s)
+}
+
+pub fn declare_subscriptions(mut s: State, ids: Vec<str>, displays: Vec<Option<str>>, types: Vec<Option<str>>) {
+    for i in 0..ids.len() {
+        s.subscriptions.push(SubscriptionPane {
+            id: ids[i].clone(),
+            display: displays[i].clone(),
+            event_type: types[i].clone(),
+            status: "pending".clone(),
+            error: Option.None,
+            entries: Vec.new<Entry>()
+        })
+    };
+    ensure_scroll(mut s)
+}
+
+fn find_resource(mut s: State, id: str) -> Option<u64> {
+    for i in 0..s.resources.len() {
+        if s.resources[i].id == id {
+            return .Some(i)
+        }
+    };
+    .None
+}
+
+fn find_subscription(mut s: State, id: str) -> Option<u64> {
+    for i in 0..s.subscriptions.len() {
+        if s.subscriptions[i].id == id {
+            return .Some(i)
+        }
+    };
+    .None
+}
+
+pub fn set_resource_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Time } {
+    match find_resource(mut s, id) {
+        .Some(idx) => {
+            let previous: str = s.resources[idx].status.clone()
+            s.resources[idx].status = status.clone()
+            let text: str = if previous == "reconnecting" && status == "connected" {
+                "reconnected".clone()
+            } else {
+                match detail {
+                    .Some(d) => "${status}: ${d}",
+                    .None => status.clone(),
+                }
+            };
+            let entry: Entry = make_entry("STATUS", if status == "failed" { "error" } else { "status" }, text)
+            push_limit(mut s.resources[idx].entries, move entry)
+            if status == "failed" {
+                s.resources[idx].error = detail.clone()
+            }
+        },
+        .None => (),
+    }
+}
+
+pub fn add_resource_log(mut s: State, id: str, level: str, text: str) needs { std.sys.Time } {
+    match find_resource(mut s, id) {
+        .Some(idx) => {
+            let entry: Entry = make_entry(level.clone(), tone_of(level), text)
+            push_limit(mut s.resources[idx].entries, move entry)
+        },
+        .None => add_stdout_log(mut s, level, text),
+    }
+}
+
+pub fn add_subscription_log(mut s: State, id: str, level: str, text: str) needs { std.sys.Time } {
+    match find_subscription(mut s, id) {
+        .Some(idx) => {
+            let entry: Entry = make_entry(level.clone(), tone_of(level), text)
+            push_limit(mut s.subscriptions[idx].entries, move entry)
+        },
+        .None => add_stdout_log(mut s, level, text),
+    }
+}
+
+pub fn add_stdout_log(mut s: State, level: str, text: str) needs { std.sys.Time } {
+    let entry: Entry = make_entry(level.clone(), tone_of(level), text)
+    push_limit(mut s.stdout, move entry)
+}
+
+pub fn set_subscription_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Time } {
+    match find_subscription(mut s, id) {
+        .Some(idx) => {
+            s.subscriptions[idx].status = status.clone()
+            if status == "failed" {
+                s.subscriptions[idx].error = detail.clone()
+            };
+            let text: str = match detail {
+                .Some(d) => "${status}: ${d}",
+                .None => status.clone(),
+            };
+            let entry: Entry = make_entry("STATUS", if status == "failed" { "error" } else { "status" }, text)
+            push_limit(mut s.subscriptions[idx].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+pub fn add_subscription_event(mut s: State, id: str, event: std.json.Value) needs { std.sys.Time } {
+    match find_subscription(mut s, id) {
+        .Some(idx) => {
+            let json: str = ballast.util.encode(event)
+            let pretty: str = try {
+                std.json.format_pretty(json.clone())?
+            } catch {
+                _ => json.clone(),
+            };
+            let entry: Entry = make_entry("EVENT", "event", pretty)
+            push_limit(mut s.subscriptions[idx].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+fn tone_of(level: str) -> str {
+    if level == "WARN" {
+        return "warn"
+    };
+    if level == "ERROR" || level == "FATAL" {
+        return "error"
+    };
+    if level == "DEBUG" || level == "TRACE" {
+        return "muted"
+    };
+    "info"
+}
+
+pub fn set_run_status(mut s: State, status: str, error: Option<str>) {
+    s.run_status = status.clone()
+    s.run_error = error.clone()
+}
+
+pub fn move_selection(mut s: State, delta: i64) {
+    let count: i64 = (selectable_count(s)).to_i64()
+    let next: i64 = s.selected.to_i64() + delta
+    if next < 0 {
+        s.selected = 0u64
+    } else if next >= count {
+        s.selected = count.to_u64() - 1u64
+    } else {
+        s.selected = next.to_u64()
+    }
+}
+
+pub fn scroll_selected(mut s: State, delta: i64) {
+    ensure_scroll(mut s)
+    let idx: u64 = s.selected
+    let current: i64 = s.scroll[idx]
+    let next: i64 = current + delta
+    s.scroll[idx] = if next < 0 { 0 } else { next }
+}
+
+pub fn follow_selected(mut s: State) {
+    ensure_scroll(mut s)
+    let idx: u64 = s.selected
+    s.scroll[idx] = 0
+}
+
+struct Line {
+    text: str,
+    key: i64,
+    dim: bool
+}
+
+fn side_lines(s: State) -> Vec<Line> {
+    let lines: Vec<Line> = Vec.new<Line>()
+    lines.push(Line { text: "OUTPUT".clone(), key: -1, dim: true })
+    lines.push(Line { text: "  stdout".clone(), key: 0, dim: false })
+    lines.push(Line { text: "RESOURCES".clone(), key: -1, dim: true })
+    if s.resources.len() == 0u64 {
+        lines.push(Line { text: "  (none)".clone(), key: -1, dim: true })
+    };
+    for i in 0..s.resources.len() {
+        let r: ResourcePane = s.resources[i]
+        let key: i64 = (1u64 + i).to_i64()
+        let selected_prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
+        let text: str = "${selected_prefix}${status_icon(r.status.clone())} ${r.id}"
+        lines.push(Line { text, key, dim: false })
+    };
+    lines.push(Line { text: "SUBSCRIPTIONS".clone(), key: -1, dim: true })
+    if s.subscriptions.len() == 0u64 {
+        lines.push(Line { text: "  (none)".clone(), key: -1, dim: true })
+    };
+    for i in 0..s.subscriptions.len() {
+        let sub: SubscriptionPane = s.subscriptions[i]
+        let key: i64 = (1u64 + s.resources.len() + i).to_i64()
+        let selected_prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
+        let label: str = match sub.display {
+            .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },
+            .None => sub.id.clone(),
+        };
+        let text: str = "${selected_prefix}${status_icon(sub.status.clone())} ${label}"
+        lines.push(Line { text, key, dim: false })
+    };
+    lines
+}
+
+fn status_icon(status: str) -> str {
+    if status == "connected" || status == "active" {
+        return "●"
+    };
+    if status == "connecting" {
+        return "◐"
+    };
+    if status == "reconnecting" {
+        return "↻"
+    };
+    if status == "disconnected" {
+        return "◌"
+    };
+    if status == "failed" {
+        return "✗"
+    };
+    "○"
+}
+
+fn fit_text(text: str, width: u64) -> str {
+    if width == 0u64 {
+        return ""
+    };
+    // ASCII-oriented slicing that never splits a UTF-8 scalar.
+    let out: str = ""
+    let used: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len && used < width {
+        let b: u8 = text.byte(i)
+        let step: u64 = if (b & 0x80u8) == 0u8 { 1u64 } else if (b & 0xE0u8) == 0xC0u8 { 2u64 } else if (b & 0xF0u8) == 0xE0u8 { 3u64 } else { 4u64 }
+        let end: u64 = if i + step > text.len { text.len } else { i + step }
+        out.push(text[i..end])
+        used += 1u64
+        i = end
+    };
+    out
+}
+
+fn pad_plain(text: str, width: u64) -> str {
+    let fitted: str = fit_text(text, width)
+    let out: str = fitted.clone()
+    let used: u64 = fitted.len
+    for _i in used..width {
+        out.push(" ")
+    };
+    out
+}
+
+fn ansi(on: bool, code: str, text: str) -> str {
+    if on {
+        return "\u{1b}[${code}m${text}\u{1b}[0m"
+    };
+    text.clone()
+}
+
+fn entry_lines(entries: Vec<Entry>, width: u64, color: bool, mut out: Vec<str>) {
+    for i in 0..entries.len() {
+        let entry: Entry = entries[i]
+        let desired_prefix: str = "${entry.time} ${entry.tag} "
+        let max_prefix: u64 = if width > 4u64 { width - 4u64 } else { width }
+        let prefix: str = fit_text(desired_prefix.clone(), std.num.min<u64>(desired_prefix.len, max_prefix))
+        let content_width: u64 = if width > prefix.len { width - prefix.len } else { 1u64 }
+        let paragraphs: Vec<str> = entry.text.split("\n")
+        let first: str = paragraphs[0]
+        let first_fitted: str = fit_text(first, content_width)
+        let prefix_styled: str = if color {
+            "\u{1b}[90m${entry.time} \u{1b}[${tag_code(entry.tone.clone())}m${entry.tag}\u{1b}[0m "
+        } else {
+            prefix.clone()
+        }
+        if !color {
+            out.push("${prefix}${first_fitted}")
+        } else {
+            let text_styled: str = if entry.tone == "error" { "\u{1b}[31m${first_fitted}\u{1b}[0m" } else if entry.tone == "warn" { "\u{1b}[33m${first_fitted}\u{1b}[0m" } else { first_fitted.clone() }
+            out.push("${prefix_styled}${text_styled}")
+        }
+        for p in 1..paragraphs.len() {
+            let seg: str = fit_text(paragraphs[p], content_width)
+            let pad: str = ""
+            for _k in 0..prefix.len {
+                pad.push(" ")
+            }
+            out.push("${pad}${seg}")
+        }
+    }
+}
+
+fn prefix_width_hint(width: u64) -> u64 {
+    let half: u64 = width / 2u64
+    if half < 4u64 { 4u64 } else if half > 12u64 { 12u64 } else { half }
+}
+
+fn tag_code(tone: str) -> str {
+    if tone == "error" {
+        return "31"
+    };
+    if tone == "warn" {
+        return "33"
+    };
+    if tone == "event" {
+        return "35"
+    };
+    if tone == "status" {
+        return "32"
+    };
+    if tone == "muted" {
+        return "90"
+    };
+    "36"
+}
+
+pub fn render(s: State, cols: u64, rows: u64, color: bool) -> str {
+    let columns: u64 = if cols == 0u64 { 80u64 } else { cols }
+    let total_rows: u64 = if rows == 0u64 { 24u64 } else { rows }
+    let body_rows: u64 = if total_rows > 2u64 { total_rows - 2u64 } else { 1u64 }
+    let desired: u64 = if columns >= 60u64 {
+        let third: u64 = (columns * 3u64) / 10u64
+        if third < 22u64 { 22u64 } else if third > 34u64 { 34u64 } else { third }
+    } else if columns >= 36u64 {
+        if (columns * 38u64) / 100u64 < 14u64 { 14u64 } else { (columns * 38u64) / 100u64 }
+    } else {
+        let half: u64 = columns / 2u64
+        if half > 1u64 { half - 1u64 } else { 1u64 }
+    };
+    let max_side: u64 = if columns > 4u64 { columns - 4u64 } else { 1u64 }
+    let sidebar_w: u64 = if desired > max_side { max_side } else { desired }
+    let right_w: u64 = if columns > sidebar_w + 1u64 { columns - sidebar_w - 1u64 } else { 1u64 }
+
+    let status_text: str = if s.run_status == "finished" { "✓ finished" } else if s.run_status == "failed" { "✗ failed" } else { "● running" }
+    let title_raw: str = " ballast run · ${s.title}"
+    let left_budget: u64 = if columns > status_text.len + 1u64 { columns - status_text.len - 1u64 } else { 0u64 }
+    let left_title: str = fit_text(title_raw, left_budget)
+    let gap_count: u64 = if columns > left_title.len + status_text.len { columns - left_title.len - status_text.len } else { 1u64 }
+    let gap: str = ""
+    for _i in 0..gap_count {
+        gap.push(" ")
+    }
+    let styled_status: str = if s.run_status == "finished" {
+        ansi(color, "32", status_text.clone())
+    } else if s.run_status == "failed" {
+        ansi(color, "31", status_text.clone())
+    } else {
+        ansi(color, "33", status_text.clone())
+    };
+    let top_line: str = "${ansi(color, "1", left_title.clone())}${gap}${styled_status}"
+
+    let side: Vec<Line> = side_lines(s)
+    let mut_side_start: i64 = 0
+    let selected_line: i64 = loop (i: u64 = 0, found: i64 = 0) {
+        if i >= side.len() { break found };
+        if side[i].key == s.selected.to_i64() { break i.to_i64() };
+        continue(i + 1u64, found)
+    }
+    let side_start: u64 = if side.len() > body_rows {
+        let center: i64 = selected_line - (body_rows / 2u64).to_i64()
+        let max_start: i64 = (side.len() - body_rows).to_i64()
+        let clamped: i64 = if center < 0 { 0 } else if center > max_start { max_start } else { center }
+        clamped.to_u64()
+    } else {
+        0u64
+    }
+
+    // Right pane header and contents.
+    let selected: u64 = s.selected
+    let header: str = ""
+    let tone: str = "info"
+    let content: Vec<str> = Vec.new<str>()
+    let empty_text: str = ""
+    if selected == 0u64 {
+        let count: u64 = s.stdout.len()
+        header = "stdout · ${count} lines"
+        empty_text = if s.run_status == "running" { "(waiting for output…)" } else { "(no output)" }
+        entry_lines(s.stdout, right_w, color, mut content)
+    } else if selected <= s.resources.len() {
+        let idx: u64 = selected - 1u64
+        let r: ResourcePane = s.resources[idx]
+        let status_detail: str = match r.error {
+            .Some(e) => if r.status == "failed" { " · ${r.status} · ${e}" } else { " · ${r.status}" },
+            .None => " · ${r.status}",
+        }
+        header = "${r.id} (${r.kind})${status_detail}"
+        tone = if r.status == "failed" { "error" } else if r.status == "connecting" || r.status == "reconnecting" { "warn" } else if r.status == "connected" { "status" } else { "muted" }
+        empty_text = if r.status == "connected" { "(no logs)" } else { "(waiting…)" }
+        entry_lines(r.entries, right_w, color, mut content)
+    } else {
+        let idx: u64 = selected - 1u64 - s.resources.len()
+        let sub: SubscriptionPane = s.subscriptions[idx]
+        let label: str = match sub.display {
+            .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },
+            .None => sub.id.clone(),
+        };
+        match sub.event_type {
+            .Some(et) => {
+                if sub.status != "active" {
+                    header = "${label} · ${et} · ${sub.status}"
+                } else {
+                    header = "${label} · ${et}"
+                }
+            },
+            .None => header = "${label} · ${sub.status}",
+        };
+        tone = if sub.status == "failed" { "error" } else if sub.status == "active" { "status" } else { "muted" }
+        empty_text = "(no events yet)"
+        entry_lines(sub.entries, right_w, color, mut content)
+    };
+    if content.len() == 0u64 {
+        content.push(ansi(color, "90", fit_text(empty_text, right_w)))
+    };
+    let content_height: u64 = if body_rows > 1u64 { body_rows - 1u64 } else { 1u64 }
+    let max_scroll: i64 = if content.len() > content_height { (content.len() - content_height).to_i64() } else { 0i64 }
+    let requested: i64 = if selected < s.scroll.len() { s.scroll[selected] } else { 0i64 }
+    let scroll_offset: i64 = if requested < 0i64 { 0i64 } else if requested > max_scroll { max_scroll } else { requested }
+    let end_index: i64 = content.len().to_i64() - scroll_offset
+    let start_index: i64 = if end_index > content_height.to_i64() { end_index - content_height.to_i64() } else { 0i64 }
+
+    let body: Vec<str> = Vec.new<str>()
+    for row in 0..body_rows {
+        let line: str = ""
+        let side_idx: u64 = side_start + row
+        if side_idx < side.len() {
+            let sl: Line = side[side_idx]
+            let plain: str = pad_plain(fit_text(sl.text, sidebar_w), sidebar_w)
+            if sl.key == selected.to_i64() {
+                line = ansi(color, "7", plain)
+            } else if sl.dim {
+                line = ansi(color, "90", plain)
+            } else {
+                line = plain
+            }
+        } else {
+            line = pad_plain("", sidebar_w)
+        };
+        let sep: str = ansi(color, "90", "│")
+        let right: str = if row == 0u64 {
+            let code: str = if tone == "error" { "31" } else if tone == "warn" { "33" } else if tone == "status" { "32" } else if tone == "muted" { "90" } else { "1" }
+            ansi(color, code, fit_text(header.clone(), right_w))
+        } else {
+            let ci: i64 = start_index + (row - 1u64).to_i64()
+            if ci >= 0i64 && ci < content.len().to_i64() {
+                content[ci.to_u64()].clone()
+            } else {
+                ""
+            }
+        };
+        body.push("${line}${sep}${right}")
+    };
+
+    let help_raw: str = "↑/↓ select · PgUp/PgDn scroll · End follow · q quit"
+    let scroll_text: str = if scroll_offset > 0i64 { "↑ ${scroll_offset} lines (End to follow)" } else { "" }
+    let help_budget: u64 = if columns > scroll_text.len + 1u64 { columns - scroll_text.len - 1u64 } else { 0u64 }
+    let left_help: str = fit_text(help_raw, help_budget)
+    let help_gap_count: u64 = if columns > left_help.len + scroll_text.len { columns - left_help.len - scroll_text.len } else { 1u64 }
+    let help_gap: str = ""
+    for _i in 0..help_gap_count {
+        help_gap.push(" ")
+    }
+    let footer: str = "${ansi(color, "90", left_help)}${help_gap}${ansi(color, "33", scroll_text)}"
+
+    let frame: str = "\u{1b}[H"
+    // top + blank? original lines = [top, body..., footer]; write with cursor moves simpler:
+    let out: str = "\u{1b}[H"
+    out.push("${top_line}\u{1b}[K\r\n")
+    for i in 0..body.len() {
+        out.push("${body[i]}\u{1b}[K\r\n")
+    };
+    out.push("${footer}\u{1b}[K\u{1b}[0m")
+    out
+}
+
+pub fn max_scroll_for(s: State, rows: u64) -> i64 { let _ = rows; 0i64 }

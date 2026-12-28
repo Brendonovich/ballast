@@ -15,5 +15,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["packages", "examples", "test"]
+  "include": ["packages", "examples", "test", "bridge", "blood/fixtures"]
 }

@@ -1,0 +1,275 @@
+namespace ballast.bridge;
+
+pub struct Bridge {
+    fd: i32,
+    child: Option<std.sys.PipeChild>,
+    inbox: std.bytes.Bytes,
+    open: bool
+}
+
+fn moved_child(move held: Option<std.sys.PipeChild>) -> Option<std.sys.PipeChild> {
+    held
+}
+
+fn take_child(mut held: Option<std.sys.PipeChild>) -> Option<std.sys.PipeChild> {
+    let out: Option<std.sys.PipeChild> = moved_child(move held)
+    held = Option.None
+    out
+}
+
+fn close_raw(raw: i32) needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let _ = try { std.sys.Net.close(move fd)? } catch { _ => () }
+}
+
+fn write_raw(raw: i32, bytes: [u8]) -> Result<(), str> needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let outcome: Result<(), std.sys.IoError> = try {
+        std.sys.Net.send(fd, bytes)?
+        .Ok(())
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err("bridge socket write failed"),
+    }
+}
+
+fn wait_readable(raw: i32, timeout_ns: u64) -> bool needs { std.sys.Poll } {
+    let result: Result<bool, std.sys.IoError> = try {
+        let mut poll: std.sys.Poller = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: 1u64 }, std.sys.interest(std.sys.READABLE))?
+        let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+        let count: u64 = std.sys.Poll.wait(mut poll, mut ready, .Some(timeout_ns))?
+        let _ = try { std.sys.Poll.close(mut poll)? } catch { _ => () }
+        .Ok(count > 0u64 && ready.len() > 0u64)
+    } catch {
+        e => .Err(e),
+    };
+    match result {
+        .Ok(v) => v,
+        .Err(_) => false,
+    }
+}
+
+fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.FsSys } {
+    match std.sys.Env.var("BALLAST_BRIDGE") {
+        .Some(path) => if path.len > 0u64 { return path.clone() },
+        .None => (),
+    };
+    let self_path: Option<str> = try {
+        .Some(std.sys.Process.self_path()?)
+    } catch {
+        _ => .None,
+    };
+    match self_path {
+        .Some(sp) => {
+            let dir: str = ballast.config.dirname(sp)
+            let parent: str = ballast.config.dirname(dir)
+            let candidate: str = "${parent}/bridge/main.ts"
+            let exists: bool = try {
+                std.sys.Fs.exists(candidate.clone())?
+            } catch {
+                _ => false,
+            };
+            if exists {
+                return candidate
+            };
+            let cwd_candidate: str = ballast.config.resolve_path("bridge/main.ts")
+            let cwd_exists: bool = try {
+                std.sys.Fs.exists(cwd_candidate.clone())?
+            } catch {
+                _ => false,
+            };
+            if cwd_exists {
+                return cwd_candidate
+            };
+            return candidate
+        },
+        .None => ballast.config.resolve_path("bridge/main.ts"),
+    }
+}
+
+pub fn spawn(script_path: str, mode: str) -> Result<Bridge, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+    let listen_result: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Net.listen(2130706433u32, 0u16, 1)?)
+    } catch {
+        e => .Err(e),
+    };
+    let listener: std.os.Fd = match listen_result {
+        .Ok(fd) => fd,
+        .Err(_) => return .Err("Could not open bridge listener"),
+    };
+    let listener_raw: i32 = std.os.into_raw(move listener)
+    let lfd: std.os.Fd = std.os.from_raw(listener_raw)
+    let port_result: Result<u16, std.sys.IoError> = try {
+        .Ok(std.sys.Net.local_port(lfd)?)
+    } catch {
+        e => .Err(e),
+    };
+    let port: u16 = match port_result {
+        .Ok(p) => p,
+        .Err(_) => {
+            let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
+            return .Err("Could not read bridge listener port")
+        },
+    };
+    let entry: str = bridge_entry()
+    let script_abs: str = ballast.config.resolve_path(script_path)
+    let cmd: std.sys.Command = std.sys.command("node")
+    std.sys.arg(mut cmd, entry)
+    std.sys.arg(mut cmd, "${port}")
+    std.sys.arg(mut cmd, script_abs)
+    std.sys.arg(mut cmd, mode)
+    let spawn_result: Result<std.sys.PipeChild, std.sys.IoError> = try {
+        .Ok(std.sys.spawn_stdin(cmd)?)
+    } catch {
+        e => .Err(e),
+    };
+    let child: std.sys.PipeChild = match spawn_result {
+        .Ok(c) => c,
+        .Err(_) => {
+            let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
+            return .Err("Could not start Node script bridge")
+        },
+    };
+    if !wait_readable(listener_raw, 15_000_000_000u64) {
+        child.abort()
+        let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
+        return .Err("Script bridge did not connect")
+    };
+    let accept_result: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Net.accept(lfd)?)
+    } catch {
+        e => .Err(e),
+    };
+    let close_result: Result<(), std.sys.IoError> = try {
+        std.sys.Net.close(move lfd)?
+        .Ok(())
+    } catch {
+        e => .Err(e),
+    };
+    let client_fd: std.os.Fd = match accept_result {
+        .Ok(f) => f,
+        .Err(_) => {
+            child.abort()
+            return .Err("Script bridge connection failed")
+        },
+    };
+    let client_raw: i32 = std.os.into_raw(move client_fd)
+    .Ok(Bridge {
+        fd: client_raw,
+        child: Option.Some(child),
+        inbox: std.bytes.Bytes.with_capacity(8192),
+        open: true
+    })
+}
+
+pub fn send(mut b: Bridge, value: std.json.Value) -> Result<(), str> needs { std.sys.Net } {
+    if !b.open {
+        return .Err("bridge connection closed")
+    };
+    let text: str = ballast.util.encode(value)
+    let line: str = "${text}\n"
+    write_raw(b.fd, std.text.to_bytes(line))
+}
+
+fn parse_line(line: str) -> Option<std.json.Value> {
+    if line.len == 0u64 {
+        return .None
+    };
+    match ballast.util.parse(line) {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+pub fn read_message(mut b: Bridge, timeout_ns: u64) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        match ballast.util.take_line(mut b.inbox) {
+            .Some(line) => match parse_line(line) {
+                .Some(v) => return .Ok(v),
+                .None => continue,
+            },
+            .None => (),
+        };
+        if !b.open {
+            return .Err("bridge connection closed")
+        };
+        if !wait_readable(b.fd, timeout_ns) {
+            return .Err("timed out waiting for script bridge")
+        };
+        let fd: std.os.Fd = std.os.from_raw(b.fd)
+        let outcome: Result<u64, std.sys.IoError> = try {
+            .Ok(std.sys.Net.recv_upto(fd, mut b.inbox, 8192)?)
+        } catch {
+            e => .Err(e),
+        };
+        let _ = std.os.into_raw(move fd)
+        match outcome {
+            .Ok(n) => if n == 0u64 {
+                b.open = false
+                return .Err("bridge connection closed")
+            },
+            .Err(_) => {
+                b.open = false
+                return .Err("bridge read failed")
+            },
+        }
+    }
+}
+
+pub fn fill(mut b: Bridge) -> bool needs { std.sys.Net } {
+    if !b.open {
+        return false
+    };
+    let fd: std.os.Fd = std.os.from_raw(b.fd)
+    let outcome: Result<u64, std.sys.IoError> = try {
+        .Ok(std.sys.Net.recv_upto(fd, mut b.inbox, 8192)?)
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(n) => if n == 0u64 {
+            b.open = false
+            false
+        } else {
+            true
+        },
+        .Err(_) => {
+            b.open = false
+            false
+        },
+    }
+}
+
+pub fn drain(mut b: Bridge) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = Vec.new<std.json.Value>()
+    loop {
+        match ballast.util.take_line(mut b.inbox) {
+            .Some(line) => match parse_line(line) {
+                .Some(v) => out.push(v),
+                .None => continue,
+            },
+            .None => break,
+        }
+    };
+    out
+}
+
+pub fn close(move b: Bridge) needs { std.sys.Net, std.sys.Process } {
+    let bb: Bridge = b
+    if bb.open || bb.fd >= 0 {
+        close_raw(bb.fd)
+        bb.fd = -1
+        bb.open = false
+    };
+    let Bridge { fd: _, child, inbox: _, open: _ } = move bb
+    match child {
+        .Some(c) => c.abort(),
+        .None => (),
+    }
+}

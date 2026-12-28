@@ -27,6 +27,42 @@ export default Ballast.script(function* () {
 });
 ```
 
+## Blood runtime (current vertical slice)
+
+The runner is being rewritten in Blood. The Blood workspace lives at the repo root
+(`workspace.blood`, `blood/`), and the TypeScript packages remain as the script
+authoring SDK. Blood spawns a small Node bridge (`bridge/main.ts`) over a loopback
+TCP socket to evaluate the user's TypeScript script; Blood itself owns the CLI,
+config/schema/preflight, the OBS WebSocket v5 client (handshake, SHA-256 auth,
+requests, events, 3s reconnect), request routing, and the interactive TUI.
+
+Implemented in this slice:
+
+- `plan`, `preflight`, `schema`, and `run` / `start` (plain output and full-screen
+  TUI with the same sidebar panes, keys, lifecycle entries, subscription events,
+  scrolling, and reconnection as the TypeScript runner).
+- OBS connections over `ws://` with events, concurrent requests, reconnects, and
+  calls that wait for reconnection.
+- Config `$NAME` environment references, `.env` loading next to the config, and
+  draft-07 config schema generation.
+
+Still handled by the TypeScript packages: Twitch (Helix/EventSub), Sceneify
+request batches, and the `check` command. `wss://` URLs are not supported by the
+Blood OBS client yet.
+
+```sh
+bash scripts/bootstrap-blood.sh   # prepares .toolchain/blood and std/ (not committed)
+pnpm blood:build                  # .build/ballast
+.build/ballast plan examples/obs/index.ts
+.build/ballast preflight examples/obs/index.ts
+.build/ballast schema examples/obs/index.ts
+.build/ballast run examples/obs/index.ts
+pnpm test:blood                   # Blood unit tests + Node integration + TUI pty test
+```
+
+The Blood unit tests live in `blood/tests.blood`; integration tests
+(`test/blood-integration.mjs`, `test/blood-tui.py`) run the built binary against
+a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 The project is a pnpm monorepo with four workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker), `@ballast/cli` (commands and TUI), `@ballast/obs`
