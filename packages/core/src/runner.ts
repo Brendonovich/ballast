@@ -39,7 +39,7 @@ import {
   type SubscriptionRuntime,
 } from "./script.ts";
 import { ApiDeclarationError, type ApiStart } from "./api.ts";
-import { artifactPageUrl, type ArtifactHost } from "./artifact.ts";
+import { artifactPageUrl, swapArtifactHost, type ArtifactHost } from "./artifact.ts";
 import type {
   ApiManifest,
   ArtifactManifest,
@@ -117,15 +117,11 @@ const provideArtifactHost = <A, E, R>(
   host === undefined
     ? effect
     : Effect.acquireUseRelease(
-        Effect.sync(() => {
-          const previous = globalThis.__BALLAST_ARTIFACT_HOST__;
-          globalThis.__BALLAST_ARTIFACT_HOST__ = host;
-          return previous;
-        }),
+        Effect.sync(() => swapArtifactHost(host)),
         () => effect,
         (previous) =>
           Effect.sync(() => {
-            globalThis.__BALLAST_ARTIFACT_HOST__ = previous;
+            swapArtifactHost(previous);
           }),
       );
 

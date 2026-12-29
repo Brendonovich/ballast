@@ -22,9 +22,23 @@ export interface ArtifactHost {
   readonly stableToken: string;
 }
 
-declare global {
-  var __BALLAST_ARTIFACT_HOST__: ArtifactHost | undefined;
+interface ArtifactHostGlobal {
+  __BALLAST_ARTIFACT_HOST__: ArtifactHost | undefined;
 }
+
+const artifactHostGlobal = (): ArtifactHostGlobal => globalThis as unknown as ArtifactHostGlobal;
+
+/** Read the active artifact host, if this process was started by the runner. */
+export const currentArtifactHost = (): ArtifactHost | undefined =>
+  artifactHostGlobal().__BALLAST_ARTIFACT_HOST__;
+
+/** Replace the active artifact host and return the previous value. */
+export const swapArtifactHost = (host: ArtifactHost | undefined): ArtifactHost | undefined => {
+  const state = artifactHostGlobal();
+  const previous = state.__BALLAST_ARTIFACT_HOST__;
+  state.__BALLAST_ARTIFACT_HOST__ = host;
+  return previous;
+};
 
 /**
  * A declared artifact. `url` is always a string so it can be passed straight
@@ -114,7 +128,7 @@ export const Artifact = (
       ...(options.description === undefined ? {} : { description: options.description }),
       ...(transparent ? { transparent: true } : {}),
     });
-    const host = globalThis.__BALLAST_ARTIFACT_HOST__;
+    const host = currentArtifactHost();
     const resolved = host === undefined ? undefined : artifactPageUrl(host, name, transparent);
     let reported = false;
     return {
