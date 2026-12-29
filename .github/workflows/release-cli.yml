@@ -57,7 +57,7 @@ jobs:
         include:
           - runner: ubuntu-24.04
             target: linux-x64
-          - runner: macos-15
+          - runner: macos-26
             target: macos-arm64
           - runner: windows-latest
             target: windows-x64
