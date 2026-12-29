@@ -110,6 +110,21 @@ pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), 
     .Ok((schema_path, out_config_path))
 }
 
+pub fn inspect_packages(package_filter: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+    let b: ballast.bridge.Bridge = match ballast.bridge.spawn("inspect", package_filter, "", false) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    };
+    let message: std.json.Value = match apply_single(move b, 30_000_000_000u64, "inspect") {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    };
+    match ballast.util.get_opt(message, "packages") {
+        .Some(packages) => .Ok(packages),
+        .None => .Err("Script bridge returned no package information"),
+    }
+}
+
 fn get_terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     let fd: std.os.Fd = std.os.from_raw(1)
     let result: Result<std.sys.Winsize, std.sys.IoError> = try {
@@ -294,9 +309,9 @@ fn handle_key(mut state: ballast.tui.State, key: opentui.Key, rows: u64) -> bool
         };
         return false
     };
-    if code == opentui.KEY_UP {
+    if code == opentui.KEY_UP || code == 107u32 {
         ballast.tui.move_selection(mut state, -1i64)
-    } else if code == opentui.KEY_DOWN {
+    } else if code == opentui.KEY_DOWN || code == 106u32 {
         ballast.tui.move_selection(mut state, 1i64)
     } else if code == opentui.KEY_PAGE_UP {
         let page: i64 = if rows > 4u64 { (rows - 4u64).to_i64() } else { 1i64 }

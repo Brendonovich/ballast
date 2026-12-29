@@ -41,10 +41,155 @@ fn usage() needs { std.os.Libc } {
     out_line("ballast <command> <script.ts> [config]")
     out_line("")
     out_line("Commands:")
+    out_line("  inspect [package] [--json]    Show packages and the resources/events/requests they expose")
     out_line("  plan <script.ts>              Print declared resources and config schema (no sockets)")
     out_line("  preflight <script.ts> [cfg]   Validate config and resources without connecting")
     out_line("  run <script.ts> [cfg]         Connect resources and run the script (alias: start)")
     out_line("  schema <script.ts> [cfg]      Write config schema and set $$schema in the config file")
+}
+
+
+fn join_strings(items: buf<std.json.Value>) -> str {
+    let out: str = ""
+    for i in 0..items.len() {
+        let item: std.json.Value = items[i]
+        if i > 0u64 {
+            out.push(", ")
+        };
+        match item {
+            .Str { value } => out.push(value),
+            _ => (),
+        }
+    };
+    out
+}
+
+fn print_fields(fields: buf<std.json.Value>, indent: str, on: bool) needs { std.os.Libc } {
+    for i in 0..fields.len() {
+        let field: std.json.Value = fields[i]
+        let field_name: str = ballast.util.get_str(field, "name") ?? ""
+        let required: bool = ballast.util.get_bool(field, "required") ?? false
+        let name_text: str = if required { field_name } else { "${field_name}?" }
+        let handled: bool = false
+        match ballast.util.get_opt(field, "variants") {
+            .Some(std.json.Value.List { items }) => if items.len() > 0u64 {
+                out_line("${indent}${name_text}: one of")
+                for vi in 0..items.len() {
+                    let variant: std.json.Value = items[vi]
+                    let variant_name: str = ballast.util.get_str(variant, "name") ?? ""
+                    out_line("${indent}  ${variant_name}:")
+                    match ballast.util.get_opt(variant, "fields") {
+                        .Some(std.json.Value.List { items }) => print_fields(items, "${indent}    ", on),
+                        _ => (),
+                    }
+                };
+                handled = true
+            },
+            _ => (),
+        };
+        if !handled {
+            match ballast.util.get_opt(field, "fields") {
+                .Some(std.json.Value.List { items }) => if items.len() > 0u64 {
+                    out_line("${indent}${name_text}:")
+                    print_fields(items, "${indent}  ", on)
+                    handled = true
+                },
+                _ => (),
+            }
+        };
+        if !handled {
+            let field_type: str = ballast.util.get_str(field, "type") ?? ""
+            out_line("${indent}${name_text}: ${field_type}")
+        }
+    }
+}
+
+fn print_package(pkg: std.json.Value, on: bool) needs { std.os.Libc } {
+    let name: str = ballast.util.get_str(pkg, "name") ?? ""
+    let description: str = ballast.util.get_str(pkg, "description") ?? ""
+    let heading: str = paint(on, "1", name)
+    let desc_text: str = paint(on, "90", "— ${description}")
+    out_line("${heading} ${desc_text}")
+    match ballast.util.get_opt(pkg, "exports") {
+        .Some(std.json.Value.List { items }) => if items.len() > 0u64 {
+            out_line("  exports: ${join_strings(items)}")
+        },
+        _ => (),
+    };
+    match ballast.util.get_opt(pkg, "resources") {
+        .Some(std.json.Value.List { items }) => {
+            out_line("  resources (${items.len()})")
+            for i in 0..items.len() {
+                let resource: std.json.Value = items[i]
+                let kind: str = ballast.util.get_str(resource, "kind") ?? ""
+                out_line("    ${kind}")
+                match ballast.util.get_opt(resource, "fields") {
+                    .Some(std.json.Value.List { items }) => if items.len() == 0u64 {
+                        out_line("      config: (none)")
+                    } else {
+                        out_line("      config:")
+                        print_fields(items, "        ", on)
+                    },
+                    _ => out_line("      config: (none)"),
+                }
+            }
+        },
+        _ => (),
+    };
+    match ballast.util.get_opt(pkg, "subscriptions") {
+        .Some(std.json.Value.List { items }) => {
+            out_line("  subscriptions (${items.len()})")
+            for i in 0..items.len() {
+                let subscription: std.json.Value = items[i]
+                let sub_name: str = ballast.util.get_str(subscription, "name") ?? ""
+                let sub_type: str = ballast.util.get_str(subscription, "type") ?? ""
+                let label: str = if sub_name == sub_type { sub_name } else { "${sub_name} (${sub_type})" }
+                let scopes_text: str = ""
+                match ballast.util.get_opt(subscription, "scopes") {
+                    .Some(std.json.Value.List { items }) => if items.len() > 0u64 {
+                        scopes_text = "  scopes: ${join_strings(items)}"
+                    },
+                    _ => (),
+                };
+                if scopes_text.len > 0u64 {
+                    let scoped: str = paint(on, "90", scopes_text)
+                    out_line("    ${label}${scoped}")
+                } else {
+                    out_line("    ${label}")
+                }
+            }
+        },
+        _ => (),
+    };
+    match ballast.util.get_opt(pkg, "requests") {
+        .Some(std.json.Value.List { items }) => {
+            out_line("  requests (${items.len()})")
+            for i in 0..items.len() {
+                let request: std.json.Value = items[i]
+                let req_name: str = ballast.util.get_str(request, "name") ?? ""
+                let extra: str = ""
+                let method_opt: Option<str> = ballast.util.get_str(request, "method")
+                let path_opt: Option<str> = ballast.util.get_str(request, "path")
+                match (method_opt, path_opt) {
+                    (.Some(method), .Some(path)) => extra.push("  ${method} ${path}"),
+                    _ => (),
+                };
+                match ballast.util.get_opt(request, "scopes") {
+                    .Some(std.json.Value.List { items }) => if items.len() > 0u64 {
+                        extra.push("  scopes: ${join_strings(items)}")
+                    },
+                    _ => (),
+                };
+                if extra.len > 0u64 {
+                    let details: str = paint(on, "90", extra)
+                    out_line("    ${req_name}${details}")
+                } else {
+                    out_line("    ${req_name}")
+                }
+            }
+        },
+        _ => (),
+    };
 }
 
 pub fn main() -> u8 {
@@ -55,7 +200,42 @@ pub fn main() -> u8 {
             return 1u8
         };
         let command: str = args[0]
-        if command == "plan" {
+        if command == "inspect" {
+            let package_filter: str = ""
+            let json_output: bool = false
+            for i in 1..args.len() {
+                let arg: str = args[i].clone()
+                if arg == "--json" {
+                    json_output = true
+                } else if package_filter.len == 0u64 {
+                    package_filter = arg
+                } else {
+                    return failure("Usage: ballast inspect [package] [--json]")
+                }
+            };
+            match ballast.runtime.inspect_packages(package_filter) {
+                .Ok(packages) => {
+                    if json_output {
+                        let root: std.json.ObjectBuilder = ballast.util.obj()
+                        ballast.util.add(mut root, "packages", packages)
+                        out_line(ballast.util.encode(root.finish()))
+                    } else {
+                        let on: bool = color_stdout()
+                        match packages {
+                            .List { items } => for i in 0..items.len() {
+                                if i > 0u64 {
+                                    out_line("")
+                                };
+                                print_package(items[i], on)
+                            },
+                            _ => (),
+                        }
+                    };
+                    0u8
+                },
+                .Err(e) => failure(e),
+            }
+        } else if command == "plan" {
             if args.len() < 2u64 {
                 return failure("Missing script path: ballast plan <script.ts>")
             };

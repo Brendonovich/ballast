@@ -12,16 +12,20 @@ import {
 import {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
+  corePackage,
+  filterPackages,
   planScript,
   preflightScript,
   runScript,
   type ResourceDefinition,
   type RunObserver,
 } from "@ballast/core";
-import { obsResources } from "@ballast/obs";
-import { twitchResources } from "@ballast/twitch";
+import { obsPackage, obsResources } from "@ballast/obs";
+import { twitchPackage, twitchResources } from "@ballast/twitch";
 
-type Command = "plan" | "preflight" | "schema" | "run" | "check";
+type Command = "plan" | "preflight" | "schema" | "run" | "check" | "inspect";
+
+const packages = [corePackage, obsPackage, twitchPackage];
 
 const [portArg, commandArg, scriptArg, configArg = "", interactiveArg = "0"] = process.argv.slice(2);
 if (portArg === undefined || commandArg === undefined || scriptArg === undefined) {
@@ -167,6 +171,17 @@ const observer: RunObserver = {
 
 const main = async (): Promise<void> => {
   await connect();
+
+  if (command === "inspect") {
+    const query = scriptArg.length > 0 ? scriptArg : undefined;
+    const matched = filterPackages(packages, query);
+    if (matched.length === 0) {
+      finish({ type: "error", message: `Unknown package "${query ?? ""}"` });
+      return;
+    }
+    finish({ type: "inspect", packages: matched });
+    return;
+  }
 
   if (command === "plan") {
     const manifest = await Effect.runPromise(

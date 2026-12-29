@@ -1,0 +1,18 @@
+{
+  "name": "@ballast/obs",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "effect": "npm:effect@4.1.7",
+    "@sceneify/core": "npm:@sceneify/core@0.1.1"
+  },
+  "publish": {
+    "include": [
+      "src",
+      "deno.json"
+    ]
+  }
+}

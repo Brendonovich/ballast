@@ -78,6 +78,7 @@ const writeCheckConfig = (
   entry: string,
   cwd: string,
   dir: string,
+  paths?: Record<string, ReadonlyArray<string>>,
 ): Effect.Effect<string, unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -85,31 +86,41 @@ const writeCheckConfig = (
     const configPath = path.join(dir, "tsconfig.json");
     const baseConfig = path.join(cwd, "tsconfig.json");
     const typeRoots = path.join(cwd, "node_modules", "@types");
+    const sdkDir = process.env.BALLAST_SDK_DIR;
+    const bundledTypes =
+      sdkDir === undefined ? undefined : path.join(sdkDir, "node_modules", "@types");
     const hasBaseConfig = yield* fs.exists(baseConfig);
     const hasTypeRoots = yield* fs.exists(typeRoots);
+    const hasBundledTypes =
+      bundledTypes !== undefined && (yield* fs.exists(path.join(bundledTypes, "node")));
+    const roots = [
+      ...(hasTypeRoots ? [typeRoots] : []),
+      ...(hasBundledTypes ? [bundledTypes] : []),
+    ];
+    const defaults = hasBaseConfig
+      ? {}
+      : {
+          target: "ES2024",
+          module: "ESNext",
+          moduleResolution: "bundler",
+          lib: ["ES2024"],
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          noUncheckedIndexedAccess: true,
+          noUnusedLocals: true,
+          noUnusedParameters: true,
+          verbatimModuleSyntax: true,
+          skipLibCheck: true,
+          allowImportingTsExtensions: true,
+        };
     const compilerOptions: Record<string, unknown> = {
+      ...defaults,
       noEmit: true,
-      ...(hasTypeRoots ? { typeRoots: [typeRoots], types: ["node"] } : {}),
+      ...(roots.length > 0 ? { typeRoots: roots, types: ["node"] } : {}),
+      ...(paths === undefined ? {} : { paths }),
     };
     const config: Record<string, unknown> = {
-      ...(hasBaseConfig
-        ? { extends: baseConfig }
-        : {
-            compilerOptions: {
-              target: "ES2024",
-              module: "ESNext",
-              moduleResolution: "bundler",
-              lib: ["ES2024"],
-              strict: true,
-              exactOptionalPropertyTypes: true,
-              noUncheckedIndexedAccess: true,
-              noUnusedLocals: true,
-              noUnusedParameters: true,
-              verbatimModuleSyntax: true,
-              skipLibCheck: true,
-              allowImportingTsExtensions: true,
-            },
-          }),
+      ...(hasBaseConfig ? { extends: baseConfig } : {}),
       compilerOptions,
       files: [entry],
       include: [],
@@ -145,14 +156,63 @@ export const checkScript = (
 
       const moduleDir = path.dirname(yield* path.fromFileUrl(new URL(import.meta.url)));
       const packageDir = path.resolve(moduleDir, "..");
-      const lintConfigPath = path.resolve(packageDir, scriptLintConfig);
+      const bundledConfig = path.resolve(moduleDir, scriptLintConfig);
+      const lintConfigPath = (yield* fs.exists(bundledConfig))
+        ? bundledConfig
+        : path.resolve(packageDir, scriptLintConfig);
       const workspaceSourceDir = `${path.resolve(moduleDir, "..", "..")}${path.sep}`;
 
+      const toolsDir = process.env.BALLAST_TOOLS_DIR;
+      const sdkDir = process.env.BALLAST_SDK_DIR;
+      const sdkModules = sdkDir === undefined ? undefined : path.join(sdkDir, "node_modules");
+      const paths: Record<string, ReadonlyArray<string>> = {};
+      if (sdkModules !== undefined) {
+        const candidates: ReadonlyArray<readonly [string, string]> = [
+          ["@ballast/core", path.join(sdkModules, "@ballast", "core", "src", "index.ts")],
+          ["@ballast/obs", path.join(sdkModules, "@ballast", "obs", "src", "index.ts")],
+          ["@ballast/twitch", path.join(sdkModules, "@ballast", "twitch", "src", "index.ts")],
+          ["effect", path.join(sdkModules, "effect", "dist", "index.d.ts")],
+          ["@sceneify/core", path.join(sdkModules, "@sceneify", "core", "dist", "index.d.ts")],
+          ["@sceneify/sources", path.join(sdkModules, "@sceneify", "sources", "dist", "index.d.ts")],
+        ];
+        for (const [specifier, file] of candidates) {
+          if (yield* fs.exists(file)) paths[specifier] = [file];
+        }
+      }
+
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "ballast-2-check-" });
-      const configPath = yield* writeCheckConfig(entry, resolvedCwd, tempDir);
+      const configPath = yield* writeCheckConfig(
+        entry,
+        resolvedCwd,
+        tempDir,
+        Object.keys(paths).length > 0 ? paths : undefined,
+      );
+
+      const localTsgo = localBin(path, resolvedCwd, "tsgo");
+      const localOxlint = localBin(path, resolvedCwd, "oxlint");
+      const hasLocalTsgo = yield* fs.exists(localTsgo);
+      const hasLocalOxlint = yield* fs.exists(localOxlint);
+      const bundledTsgo =
+        toolsDir === undefined
+          ? undefined
+          : path.join(toolsDir, "tsgo", "lib", path.sep === "\\" ? "tsgo.exe" : "tsgo");
+      const bundledOxlint =
+        toolsDir === undefined
+          ? undefined
+          : path.join(toolsDir, "node_modules", "oxlint", "dist", "cli.js");
+      const tsgoCommand =
+        !hasLocalTsgo && bundledTsgo !== undefined && (yield* fs.exists(bundledTsgo))
+          ? bundledTsgo
+          : localTsgo;
+      const oxlintPrefix =
+        !hasLocalOxlint && bundledOxlint !== undefined && (yield* fs.exists(bundledOxlint))
+          ? [bundledOxlint]
+          : [];
+      const oxlintCommand =
+        !hasLocalOxlint && oxlintPrefix.length > 0 ? process.execPath : localOxlint;
 
       const listed = yield* runCommand(
-        localBin(path, resolvedCwd, "tsgo"),
+        tsgoCommand,
         ["--noEmit", "-p", configPath, "--listFilesOnly"],
         resolvedCwd,
       );
@@ -160,13 +220,13 @@ export const checkScript = (
       const files = localFiles.length > 0 ? localFiles : [entry];
 
       const typecheckRun = yield* runCommand(
-        localBin(path, resolvedCwd, "tsgo"),
+        tsgoCommand,
         ["--noEmit", "-p", configPath],
         resolvedCwd,
       );
       const lintRun = yield* runCommand(
-        localBin(path, resolvedCwd, "oxlint"),
-        ["--config", lintConfigPath, "--deny-warnings", ...files],
+        oxlintCommand,
+        [...oxlintPrefix, "--config", lintConfigPath, "--deny-warnings", ...files],
         resolvedCwd,
       );
 

@@ -1,13 +1,22 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Option, Path, Runtime, Schema } from "effect";
-import { Argument, Command } from "effect/cli";
-import { checkScript, planScript, preflightScript, runScript } from "@ballast/core";
-import { obsResources } from "@ballast/obs";
-import { twitchResources } from "@ballast/twitch";
+import { Argument, Command, Flag } from "effect/cli";
+import {
+  checkScript,
+  corePackage,
+  filterPackages,
+  planScript,
+  preflightScript,
+  runScript,
+  type PackageInfo,
+  type PackageResourceField,
+} from "@ballast/core";
+import { obsPackage, obsResources } from "@ballast/obs";
+import { twitchPackage, twitchResources } from "@ballast/twitch";
 import { runTui } from "./tui.ts";
 
 class ReportedFailure extends Error {
-  readonly [Runtime.errorReported] = false;
+  override readonly [Runtime.errorReported] = false;
 }
 
 const colorEnabled = process.stdout.isTTY === true && process.env.NO_COLOR === undefined;
@@ -227,13 +236,113 @@ const runCommand = Command.make(
   }),
 );
 
+const formatFields = (
+  fields: ReadonlyArray<PackageResourceField>,
+  indent: string,
+): ReadonlyArray<string> => {
+  const lines: Array<string> = [];
+  for (const field of fields) {
+    const label = field.required ? field.name : field.name + "?";
+    if (field.variants !== undefined && field.variants.length > 0) {
+      lines.push(`${indent}${label}: one of`);
+      for (const variant of field.variants) {
+        lines.push(`${indent}  ${variant.name}:`);
+        lines.push(...formatFields(variant.fields, indent + "    "));
+      }
+      continue;
+    }
+    if (field.fields !== undefined && field.fields.length > 0) {
+      lines.push(`${indent}${label}:`);
+      lines.push(...formatFields(field.fields, indent + "  "));
+      continue;
+    }
+    lines.push(`${indent}${label}: ${field.type}`);
+  }
+  return lines;
+};
+
+const formatPackage = (pkg: PackageInfo): ReadonlyArray<string> => {
+  const lines = [`${bold(pkg.name)} ${gray("— " + pkg.description)}`];
+  if (pkg.exports.length > 0) lines.push(`  exports: ${pkg.exports.join(", ")}`);
+  lines.push(`  resources (${pkg.resources.length})`);
+  for (const resource of pkg.resources) {
+    lines.push(`    ${resource.kind}`);
+    if (resource.fields.length === 0) {
+      lines.push(`      config: (none)`);
+    } else {
+      lines.push(`      config:`);
+      lines.push(...formatFields(resource.fields, "        "));
+    }
+  }
+  lines.push(`  subscriptions (${pkg.subscriptions.length})`);
+  for (const subscription of pkg.subscriptions) {
+    const label =
+      subscription.name === subscription.type
+        ? subscription.name
+        : `${subscription.name} (${subscription.type})`;
+    const scopes =
+      subscription.scopes.length > 0 ? `  scopes: ${subscription.scopes.join(", ")}` : "";
+    lines.push(`    ${label}${gray(scopes)}`);
+  }
+  lines.push(`  requests (${pkg.requests.length})`);
+  for (const request of pkg.requests) {
+    const target =
+      request.method !== undefined && request.path !== undefined
+        ? `  ${request.method} ${request.path}`
+        : "";
+    const scopes = request.scopes.length > 0 ? `  scopes: ${request.scopes.join(", ")}` : "";
+    lines.push(`    ${request.name}${gray(target + scopes)}`);
+  }
+  return lines;
+};
+
+const inspectCommand = Command.make(
+  "inspect",
+  {
+    package: Argument.String("package").pipe(
+      Argument.withDescription("Package name or short name (for example obs or @ballast/obs)"),
+      Argument.optional,
+    ),
+    json: Flag.Boolean("json").pipe(
+      Flag.withDescription("Print structured JSON"),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ package: query, json }) {
+    yield* reportFailure(
+      Effect.gen(function* () {
+        const packages = filterPackages([corePackage, obsPackage, twitchPackage], Option.getOrUndefined(query));
+        if (packages.length === 0) {
+          return yield* Effect.fail(
+            new Error(`Unknown package "${Option.getOrUndefined(query) ?? ""}"`),
+          );
+        }
+        if (json) {
+          yield* Console.log(JSON.stringify({ packages }));
+          return;
+        }
+        for (const pkg of packages) {
+          for (const line of formatPackage(pkg)) yield* Console.log(line);
+        }
+      }),
+    );
+  }),
+);
+
 const cli = Command.make("ballast").pipe(
   Command.withDescription("Run and check Ballast scripts"),
-  Command.withSubcommands([checkCommand, planCommand, preflightCommand, runCommand, schemaCommand]),
+  Command.withSubcommands([
+    checkCommand,
+    inspectCommand,
+    planCommand,
+    preflightCommand,
+    runCommand,
+    schemaCommand,
+  ]),
 );
 
 cli.pipe(
-  Command.run({ version: "0.0.0" }),
+  Command.run({ version: "0.1.0" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 );

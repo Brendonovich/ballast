@@ -105,6 +105,10 @@ def test_tui_panes_and_keys():
         term.send(b"\t")
         term.wait_for(lambda text, _: "program-scene · CurrentProgramSceneChanged" in text)
         term.wait_for(lambda text, _: "EVENT" in text and '"sceneName": "Live"' in text)
+        term.send(b"k")
+        term.wait_for(lambda text, _: "main (obs.connection) · connected" in text)
+        term.send(b"j")
+        term.wait_for(lambda text, _: "program-scene · CurrentProgramSceneChanged" in text)
     finally:
         term.quit_and_close()
 

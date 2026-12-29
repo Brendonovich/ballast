@@ -118,7 +118,7 @@ test("invalid config is rejected before any connection is opened", async () => {
   assert.equal(connectCalls, 0);
 });
 
-test("config fields resolve $NAME environment variables", async () => {
+test("config fields resolve {env:NAME} environment variables", async () => {
   const urlName = "BALLAST_TEST_OBS_URL";
   const passwordName = "BALLAST_TEST_OBS_PASSWORD";
   const previousUrl = process.env[urlName];
@@ -138,7 +138,7 @@ test("config fields resolve $NAME environment variables", async () => {
   try {
     const results = await Effect.runPromise(
       preflightScript(twoConnections, resources, {
-        main: { url: `$${urlName}`, password: `$${passwordName}` },
+        main: { url: `{env:${urlName}}`, password: `{env:${passwordName}}` },
         secondary: { url: "mock://secondary" },
       }).pipe(Effect.provide(NodePath.layer)),
     );
@@ -149,15 +149,15 @@ test("config fields resolve $NAME environment variables", async () => {
 
     await Effect.runPromise(
       runScript(twoConnections, resources, {
-        main: { url: `$${urlName}`, password: `$${passwordName}` },
+        main: { url: `{env:${urlName}}`, password: `prefix-{env:${passwordName}}-suffix` },
         secondary: { url: "mock://secondary" },
       }).pipe(Effect.provide(NodePath.layer)),
     );
-    assert.deepEqual(configs.get("mock://env-main"), { password: "env-secret" });
+    assert.deepEqual(configs.get("mock://env-main"), { password: "prefix-env-secret-suffix" });
     assert.deepEqual(configs.get("mock://secondary"), {});
 
     const missing = await Effect.runPromise(
-      preflightScript(example, resources, { main: { url: "$BALLAST_TEST_UNSET_VAR" } }).pipe(
+      preflightScript(example, resources, { main: { url: "{env:BALLAST_TEST_UNSET_VAR}" } }).pipe(
         Effect.provide(NodePath.layer),
       ),
     );
@@ -168,7 +168,7 @@ test("config fields resolve $NAME environment variables", async () => {
     await assert.rejects(
       () =>
         Effect.runPromise(
-          runScript(example, resources, { main: { url: "$BALLAST_TEST_UNSET_VAR" } }).pipe(
+          runScript(example, resources, { main: { url: "{env:BALLAST_TEST_UNSET_VAR}" } }).pipe(
             Effect.provide(NodePath.layer),
           ),
         ),

@@ -34,28 +34,35 @@ export interface ResourceDefinition<Config, Capability> {
   ) => Effect.Effect<Capability, unknown, Scope>;
 }
 
-const ENV_REFERENCE = /^\$([A-Za-z_][A-Za-z0-9_]*)$/;
+const ENV_REFERENCE = /\{env:([^}]+)\}/g;
 
 /**
- * Resolve config string values of the form "$NAME" from process.env.
- * Only whole-string references are expanded; all other strings are left as-is.
+ * Resolve config string values containing "{env:NAME}" references from process.env.
+ * References are substituted inline; strings without them are left as-is.
  * Missing environment variables fail with the config field path.
  */
 export const resolveConfigEnv = (value: unknown, path = ""): Effect.Effect<unknown, Error> =>
   Effect.gen(function* () {
     if (typeof value === "string") {
-      const match = ENV_REFERENCE.exec(value);
-      if (match === null) return value;
-      const name = match[1]!;
-      const resolved = process.env[name];
-      if (resolved === undefined) {
-        return yield* Effect.fail(
-          new Error(
-            `Environment variable "${name}" is not set${path === "" ? "" : ` (referenced by config field "${path}")`}`,
-          ),
-        );
+      if (!value.includes("{env:")) return value;
+      let resolvedValue = "";
+      let cursor = 0;
+      for (const match of value.matchAll(ENV_REFERENCE)) {
+        const name = match[1]!;
+        const resolved = process.env[name];
+        if (resolved === undefined) {
+          return yield* Effect.fail(
+            new Error(
+              `Environment variable "${name}" is not set${path === "" ? "" : ` (referenced by config field "${path}")`}`,
+            ),
+          );
+        }
+        const index = match.index ?? 0;
+        resolvedValue += value.slice(cursor, index) + resolved;
+        cursor = index + match[0].length;
       }
-      return resolved;
+      resolvedValue += value.slice(cursor);
+      return resolvedValue;
     }
     if (Array.isArray(value)) {
       const items: unknown[] = [];

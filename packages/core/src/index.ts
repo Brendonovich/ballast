@@ -42,6 +42,18 @@ export {
 } from "./script.ts";
 export { Runtime, runtimeKey, makeRuntime, type RuntimeKey, type RuntimeService } from "./runtime.ts";
 export {
+  describePackage,
+  filterPackages,
+  type PackageDescriptor,
+  type PackageInfo,
+  type PackageRequestInfo,
+  type PackageResourceField,
+  type PackageResourceInfo,
+  type PackageResourceVariant,
+  type PackageSubscriptionInfo,
+} from "./inspect.ts";
+export { corePackage } from "./catalog.ts";
+export {
   configFileSchema,
   configSchemaMetadata,
   resolveConfigEnv,

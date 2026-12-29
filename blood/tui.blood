@@ -786,7 +786,7 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
     opentui.padding(app, footer, opentui.EDGE_LEFT, 1.0f32)
     opentui.padding(app, footer, opentui.EDGE_RIGHT, 1.0f32)
     opentui.set_fill(app, footer, panel_color())
-    let _ = add_text(app, footer, "↑/↓ select · PgUp/PgDn scroll · End follow · q quit", muted_color(), 0u32)
+    let _ = add_text(app, footer, "↑/↓/j/k select · PgUp/PgDn scroll · End follow · q quit", muted_color(), 0u32)
     if scroll_offset > 0i64 {
         let _ = add_text(app, footer, "↑ ${scroll_offset} lines (End to follow)", yellow_color(), 0u32)
     }

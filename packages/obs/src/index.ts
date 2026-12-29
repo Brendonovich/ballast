@@ -1,7 +1,8 @@
 import { OBSSocket } from "@sceneify/core";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { connectReconnectingOBS, type ReconnectingOBSConnectionOptions } from "./socket.ts";
-import { resourceRuntimeKey, type ResourceDefinition } from "@ballast/core";
+import { obsEventNames, obsRequestNames } from "./catalog.ts";
+import { describePackage, resourceRuntimeKey, type ResourceDefinition } from "@ballast/core";
 import { Runtime } from "@ballast/core";
 import {
   makeSubscription,
@@ -45,6 +46,15 @@ export const makeOBSConnectionResource = (
 export const obsConnectionResource = makeOBSConnectionResource();
 
 export const obsResources = [obsConnectionResource] as const;
+
+export const obsPackage = describePackage({
+  name: "@ballast/obs",
+  description: "OBS WebSocket connection resource plus OBS event and request names.",
+  resources: obsResources,
+  subscriptions: obsEventNames.map((name) => ({ name, type: name, scopes: [] })),
+  requests: obsRequestNames.map((name) => ({ name, scopes: [] })),
+  exports: ["OBS"],
+});
 
 export interface OBSEvent<Type extends keyof OBSSocket.OBSEventTypes> {
   readonly type: Type;

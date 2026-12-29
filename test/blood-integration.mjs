@@ -50,6 +50,48 @@ async function check(name, fn) {
   }
 }
 
+await check("inspect lists packages, resources, subscriptions, and requests", async () => {
+  const text = await spawnCapture(["inspect"]);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /@ballast\/core/);
+  assert.match(text.stdout, /@ballast\/obs/);
+  assert.match(text.stdout, /@ballast\/twitch/);
+  assert.match(text.stdout, /obs\.connection/);
+  assert.match(text.stdout, /twitch\.account/);
+  assert.match(text.stdout, /password\?: string/);
+  assert.match(text.stdout, /auth: one of/);
+  assert.match(text.stdout, /clientCredentials:/);
+  assert.match(text.stdout, /type: "clientCredentials"/);
+  assert.match(text.stdout, /CurrentProgramSceneChanged/);
+  assert.match(text.stdout, /ChatMessage \(channel\.chat\.message\)/);
+  assert.match(text.stdout, /sendChatMessage/);
+
+  const twitch = await spawnCapture(["inspect", "twitch"]);
+  assert.equal(twitch.code, 0, twitch.stderr);
+  assert.match(twitch.stdout, /@ballast\/twitch/);
+  assert.doesNotMatch(twitch.stdout, /@ballast\/obs/);
+
+  const json = await spawnCapture(["inspect", "--json"]);
+  assert.equal(json.code, 0, json.stderr);
+  const parsed = JSON.parse(json.stdout);
+  const obs = parsed.packages.find((pkg) => pkg.name === "@ballast/obs");
+  assert.ok(obs);
+  assert.equal(obs.resources[0].kind, "obs.connection");
+  assert.ok(obs.subscriptions.some((s) => s.name === "CurrentProgramSceneChanged"));
+  assert.ok(obs.requests.some((r) => r.name === "GetSceneList"));
+  const twitchPkg = parsed.packages.find((pkg) => pkg.name === "@ballast/twitch");
+  assert.ok(twitchPkg);
+  const chat = twitchPkg.subscriptions.find((s) => s.name === "ChatMessage");
+  assert.equal(chat.type, "channel.chat.message");
+  assert.deepEqual(chat.scopes, ["user:read:chat"]);
+  const send = twitchPkg.requests.find((r) => r.name === "sendChatMessage");
+  assert.equal(send.method, "POST");
+  assert.equal(send.path, "/chat/messages");
+
+  const missing = await spawnCapture(["inspect", "missing"]);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /Unknown package "missing"/);
+});
 await check("plan matches the expected OBS manifest and opens no socket", async () => {
   const result = await spawnCapture(["plan", "examples/obs/index.ts"]);
   assert.equal(result.code, 0, result.stderr);
@@ -110,14 +152,14 @@ await check("preflight validates config, env refs, and never connects", async ()
   assert.match(ok.stdout, /✓ main \(obs\.connection\)/);
   assert.match(ok.stdout, /preflight passed/);
 
-  const envConfig = tempConfig({ main: { url: "$BALLAST_BLOOD_TEST_URL" } });
+  const envConfig = tempConfig({ main: { url: "{env:BALLAST_BLOOD_TEST_URL}" } });
   const envOk = await spawnCapture(["preflight", "examples/obs/index.ts", envConfig.path], {
     env: { BALLAST_BLOOD_TEST_URL: "ws://localhost:4455" },
   });
   assert.equal(envOk.code, 0, envOk.stderr);
   assert.match(envOk.stdout, /preflight passed/);
 
-  const missingConfig = tempConfig({ main: { url: "$BALLAST_BLOOD_TEST_UNSET" } });
+  const missingConfig = tempConfig({ main: { url: "{env:BALLAST_BLOOD_TEST_UNSET}" } });
   const missing = await spawnCapture(["preflight", "examples/obs/index.ts", missingConfig.path]);
   assert.equal(missing.code, 1);
   assert.match(missing.stdout, /Environment variable "BALLAST_BLOOD_TEST_UNSET" is not set/);

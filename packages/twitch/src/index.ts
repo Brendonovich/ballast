@@ -5,6 +5,7 @@ export * as Protocol from "./protocol/index.ts";
 export * from "./resource.ts";
 export * from "./script/account.ts";
 export * from "./script/topics.ts";
+export { twitchPackage } from "./catalog.ts";
 
 import { twitchAccountResource } from "./resource.ts";
 

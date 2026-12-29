@@ -1,0 +1,9 @@
+{
+  "workspace": [
+    "./packages/core",
+    "./packages/obs",
+    "./packages/twitch",
+    "./packages/cli"
+  ],
+  "nodeModulesDir": "auto"
+}

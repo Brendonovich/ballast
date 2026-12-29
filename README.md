@@ -43,7 +43,7 @@ native CLI can print them and the native TUI can render them.
 
 Implemented in this slice:
 
-- `plan`, `preflight`, `schema`, and `run` / `start` (plain output and full-screen
+- `inspect`, `plan`, `preflight`, `schema`, and `run` / `start` (plain output and full-screen
   TUI with Output/Resources/Subscriptions panes, keys, lifecycle entries,
   subscription events, scrolling, and the same session behavior as the
   TypeScript runner).
@@ -53,10 +53,10 @@ Implemented in this slice:
   The TUI is rebuilt in Blood on OpenTUI scene nodes with Yoga flex layout,
   truecolor styling, text wrapping, item counts, selection highlighting,
   scroll indicators, resize handling, and OpenTUI-parsed keyboard input
-  (arrows, Tab/Shift+Tab, PgUp/PgDn, Home/End, q/Esc/Ctrl+C). OpenTUI 0.9.18 is
+  (arrows, j/k, Tab/Shift+Tab, PgUp/PgDn, Home/End, q/Esc/Ctrl+C). OpenTUI 0.9.18 is
   vendored for macOS arm64 in `libs/opentui/`; see its README for details.
 - The existing TypeScript runtime underneath: Sceneify OBS WebSocket client with
-  reconnects and waiting calls, Twitch Helix/EventSub wiring, `$NAME` config
+  reconnects and waiting calls, Twitch Helix/EventSub wiring, `{env:NAME}` config
   environment references, `.env` loading, and draft-07 config schema output
   (matching the TypeScript CLI byte-for-byte).
 
@@ -65,6 +65,8 @@ Still pending in the Blood slice: `check` remains on the TypeScript CLI
 
 ```sh
 bash scripts/bootstrap-blood.sh   # prepares .toolchain/blood and std/ (not committed)
+./ballast inspect                         # list packages, resources, events, requests
+./ballast inspect twitch --json           # inspect one package as structured JSON
 ./ballast plan examples/obs/index.ts        # auto-builds .build/ballast when Blood sources change
 ./ballast preflight examples/obs/index.ts
 ./ballast schema examples/obs/index.ts
@@ -106,8 +108,12 @@ pnpm start examples/obs/index.ts path/to/other.config.json
 pnpm test
 ```
 
-Every command takes an explicit script path resolved from the current working
-directory; there is no default entrypoint filename. `plan` prints the manifest
+Every script command takes an explicit script path resolved from the current
+working directory; there is no default entrypoint filename. `inspect [package]
+[--json]` lists the built-in packages (`@ballast/core`, `@ballast/obs`,
+`@ballast/twitch`) with the resources they provide (kind plus config fields),
+their subscriptions/events with required scopes, and their request/action names;
+a package can be selected by full or short name. `plan` prints the manifest
 declarations and a combined config JSON schema without opening a socket. Resource
 ids are globally unique across the project and are the only keys used in the
 config file. `run` reads the config file, validates the configs, connects the
@@ -220,10 +226,11 @@ Config entries for resources the script does not declare are ignored. Every
 declared resource needs an entry; all configs are validated with Effect Schema
 before any connection opens.
 
-Any string config value in the form `$NAME` is resolved from the
-`NAME` environment variable before validation, including nested fields and
-arrays. For example, `"password": "$OBS_PASSWORD"` reads `OBS_PASSWORD`. Only
-whole-string references are expanded, so strings that merely contain `$` are
+Any string config value containing `{env:NAME}` references resolves
+`NAME` from the environment before validation, including nested fields and
+arrays. For example, `"password": "{env:OBS_PASSWORD}"` reads
+`OBS_PASSWORD`, and references can appear inline (for example
+`"Bearer {env:TWITCH_TOKEN}"`). Strings without `{env:...}` references are
 left unchanged. Referencing an unset environment variable fails validation
 with an error naming the variable and field path. `run` and `preflight` load
 a `.env` file next to the config file (for example
@@ -390,6 +397,50 @@ requests or EventSub WebSocket topics and check prior grants with
   or diff/apply engine, no generated state files.
 - **Deferred.** Cloud accounts/OAuth/relays, token refresh, extra integrations,
   settings UI, hot reload, timers, params and sharing stay out until needed.
+
+## Publishing
+
+The workspace packages are published to JSR under the `@ballast` scope:
+
+- `@ballast/core`
+- `@ballast/obs`
+- `@ballast/twitch`
+- `@ballast/cli`
+
+Each package has a `deno.json` with its JSR name, exports, publish files and
+npm dependencies; the root `deno.json` is the Deno workspace. Pushing a `v*`
+tag or dispatching `.github/workflows/publish-jsr.yml` with a version stamps
+the package versions and runs `deno publish`. Set the `JSR_TOKEN` repository
+secret (or link the repository to the JSR scope for OIDC publishing). To check
+the package graph locally:
+
+```sh
+deno publish --dry-run --allow-dirty --allow-slow-types
+```
+
+The stand-alone CLI bundles are published as **GitHub Releases** on the public
+`Brendonovich/ballast` repository, with no npm or Anomaly release service
+involved. `.github/workflows/release-cli.yml` builds native bundles on Linux,
+macOS and Windows runners and attaches them to a `v<version>` release:
+
+- `ballast-cli-<version>-linux-x64.tar.gz`
+- `ballast-cli-<version>-macos-arm64.tar.gz`
+- `ballast-cli-<version>-windows-x64.zip`
+
+Each archive is self-contained: bundled Node runtime, `main.mjs`, launchers
+(`bin/ballast`, `bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`,
+the bundled SDK packages (`@ballast/*`, `effect`, `@sceneify/*`), and the
+bundled `tsgo`/`oxlint` used by `ballast check`. Pushing a `v*` tag or
+dispatching the workflow with a version creates the GitHub release. Build one
+locally for the current host with:
+
+```sh
+pnpm build:cli -- --out dist
+pnpm build:cli -- --version 0.1.0 --out dist
+```
+
+The archive can be installed with its own installer or run directly from
+`bin/ballast`; `BALLAST_PREFIX` overrides the default `~/.local` prefix.
 
 ## Current slice
 
