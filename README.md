@@ -57,13 +57,16 @@ Still pending in the Blood slice: `check` remains on the TypeScript CLI
 
 ```sh
 bash scripts/bootstrap-blood.sh   # prepares .toolchain/blood and std/ (not committed)
-pnpm blood:build                  # .build/ballast
-.build/ballast plan examples/obs/index.ts
-.build/ballast preflight examples/obs/index.ts
-.build/ballast schema examples/obs/index.ts
-.build/ballast run examples/obs/index.ts
+./ballast plan examples/obs/index.ts        # auto-builds .build/ballast when Blood sources change
+./ballast preflight examples/obs/index.ts
+./ballast schema examples/obs/index.ts
+./ballast run examples/obs/index.ts
+pnpm blood:build                  # optional explicit build
 pnpm test:blood                   # Blood unit tests + Node integration + TUI pty test
 ```
+
+`./ballast` is a thin launcher: it rebuilds `.build/ballast` only when missing or
+when `blood/`/`workspace.blood` changed, then executes it with the same arguments.
 
 `blood/` is the Blood package (CLI, runtime launcher, TUI, JSON/path helpers and
 unit tests). `bridge/main.ts` is the Node worker that takes over after launch.

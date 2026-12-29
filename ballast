@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+cd "$root"
+
+if [[ ! -x .toolchain/blood || ! -d std ]]; then
+  bash scripts/bootstrap-blood.sh
+fi
+
+needs_build=0
+if [[ ! -x .build/ballast ]]; then
+  needs_build=1
+elif [[ workspace.blood -nt .build/ballast ]]; then
+  needs_build=1
+elif find blood -type f -name '*.blood' -newer .build/ballast -print -quit | grep -q .; then
+  needs_build=1
+fi
+
+if [[ "$needs_build" == "1" ]]; then
+  .toolchain/blood build ballast.main -o .build/ballast --dev >&2
+fi
+
+exec .build/ballast "$@"
