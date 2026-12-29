@@ -105,9 +105,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@sceneify/core': file:../sceneify/packages/core
-
 importers:
 
   .:
@@ -128,11 +125,11 @@ importers:
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
       '@sceneify/core':
-        specifier: file:../sceneify/packages/core
-        version: file:../sceneify/packages/core(effect@4.1.7)
+        specifier: 0.1.1
+        version: 0.1.1(effect@4.1.7)
       '@sceneify/sources':
-        specifier: file:../sceneify/packages/sources
-        version: file:../sceneify/packages/sources
+        specifier: 0.1.1
+        version: 0.1.1
       '@types/node':
         specifier: 24.13.3
         version: 24.13.3
@@ -185,8 +182,8 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@sceneify/core':
-        specifier: file:../../../sceneify/packages/core
-        version: file:../sceneify/packages/core(effect@4.1.7)
+        specifier: 0.1.1
+        version: 0.1.1(effect@4.1.7)
       effect:
         specifier: 4.1.7
         version: 4.1.7
@@ -373,13 +370,13 @@ packages:
     peerDependencies:
       '@redis/client': ^6.4.0
 
-  '@sceneify/core@file:../sceneify/packages/core':
-    resolution: {directory: ../sceneify/packages/core, type: directory}
+  '@sceneify/core@0.1.1':
+    resolution: {integrity: sha512-N/wecKWdHz38Wo0j87OssP/XyJwHdAJsvfqbFcrgV6uLTTTyWxxN4LlDA15QpRH1O2yqqsNK/FScvevaDuRp3Q==}
     peerDependencies:
       effect: ^4.0.6
 
-  '@sceneify/sources@file:../sceneify/packages/sources':
-    resolution: {directory: ../sceneify/packages/sources, type: directory}
+  '@sceneify/sources@0.1.1':
+    resolution: {integrity: sha512-uMa9vuaITz4LGxcg/9NmOQYNBOgTUk+zuckIk9fxBUUdmEyOfTM7lEwFNyrzU9aCgdvw+WHhVmPIkHJRjEeG8w==}
 
   '@types/node@24.13.3':
     resolution: {integrity: sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q==}
@@ -574,13 +571,13 @@ snapshots:
     dependencies:
       '@redis/client': 6.4.0
 
-  '@sceneify/core@file:../sceneify/packages/core(effect@4.1.7)':
+  '@sceneify/core@0.1.1(effect@4.1.7)':
     dependencies:
       effect: 4.1.7
 
-  '@sceneify/sources@file:../sceneify/packages/sources':
+  '@sceneify/sources@0.1.1':
     dependencies:
-      '@sceneify/core': file:../sceneify/packages/core(effect@4.1.7)
+      '@sceneify/core': 0.1.1(effect@4.1.7)
       effect: 4.1.7
       tsgo: '@typescript/native-preview@7.0.0-dev.20260707.2'
 

@@ -9,7 +9,7 @@
 	},
 	"dependencies": {
 		"@ballast/core": "workspace:*",
-		"@sceneify/core": "file:../../../sceneify/packages/core",
+		"@sceneify/core": "0.1.1",
 		"effect": "4.1.7"
 	}
 }

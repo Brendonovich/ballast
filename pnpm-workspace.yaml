@@ -1,5 +1,2 @@
 packages:
   - "packages/*"
-
-overrides:
-  "@sceneify/core": "file:../sceneify/packages/core"

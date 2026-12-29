@@ -154,7 +154,8 @@ export const checkScript = (
         return { ok: false, entry, files: [], typecheck, lint: { ok: false, output: "" } };
       }
 
-      const moduleDir = path.dirname(yield* path.fromFileUrl(new URL(import.meta.url)));
+      const moduleUrl = (import.meta as unknown as { readonly url: string }).url;
+      const moduleDir = path.dirname(yield* path.fromFileUrl(new URL(moduleUrl)));
       const packageDir = path.resolve(moduleDir, "..");
       const bundledConfig = path.resolve(moduleDir, scriptLintConfig);
       const lintConfigPath = (yield* fs.exists(bundledConfig))
