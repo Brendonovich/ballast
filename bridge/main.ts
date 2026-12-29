@@ -24,6 +24,7 @@ import {
 } from "@ballast/core";
 import { obsPackage, obsResources } from "@ballast/obs";
 import { twitchPackage, twitchResources } from "@ballast/twitch";
+import { websocketPackage, webSocketResources } from "@ballast/websocket";
 import {
   formatTwitchAuthorization,
   makeTwitchCredential,
@@ -38,7 +39,7 @@ import {
 
 type Command = "plan" | "preflight" | "schema" | "run" | "check" | "inspect";
 
-const packages = [corePackage, obsPackage, twitchPackage];
+const packages = [corePackage, websocketPackage, obsPackage, twitchPackage];
 
 const [portArg, commandArg, scriptArg, configArg = "", interactiveArg = "0"] = process.argv.slice(2);
 if (portArg === undefined || commandArg === undefined || scriptArg === undefined) {
@@ -212,7 +213,7 @@ const readConfigJson = (configPath: string): unknown => {
   return JSON.parse(text);
 };
 
-const resources = [...obsResources, ...twitchResources] as unknown as ReadonlyArray<
+const resources = [...webSocketResources, ...obsResources, ...twitchResources] as unknown as ReadonlyArray<
   ResourceDefinition<any, any>
 >;
 
@@ -316,6 +317,34 @@ const observer: RunObserver = {
       payload: event ?? null,
     });
     send({ type: "subscriptionEvent", id, event: event ?? null });
+  },
+  webSocketsDeclared: (declared) => {
+    send({
+      type: "webSockets",
+      webSockets: declared.map((item) => ({
+        id: item.id,
+        url: item.url,
+        protocols: item.protocols ?? null,
+      })),
+    });
+  },
+  webSocketChanged: (id, status, detail) => {
+    send({ type: "webSocketStatus", id, status, error: detail ?? null });
+  },
+  webSocketMessage: (id, message) => {
+    send({ type: "webSocketMessage", id, message });
+  },
+  serverListening: (id, address) => {
+    send({ type: "serverListening", id, address });
+  },
+  serverClientConnected: (id, client) => {
+    send({ type: "serverClientConnected", id, client });
+  },
+  serverClientDisconnected: (id, clientId) => {
+    send({ type: "serverClientDisconnected", id, clientId });
+  },
+  serverMessage: (id, message) => {
+    send({ type: "serverMessage", id, message });
   },
 };
 

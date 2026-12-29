@@ -44,13 +44,18 @@ export {
   resourcePaneKey,
   stdoutPaneKey,
   subscriptionPaneKey,
+  webSocketPaneKey,
   type ArtifactDeclarationInfo,
   type ArtifactRequestInfo,
   type ResourceDeclarationInfo,
   type ResourceStatus,
   type RunObserver,
+  type ServerClientInfo,
+  type SocketMessageInfo,
   type SubscriptionInfo,
   type SubscriptionStatus,
+  type WebSocketInfo,
+  type WebSocketStatus,
 } from "./observer.ts";
 export {
   script,
@@ -63,6 +68,7 @@ export {
   type Script,
   type ScriptHandler,
   type ScriptHostService,
+  type ScriptRuntimeServices,
   type SubscriptionOptions,
   type SubscriptionProducer,
 } from "./script.ts";

@@ -33,6 +33,7 @@
 		"@ballast/core": "workspace:*",
 		"@ballast/obs": "workspace:*",
 		"@ballast/twitch": "workspace:*",
+		"@ballast/websocket": "workspace:*",
 		"@effect/platform-node": "4.1.7",
 		"@sceneify/core": "0.1.1",
 		"@sceneify/sources": "0.1.1",

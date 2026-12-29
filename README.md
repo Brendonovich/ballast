@@ -92,18 +92,23 @@ The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
 local artifact gateway), `@ballast/obs` (OBS connection and event
-subscriptions), `@ballast/twitch` (Twitch account, Helix and EventSub), and
+subscriptions), `@ballast/twitch` (Twitch account, Helix and EventSub),
+`@ballast/websocket` (top-level WebSocket server resource), and
 `@ballast/artifact` (browser-side artifact client and Solid helpers). User
 scripts import the packages they need.
 
-Four working examples are included, each in its own folder with its own
+Five working examples are included, each in its own folder with its own
 `ballast.config.json` and generated `ballast.config.schema.json`:
 `examples/obs/index.ts` uses the raw OBS socket and declares a top-level OBS
 event subscription, `examples/sceneify/index.ts` uses Sceneify declarations
 with `Sceneify.layer` over `obs.layer`, `examples/twitch/index.ts`
 declares a Twitch account, calls Helix, subscribes to EventSub topics and serves
-a chat-message artifact, and `examples/artifact/index.ts` declares a Solid
-dashboard artifact with a counter store and typed Effect RPC API.
+a chat-message artifact, `examples/artifact/index.ts` declares a Solid
+dashboard artifact with a counter store and typed Effect RPC API, and
+`examples/websocket/index.ts` declares a top-level
+`WebSocket.WebSocketServer("echo")` resource from `@ballast/websocket` and runs a
+`Socket.makeWebSocket` client exchanging messages with its echo server every
+2 seconds.
 
 ```sh
 pnpm plan examples/obs/index.ts
@@ -118,7 +123,7 @@ pnpm test
 Every script command takes an explicit script path resolved from the current
 working directory; there is no default entrypoint filename. `inspect [package]
 [--json]` lists the built-in packages (`@ballast/core`, `@ballast/obs`,
-`@ballast/twitch`) with the resources they provide (kind plus config fields),
+`@ballast/twitch`, `@ballast/websocket`) with the resources they provide (kind plus config fields),
 their subscriptions/events with required scopes, and their request/action names;
 a package can be selected by full or short name. `plan` prints the manifest
 declarations and a combined config JSON schema without opening a socket. Resource
@@ -141,13 +146,28 @@ When `run` is started in an interactive terminal (stdin and stdout are TTYs and
 `TERM` is not `dumb`), it opens a full-screen TUI instead of plain output. The
 left sidebar has a `stdout` item for script logs, an `ARTIFACTS` section listing
 each declared artifact, a `RESOURCES` section with each resource and its
-connection logs/lifecycle, and a `SUBSCRIPTIONS` section with each event
-subscription and the events it has emitted. Selecting an artifact prints its
-stable URL pinned at the top as a clickable link; Enter opens it in the browser,
-with the artifact's API request log scrolling below it. Resource lifecycle
-entries show connecting/connected, auto-reconnect status (reconnecting then
-reconnected for OBS and the Twitch EventSub socket), disconnected when the
-runtime scope closes, and failures with their error. The right pane
+connection logs/lifecycle, a `WEBSOCKETS` section for client Effect socket
+activity, and a `SUBSCRIPTIONS` section with each event subscription and the
+events it has emitted. Selecting an artifact prints its stable URL pinned at the
+top as a clickable link; Enter opens it in the browser, with the artifact's API
+request log scrolling below it. Resource lifecycle entries show
+connecting/connected, auto-reconnect status (reconnecting then reconnected for
+OBS and the Twitch EventSub socket), disconnected when the runtime scope
+closes, and failures with their error. WebSocket panes show connection status
+and inbound/outbound message metadata (direction, text/binary, bytes, text
+preview). A WebSocket server resource's pane under `RESOURCES` also shows its
+bound address, active client count, client connect/disconnect lines (with
+remote address and request path when available), and per-client message
+metadata. Runtime provides an observed
+`Socket.WebSocketConstructor` to handlers, subscriptions, resource connects
+and `Ballast.layer` layers, and an observed `SocketServer.SocketServer` when a
+server resource is declared at the top level with
+`import * as WebSocket from "@ballast/websocket"` and
+`const echo = yield* WebSocket.WebSocketServer("echo")`; its `host`/`port`
+live in config under `"echo"`; handlers call
+`yield* echo.run((socket) => ...)`. User scripts use `effect/socket`'s
+`Socket` directly for clients without importing `ws` or platform packages, and
+the runtime wraps the resource's bound `SocketServer` automatically. The right pane
 streams the selected item's output, following new lines at the bottom. Use
 Up/Down (or Tab) to select a sidebar item, PgUp/PgDn or the mouse wheel over
 the right pane to scroll its content, End to return to following live output,
@@ -172,9 +192,15 @@ the script or connect to anything:
   warnings fail the check.
 - **Capability lint rules** (`oxlint.scripts.json`, all severity **error**):
   direct platform/Node capability usage is rejected with an Effect replacement:
-  - `WebSocket`, `new WebSocket`, `globalThis.WebSocket`, `window.WebSocket`,
-    and `ws` imports → Effect's `effect/socket` APIs (`Socket.makeWebSocket` /
-    `Socket.layerWebSocket`).
+  - WebSocket APIs: `WebSocket`, `WebSocketStream` (bare or through
+    `globalThis`/`self`/`window`/`global`), `ws` imports and `ws/*` subpaths,
+    and raw Node socket modules (`net`, `tls`, `dgram`, HTTP upgrades) → Effect's
+    `effect/socket` APIs: `Socket.makeWebSocket` / `Socket.layerWebSocket` for
+    clients and `SocketServer` for servers. `@effect/platform*` packages
+    (including `@effect/platform-node`) are also restricted — the Ballast runtime
+    provides the platform layers, and server listeners use the top-level
+    `WebSocket.WebSocketServer("id")` resource from `@ballast/websocket`. Linting applies
+    only to script files and local helpers, not `node_modules` dependencies.
   - `fetch`, `XMLHttpRequest`, `EventSource`, `navigator`, `http`/`https`
     imports, and all `node:*` imports → Effect's HTTP client
     (`HttpClient.HttpClient` with `FetchHttpClient.layer` from `effect/http`) or
@@ -532,6 +558,11 @@ pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
   Plan only records the account declaration and config schema; Helix clients and
   EventSub sockets are built by `connect` at runtime and closed by the runtime
   scope.
+- **Isolated WebSocket package.** `packages/websocket/` owns the
+  `websocket.server` kind, its `{ host?, port }` config schema, and the
+  top-level `WebSocketServer("id")` declaration helper/handle. Core's runner
+  still provides the observed `Socket.WebSocketConstructor` and wraps any
+  `SocketServer` resource capability with connection/message observability.
 - **Plan is inert.** Plan provides only `ScriptHost`: declarations are recorded
   with their `configSchema` metadata (for a future UI), and `run` handlers are
   skipped. `obs.client` requires the general `Runtime` service, which plan does
@@ -564,6 +595,7 @@ The workspace packages are published to JSR under the `@ballast` scope:
 - `@ballast/core`
 - `@ballast/obs`
 - `@ballast/twitch`
+- `@ballast/websocket`
 - `@ballast/cli`
 
 Each package has a `deno.json` with its JSR name, exports, publish files and

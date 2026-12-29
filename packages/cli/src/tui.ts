@@ -19,6 +19,7 @@ import {
   resourcePaneKey,
   stdoutPaneKey,
   subscriptionPaneKey,
+  webSocketPaneKey,
   runScript,
   type ArtifactDeclarationInfo,
   type ArtifactRequestInfo,
@@ -26,7 +27,11 @@ import {
   type ResourceStatus,
   type RunObserver,
   type RunScriptOptions,
+  type ServerClientInfo,
+  type SocketMessageInfo,
   type SubscriptionStatus,
+  type WebSocketInfo,
+  type WebSocketStatus,
 } from "@ballast/core";
 
 export type EntryTone = "info" | "warn" | "error" | "event" | "status" | "muted";
@@ -52,6 +57,9 @@ export interface TuiResourcePane {
   kind: string;
   status: ResourceStatus;
   error: string | undefined;
+  serverAddress: string | undefined;
+  serverClients: number;
+  serverMessages: number;
   readonly entries: TuiEntry[];
 }
 
@@ -64,11 +72,21 @@ export interface TuiSubscriptionPane {
   readonly entries: TuiEntry[];
 }
 
+export interface TuiWebSocketPane {
+  readonly id: string;
+  url: string;
+  protocols: ReadonlyArray<string>;
+  status: WebSocketStatus;
+  error: string | undefined;
+  readonly entries: TuiEntry[];
+}
+
 export interface TuiState {
   readonly title: string;
   readonly artifacts: TuiArtifactPane[];
   readonly stdout: TuiEntry[];
   readonly resources: TuiResourcePane[];
+  readonly webSockets: TuiWebSocketPane[];
   readonly subscriptions: TuiSubscriptionPane[];
   selectedKey: string;
   readonly scroll: Record<string, number>;
@@ -136,6 +154,13 @@ const pushEntry = (entries: TuiEntry[], entry: TuiEntry): void => {
 const outputCount = (entries: ReadonlyArray<TuiEntry>): number =>
   entries.reduce((count, entry) => (entry.tag === "STATUS" ? count : count + 1), 0);
 
+const formatSocketMessage = (message: SocketMessageInfo): string => {
+  const arrow = message.direction === "inbound" ? "←" : "→";
+  const preview =
+    message.preview === undefined ? "" : ` ${JSON.stringify(message.preview)}`;
+  return `${arrow} ${message.kind} ${message.bytes}B${preview}`;
+};
+
 export class TuiModel {
   readonly state: TuiState;
   private readonly listeners: Array<() => void> = [];
@@ -146,6 +171,7 @@ export class TuiModel {
       artifacts: [],
       stdout: [],
       resources: [],
+      webSockets: [],
       subscriptions: [],
       selectedKey: stdoutPaneKey,
       scroll: {},
@@ -172,6 +198,146 @@ export class TuiModel {
 
   private findSubscription(id: string): TuiSubscriptionPane | undefined {
     return this.state.subscriptions.find((subscription) => subscription.id === id);
+  }
+
+  private findWebSocket(id: string): TuiWebSocketPane | undefined {
+    return this.state.webSockets.find((webSocket) => webSocket.id === id);
+  }
+
+  declareWebSockets(webSockets: ReadonlyArray<WebSocketInfo>): void {
+    for (const info of webSockets) {
+      const existing = this.findWebSocket(info.id);
+      if (existing === undefined) {
+        const pane: TuiWebSocketPane = {
+          id: info.id,
+          url: info.url,
+          protocols: info.protocols ?? [],
+          status: "connecting",
+          error: undefined,
+          entries: [],
+        };
+        pushEntry(pane.entries, {
+          time: nowClock(),
+          tag: "STATUS",
+          tone: "warn",
+          text: "connecting",
+        });
+        this.state.webSockets.push(pane);
+      } else {
+        existing.protocols = info.protocols ?? [];
+      }
+    }
+    this.notify();
+  }
+
+  setWebSocketStatus(id: string, status: WebSocketStatus, detail?: string): void {
+    let pane = this.findWebSocket(id);
+    if (pane === undefined) {
+      pane = {
+        id,
+        url: id.startsWith("ws:") ? id.slice("ws:".length) : id,
+        protocols: [],
+        status: "connecting",
+        error: undefined,
+        entries: [],
+      };
+      this.state.webSockets.push(pane);
+    }
+    if (pane.status === status && pane.error === detail) return;
+    pane.status = status;
+    pane.error = status === "failed" ? detail : undefined;
+    const suffix = detail === undefined ? "" : ": " + detail;
+    const text =
+      status === "connecting"
+        ? "connecting" + suffix
+        : status === "connected"
+          ? "connected" + suffix
+          : status === "disconnected"
+            ? "disconnected" + suffix
+            : "failed" + suffix;
+    const tone: EntryTone =
+      status === "failed"
+        ? "error"
+        : status === "connected"
+          ? "status"
+          : status === "disconnected"
+            ? "muted"
+            : "warn";
+    pushEntry(pane.entries, { time: nowClock(), tag: "STATUS", tone, text });
+    this.notify();
+  }
+
+  addWebSocketMessage(id: string, message: SocketMessageInfo): void {
+    let pane = this.findWebSocket(id);
+    if (pane === undefined) {
+      pane = {
+        id,
+        url: id.startsWith("ws:") ? id.slice("ws:".length) : id,
+        protocols: [],
+        status: "connected",
+        error: undefined,
+        entries: [],
+      };
+      this.state.webSockets.push(pane);
+    }
+    const prefix = message.connectionId === undefined ? "" : `#${message.connectionId} `;
+    pushEntry(pane.entries, {
+      time: nowClock(),
+      tag: "MSG",
+      tone: message.direction === "inbound" ? "event" : "info",
+      text: prefix + formatSocketMessage(message),
+    });
+    this.notify();
+  }
+
+  setServerListening(id: string, address: string): void {
+    const pane = this.findResource(id);
+    if (pane === undefined) return;
+    pane.serverAddress = address;
+    this.notify();
+  }
+
+  addServerClientConnected(id: string, client: ServerClientInfo): void {
+    const pane = this.findResource(id);
+    if (pane === undefined) return;
+    pane.serverClients += 1;
+    const details = [client.remote, client.path].filter(
+      (value): value is string => value !== undefined && value.length > 0,
+    );
+    pushEntry(pane.entries, {
+      time: nowClock(),
+      tag: "CLIENT",
+      tone: "status",
+      text: `+ ${client.id}${details.length > 0 ? ` (${details.join(", ")})` : ""}`,
+    });
+    this.notify();
+  }
+
+  addServerClientDisconnected(id: string, clientId: string): void {
+    const pane = this.findResource(id);
+    if (pane === undefined) return;
+    pane.serverClients = Math.max(0, pane.serverClients - 1);
+    pushEntry(pane.entries, {
+      time: nowClock(),
+      tag: "CLIENT",
+      tone: "muted",
+      text: `- ${clientId}`,
+    });
+    this.notify();
+  }
+
+  addServerMessage(id: string, message: SocketMessageInfo): void {
+    const pane = this.findResource(id);
+    if (pane === undefined) return;
+    pane.serverMessages += 1;
+    const prefix = message.connectionId === undefined ? "" : `[${message.connectionId}] `;
+    pushEntry(pane.entries, {
+      time: nowClock(),
+      tag: "MSG",
+      tone: message.direction === "inbound" ? "event" : "info",
+      text: prefix + formatSocketMessage(message),
+    });
+    this.notify();
   }
 
   declareArtifacts(artifacts: ReadonlyArray<ArtifactDeclarationInfo>): void {
@@ -225,6 +391,9 @@ export class TuiModel {
           kind: info.kind,
           status: "pending",
           error: undefined,
+          serverAddress: undefined,
+          serverClients: 0,
+          serverMessages: 0,
           entries: [],
         });
       } else {
@@ -268,6 +437,9 @@ export class TuiModel {
         kind: "",
         status: "pending",
         error: undefined,
+        serverAddress: undefined,
+        serverClients: 0,
+        serverMessages: 0,
         entries: [],
       };
       this.state.resources.push(pane);
@@ -388,6 +560,7 @@ export class TuiModel {
       stdoutPaneKey,
       ...this.state.artifacts.map((artifact) => artifactPaneKey(artifact.name)),
       ...this.state.resources.map((resource) => resourcePaneKey(resource.id)),
+      ...this.state.webSockets.map((webSocket) => webSocketPaneKey(webSocket.id)),
       ...this.state.subscriptions.map((subscription) => subscriptionPaneKey(subscription.id)),
     ];
   }
@@ -434,6 +607,16 @@ export const makeTuiObserver = (model: TuiModel): RunObserver => ({
     else model.setSubscriptionStatus(id, status, error);
   },
   subscriptionEvent: (id, event) => model.addSubscriptionEvent(id, event),
+  webSocketsDeclared: (webSockets) => model.declareWebSockets(webSockets),
+  webSocketChanged: (id, status, detail) => {
+    if (detail === undefined) model.setWebSocketStatus(id, status);
+    else model.setWebSocketStatus(id, status, detail);
+  },
+  webSocketMessage: (id, message) => model.addWebSocketMessage(id, message),
+  serverListening: (id, address) => model.setServerListening(id, address),
+  serverClientConnected: (id, client) => model.addServerClientConnected(id, client),
+  serverClientDisconnected: (id, clientId) => model.addServerClientDisconnected(id, clientId),
+  serverMessage: (id, message) => model.addServerMessage(id, message),
 });
 
 const logTone = (level: string): EntryTone => {
@@ -623,6 +806,7 @@ const statusIcon = (status: string): string => {
   switch (status) {
     case "connected":
     case "active":
+    case "listening":
       return "●";
     case "connecting":
       return "◐";
@@ -707,6 +891,25 @@ const buildSidebar = (state: TuiState): SidebarLine[] => {
     }
   }
 
+  lines.push({ text: "WEBSOCKETS", dim: true });
+  if (state.webSockets.length === 0) {
+    lines.push({ text: "  (none)", dim: true });
+  } else {
+    for (const webSocket of state.webSockets) {
+      const key = webSocketPaneKey(webSocket.id);
+      const count = outputCount(webSocket.entries);
+      lines.push({
+        text:
+          (state.selectedKey === key ? "▸ " : "  ") +
+          statusIcon(webSocket.status) +
+          " " +
+          webSocket.url +
+          (count > 0 ? ` (${count})` : ""),
+        key,
+      });
+    }
+  }
+
   lines.push({ text: "SUBSCRIPTIONS", dim: true });
   if (state.subscriptions.length === 0) {
     lines.push({ text: "  (none)", dim: true });
@@ -782,8 +985,12 @@ const selectedRightPane = (state: TuiState): RightPane => {
       (resource.status === "failed" && resource.error !== undefined
         ? ` · ${resource.error}`
         : "");
+    const server =
+      resource.serverAddress === undefined
+        ? ""
+        : ` · ${resource.serverAddress} · ${resource.serverClients} ${resource.serverClients === 1 ? "client" : "clients"} · ${resource.serverMessages} ${resource.serverMessages === 1 ? "msg" : "msgs"}`;
     return {
-      header: `${resource.id} (${resource.kind}) · ${status}`,
+      header: `${resource.id} (${resource.kind}) · ${status}${server}`,
       headerTone:
         resource.status === "failed"
           ? "error"
@@ -794,6 +1001,39 @@ const selectedRightPane = (state: TuiState): RightPane => {
               : "muted",
       entries: resource.entries,
       empty: resource.status === "connected" ? "(no logs)" : "(waiting…)",
+    };
+  }
+  if (selected.startsWith("websocket:")) {
+    const id = selected.slice("websocket:".length);
+    const webSocket = state.webSockets.find((item) => item.id === id);
+    if (webSocket === undefined) {
+      return {
+        header: id,
+        headerTone: "muted",
+        entries: [],
+        empty: "(websocket not found)",
+      };
+    }
+    const status =
+      webSocket.status +
+      (webSocket.status === "failed" && webSocket.error !== undefined
+        ? ` · ${webSocket.error}`
+        : "");
+    const protocols =
+      webSocket.protocols.length === 0 ? "" : ` · ${webSocket.protocols.join(", ")}`;
+    const count = outputCount(webSocket.entries);
+    return {
+      header: `${webSocket.url}${protocols} · ${status} · ${count} ${count === 1 ? "msg" : "msgs"}`,
+      headerTone:
+        webSocket.status === "failed"
+          ? "error"
+          : webSocket.status === "connected"
+            ? "status"
+            : webSocket.status === "disconnected"
+              ? "muted"
+              : "warn",
+      entries: webSocket.entries,
+      empty: "(no messages yet)",
     };
   }
   const id = selected.slice("subscription:".length);

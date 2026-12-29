@@ -40,6 +40,9 @@ test("check reports actionable Effect guidance for platform capabilities", () =>
   assert.match(output, /lint: failed/);
   assert.match(output, /WebSocket.*effect\/socket.*Socket\.makeWebSocket/);
   assert.match(output, /globalThis\.WebSocket.*effect\/socket/);
+  assert.match(output, /WebSocketStream.*effect\/socket.*SocketServer/);
+  assert.match(output, /ws package\./);
+  assert.match(output, /@effect\/platform-node.*SocketServer/);
   assert.match(output, /fetch.*FetchHttpClient\.layer.*effect\/http/);
   assert.match(output, /globalThis\.fetch.*effect\/http/);
   assert.match(output, /setTimeout.*Effect\.sleep/);

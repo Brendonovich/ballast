@@ -215,6 +215,10 @@ export const checkScript = (
           ["@ballast/core", path.join(sdkModules, "@ballast", "core", "src", "index.ts")],
           ["@ballast/obs", path.join(sdkModules, "@ballast", "obs", "src", "index.ts")],
           ["@ballast/twitch", path.join(sdkModules, "@ballast", "twitch", "src", "index.ts")],
+          [
+            "@ballast/websocket",
+            path.join(sdkModules, "@ballast", "websocket", "src", "index.ts"),
+          ],
           ["@ballast/artifact", path.join(sdkModules, "@ballast", "artifact", "src", "index.ts")],
           [
             "@ballast/artifact/protocol",

@@ -644,6 +644,74 @@ fn handle_tui_message(mut state: ballast.tui.State, message: std.json.Value) -> 
         ballast.tui.add_subscription_event(mut state, id, event)
         return .None
     };
+    if kind == "webSockets" {
+        let ids: Vec<str> = Vec.new<str>()
+        let urls: Vec<str> = Vec.new<str>()
+        match ballast.util.get_opt(message, "webSockets") {
+            .Some(std.json.Value.List { items }) => {
+                for i in 0..items.len() {
+                    let item: std.json.Value = items[i]
+                    ids.push(ballast.util.get_str(item, "id") ?? "")
+                    urls.push(ballast.util.get_str(item, "url") ?? "")
+                }
+            },
+            _ => (),
+        };
+        ballast.tui.declare_web_sockets(mut state, ids, urls)
+        return .None
+    };
+    if kind == "webSocketStatus" {
+        let id: str = ballast.util.get_str(message, "id") ?? ""
+        let status: str = ballast.util.get_str(message, "status") ?? ""
+        let error: Option<str> = ballast.util.get_str(message, "error")
+        ballast.tui.set_web_socket_status(mut state, id, status, error)
+        return .None
+    };
+    if kind == "webSocketMessage" {
+        let id: str = ballast.util.get_str(message, "id") ?? ""
+        let payload: std.json.Value = ballast.util.get_opt(message, "message") ?? ballast.util.val_null()
+        let connection_id: Option<str> = ballast.util.get_str(payload, "connectionId")
+        let direction: str = ballast.util.get_str(payload, "direction") ?? "inbound"
+        let msg_kind: str = ballast.util.get_str(payload, "kind") ?? "text"
+        let bytes_raw: i64 = ballast.util.get_i64(payload, "bytes") ?? 0i64
+        let bytes: u64 = if bytes_raw > 0i64 { bytes_raw.to_u64() } else { 0u64 }
+        let preview: Option<str> = ballast.util.get_str(payload, "preview")
+        ballast.tui.add_web_socket_message(mut state, id, connection_id, direction, msg_kind, bytes, preview)
+        return .None
+    };
+    if kind == "serverListening" {
+        let id: str = ballast.util.get_str(message, "id") ?? ""
+        let address: str = ballast.util.get_str(message, "address") ?? ""
+        ballast.tui.set_resource_server(mut state, id, address)
+        return .None
+    };
+    if kind == "serverClientConnected" {
+        let id: str = ballast.util.get_str(message, "id") ?? ""
+        let client: std.json.Value = ballast.util.get_opt(message, "client") ?? ballast.util.val_null()
+        let client_id: str = ballast.util.get_str(client, "id") ?? ""
+        let remote: Option<str> = ballast.util.get_str(client, "remote")
+        let path: Option<str> = ballast.util.get_str(client, "path")
+        ballast.tui.add_server_client(mut state, id, client_id, remote, path)
+        return .None
+    };
+    if kind == "serverClientDisconnected" {
+        let id: str = ballast.util.get_str(message, "id") ?? ""
+        let client_id: str = ballast.util.get_str(message, "clientId") ?? ""
+        ballast.tui.remove_server_client(mut state, id, client_id)
+        return .None
+    };
+    if kind == "serverMessage" {
+        let id: str = ballast.util.get_str(message, "id") ?? ""
+        let payload: std.json.Value = ballast.util.get_opt(message, "message") ?? ballast.util.val_null()
+        let client_id: Option<str> = ballast.util.get_str(payload, "connectionId")
+        let direction: str = ballast.util.get_str(payload, "direction") ?? "inbound"
+        let msg_kind: str = ballast.util.get_str(payload, "kind") ?? "text"
+        let bytes_raw: i64 = ballast.util.get_i64(payload, "bytes") ?? 0i64
+        let bytes: u64 = if bytes_raw > 0i64 { bytes_raw.to_u64() } else { 0u64 }
+        let preview: Option<str> = ballast.util.get_str(payload, "preview")
+        ballast.tui.add_server_message(mut state, id, client_id, direction, msg_kind, bytes, preview)
+        return .None
+    };
     if kind == "done" {
         ballast.tui.set_run_status(mut state, "finished", Option.None)
         return .Done

@@ -74,6 +74,32 @@ test "TUI lists artifacts at the top of the sidebar" {
     }
 }
 
+test "TUI tracks websocket and server observability" {
+    provide { std.sys.Clock.Live } {
+        let state: ballast.tui.State = ballast.tui.new_state("sockets")
+        let ws_ids: Vec<str> = ["ws:wss://example.test"]
+        let ws_urls: Vec<str> = ["wss://example.test"]
+        ballast.tui.declare_web_sockets(mut state, ws_ids, ws_urls)
+        ballast.tui.set_web_socket_status(mut state, "ws:wss://example.test", "connected", Option.None)
+        ballast.tui.add_web_socket_message(mut state, "ws:wss://example.test", Option.Some("1"), "inbound", "text", 4u64, Option.Some("pong"))
+        assert state.web_sockets[0].status == "connected"
+        assert state.web_sockets[0].entries[2].text == "#1 ← text 4B \"pong\""
+        let resource_ids: Vec<str> = ["echo"]
+        let resource_kinds: Vec<str> = ["websocket.server"]
+        ballast.tui.declare_resources(mut state, resource_ids, resource_kinds)
+        ballast.tui.set_resource_server(mut state, "echo", "127.0.0.1:8080")
+        ballast.tui.add_server_client(mut state, "echo", "client-1", Option.Some("127.0.0.1:50000"), Option.Some("/ws"))
+        ballast.tui.add_server_message(mut state, "echo", Option.Some("client-1"), "inbound", "text", 5u64, Option.Some("hello"))
+        assert state.resources[0].clients == 1u64
+        assert state.resources[0].messages == 1u64
+        assert state.resources[0].entries[0].text == "+ client-1 (127.0.0.1:50000, /ws)"
+        assert state.resources[0].entries[1].text == "[client-1] ← text 5B \"hello\""
+        ballast.tui.remove_server_client(mut state, "echo", "client-1")
+        assert state.resources[0].clients == 0u64
+        assert ballast.tui.selectable_count(state) == 3u64
+    }
+}
+
 test "TUI selection and scroll helpers clamp cleanly" {
     provide { std.sys.Clock.Live } {
         let state: ballast.tui.State = ballast.tui.new_state("scroll")

@@ -127,6 +127,9 @@ importers:
       '@ballast/twitch':
         specifier: workspace:*
         version: link:packages/twitch
+      '@ballast/websocket':
+        specifier: workspace:*
+        version: link:packages/websocket
       '@effect/platform-node':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
@@ -202,6 +205,9 @@ importers:
       '@ballast/twitch':
         specifier: workspace:*
         version: link:../twitch
+      '@ballast/websocket':
+        specifier: workspace:*
+        version: link:../websocket
       '@effect/platform-node':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
@@ -226,6 +232,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
       effect:
         specifier: 4.1.7
         version: 4.1.7
@@ -247,6 +256,18 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/websocket:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
       effect:
         specifier: 4.1.7
         version: 4.1.7

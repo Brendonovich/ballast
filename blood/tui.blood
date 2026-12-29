@@ -19,6 +19,9 @@ pub struct ResourcePane {
     kind: str,
     status: str,
     error: Option<str>,
+    server_address: Option<str>,
+    clients: u64,
+    messages: u64,
     entries: Vec<Entry>
 }
 
@@ -31,11 +34,20 @@ pub struct SubscriptionPane {
     entries: Vec<Entry>
 }
 
+pub struct WebSocketPane {
+    id: str,
+    url: str,
+    status: str,
+    error: Option<str>,
+    entries: Vec<Entry>
+}
+
 pub struct State {
     title: str,
     artifacts: Vec<ArtifactPane>,
     stdout: Vec<Entry>,
     resources: Vec<ResourcePane>,
+    web_sockets: Vec<WebSocketPane>,
     subscriptions: Vec<SubscriptionPane>,
     selected: u64,
     scroll: Vec<i64>,
@@ -79,6 +91,7 @@ pub fn new_state(title: str) -> State {
         artifacts: Vec.new<ArtifactPane>(),
         stdout: Vec.new<Entry>(),
         resources: Vec.new<ResourcePane>(),
+        web_sockets: Vec.new<WebSocketPane>(),
         subscriptions: Vec.new<SubscriptionPane>(),
         selected: 0u64,
         scroll: Vec.new<i64>(),
@@ -88,7 +101,7 @@ pub fn new_state(title: str) -> State {
 }
 
 pub fn selectable_count(s: State) -> u64 {
-    1u64 + s.artifacts.len() + s.resources.len() + s.subscriptions.len()
+    1u64 + s.artifacts.len() + s.resources.len() + s.web_sockets.len() + s.subscriptions.len()
 }
 
 fn ensure_scroll(mut s: State) {
@@ -125,6 +138,9 @@ pub fn declare_resources(mut s: State, ids: Vec<str>, kinds: Vec<str>) {
             kind: kinds[i].clone(),
             status: "pending".clone(),
             error: Option.None,
+            server_address: Option.None,
+            clients: 0u64,
+            messages: 0u64,
             entries: Vec.new<Entry>()
         })
     };
@@ -170,6 +186,150 @@ fn find_subscription(mut s: State, id: str) -> Option<u64> {
         }
     };
     .None
+}
+
+fn find_web_socket(mut s: State, id: str) -> Option<u64> {
+    for i in 0..s.web_sockets.len() {
+        if s.web_sockets[i].id == id {
+            return .Some(i)
+        }
+    };
+    .None
+}
+
+pub fn declare_web_sockets(mut s: State, ids: Vec<str>, urls: Vec<str>) needs { std.sys.Clock } {
+    for i in 0..ids.len() {
+        match find_web_socket(mut s, ids[i].clone()) {
+            .Some(_) => (),
+            .None => {
+                let pane: WebSocketPane = WebSocketPane {
+                    id: ids[i].clone(),
+                    url: urls[i].clone(),
+                    status: "connecting".clone(),
+                    error: Option.None,
+                    entries: Vec.new<Entry>()
+                };
+                let entry: Entry = make_entry("STATUS", "warn", "connecting")
+                push_limit(mut pane.entries, move entry)
+                s.web_sockets.push(pane)
+            },
+        }
+    };
+    ensure_scroll(mut s)
+}
+
+pub fn set_web_socket_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Clock } {
+    match find_web_socket(mut s, id) {
+        .Some(idx) => {
+            let previous: str = s.web_sockets[idx].status.clone()
+            if previous == status && s.web_sockets[idx].error == detail {
+                return
+            };
+            s.web_sockets[idx].status = status.clone()
+            s.web_sockets[idx].error = if status == "failed" { detail.clone() } else { Option.None }
+            let text: str = match detail {
+                .Some(d) => "${status}: ${d}",
+                .None => status.clone(),
+            };
+            let tone: str = if status == "failed" { "error" } else if status == "connected" { "status" } else if status == "disconnected" { "muted" } else { "warn" }
+            let entry: Entry = make_entry("STATUS", tone, text)
+            push_limit(mut s.web_sockets[idx].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+fn socket_message_text(direction: str, kind: str, bytes: u64, preview: Option<str>) -> str {
+    let arrow: str = if direction == "inbound" { "←" } else { "→" }
+    let text: str = "${arrow} ${kind} ${bytes}B"
+    match preview {
+        .Some(p) => {
+            text.push(" \"")
+            text.push(p)
+            text.push("\"")
+        },
+        .None => (),
+    };
+    text
+}
+
+pub fn add_web_socket_message(mut s: State, id: str, connection_id: Option<str>, direction: str, kind: str, bytes: u64, preview: Option<str>) needs { std.sys.Clock } {
+    match find_web_socket(mut s, id) {
+        .Some(idx) => {
+            let text: str = socket_message_text(direction.clone(), kind.clone(), bytes, preview)
+            let body: str = match connection_id {
+                .Some(c) => "#${c} ${text}",
+                .None => text.clone(),
+            };
+            let tone: str = if direction == "inbound" { "event" } else { "info" }
+            let entry: Entry = make_entry("MSG", tone, body)
+            push_limit(mut s.web_sockets[idx].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+pub fn set_resource_server(mut s: State, id: str, address: str) {
+    match find_resource(mut s, id) {
+        .Some(idx) => s.resources[idx].server_address = Option.Some(address.clone()),
+        .None => (),
+    }
+}
+
+pub fn add_server_client(mut s: State, id: str, client_id: str, remote: Option<str>, path: Option<str>) needs { std.sys.Clock } {
+    match find_resource(mut s, id) {
+        .Some(idx) => {
+            s.resources[idx].clients += 1u64
+            let details: str = ""
+            match remote {
+                .Some(value) => details.push(value),
+                .None => (),
+            };
+            match path {
+                .Some(value) => {
+                    if details.len > 0u64 {
+                        details.push(", ")
+                    };
+                    details.push(value)
+                },
+                .None => (),
+            };
+            let body: str = if details.len > 0u64 { "+ ${client_id} (${details})" } else { "+ ${client_id}" }
+            let entry: Entry = make_entry("CLIENT", "status", body)
+            push_limit(mut s.resources[idx].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+pub fn remove_server_client(mut s: State, id: str, client_id: str) needs { std.sys.Clock } {
+    match find_resource(mut s, id) {
+        .Some(idx) => {
+            if s.resources[idx].clients > 0u64 {
+                s.resources[idx].clients -= 1u64
+            };
+            let entry: Entry = make_entry("CLIENT", "muted", "- ${client_id}")
+            push_limit(mut s.resources[idx].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+pub fn add_server_message(mut s: State, id: str, client_id: Option<str>, direction: str, kind: str, bytes: u64, preview: Option<str>) needs { std.sys.Clock } {
+    match find_resource(mut s, id) {
+        .Some(idx) => {
+            s.resources[idx].messages += 1u64
+            let text: str = socket_message_text(direction.clone(), kind.clone(), bytes, preview)
+            let body: str = match client_id {
+                .Some(c) => "[${c}] ${text}",
+                .None => text.clone(),
+            };
+            let tone: str = if direction == "inbound" { "event" } else { "info" }
+            let entry: Entry = make_entry("MSG", tone, body)
+            push_limit(mut s.resources[idx].entries, move entry)
+        },
+        .None => (),
+    }
 }
 
 pub fn set_resource_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Clock } {
@@ -341,8 +501,11 @@ struct RenderLine {
 }
 
 fn status_icon(status: str) -> str {
-    if status == "connected" || status == "active" {
+    if status == "connected" || status == "active" || status == "listening" {
         return "●"
+    };
+    if status == "stopped" {
+        return "◌"
     };
     if status == "connecting" {
         return "◐"
@@ -458,7 +621,7 @@ fn tag_color(tone: str) -> opentui.Rgba {
 }
 
 fn tone_for_status(status: str) -> str {
-    if status == "connected" || status == "active" {
+    if status == "connected" || status == "active" || status == "listening" {
         return "status"
     };
     if status == "connecting" || status == "reconnecting" {
@@ -611,7 +774,25 @@ fn build_side_rows(s: State) -> Vec<SideRow> {
             tone: tone_for_status(r.status.clone())
         })
     };
-    let subscriptions_base: u64 = resources_base + s.resources.len()
+    let web_sockets_base: u64 = resources_base + s.resources.len()
+    rows.push(SideRow { text: "WEBSOCKETS".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    if s.web_sockets.len() == 0u64 {
+        rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    };
+    for i in 0..s.web_sockets.len() {
+        let ws: WebSocketPane = s.web_sockets[i]
+        let key: i64 = (web_sockets_base + i).to_i64()
+        let prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
+        let count: u64 = output_count(ws.entries)
+        let suffix: str = if count > 0u64 { " (${count})" } else { "" }
+        rows.push(SideRow {
+            text: "${prefix}${status_icon(ws.status.clone())} ${ws.url}${suffix}",
+            key,
+            dim: false,
+            tone: tone_for_status(ws.status.clone())
+        })
+    };
+    let subscriptions_base: u64 = web_sockets_base + s.web_sockets.len()
     rows.push(SideRow { text: "SUBSCRIPTIONS".clone(), key: -1i64, dim: true, tone: "muted".clone() })
     if s.subscriptions.len() == 0u64 {
         rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
@@ -891,12 +1072,33 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
             .Some(e) => if r.status == "failed" { " · ${r.status} · ${e}" } else { " · ${r.status}" },
             .None => " · ${r.status}",
         };
-        header = "${r.id} (${r.kind})${status_detail}"
+        let server_detail: str = match r.server_address {
+            .Some(address) => {
+                let client_unit: str = if r.clients == 1u64 { "client" } else { "clients" }
+                let msg_unit: str = if r.messages == 1u64 { "msg" } else { "msgs" }
+                " · ${address} · ${r.clients} ${client_unit} · ${r.messages} ${msg_unit}"
+            },
+            .None => "",
+        };
+        header = "${r.id} (${r.kind})${status_detail}${server_detail}"
         header_tone = tone_for_status(r.status.clone())
         empty_text = if r.status == "connected" { "(no logs)" } else { "(waiting…)" }
         content = build_entry_lines(r.entries.view_of(), right_inner)
-    } else {
+    } else if selected <= artifact_count + s.resources.len() + s.web_sockets.len() {
         let idx: u64 = selected - 1u64 - artifact_count - s.resources.len()
+        let ws: WebSocketPane = s.web_sockets[idx]
+        let status_detail: str = match ws.error {
+            .Some(e) => if ws.status == "failed" { " · ${ws.status} · ${e}" } else { " · ${ws.status}" },
+            .None => " · ${ws.status}",
+        };
+        let count: u64 = output_count(ws.entries)
+        let unit: str = if count == 1u64 { "msg" } else { "msgs" }
+        header = "${ws.url}${status_detail} · ${count} ${unit}"
+        header_tone = tone_for_status(ws.status.clone())
+        empty_text = "(no messages yet)"
+        content = build_entry_lines(ws.entries.view_of(), right_inner)
+    } else {
+        let idx: u64 = selected - 1u64 - artifact_count - s.resources.len() - s.web_sockets.len()
         let sub: SubscriptionPane = s.subscriptions[idx]
         let label: str = match sub.display {
             .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },

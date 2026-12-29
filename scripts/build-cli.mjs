@@ -163,6 +163,8 @@ run("bun", [
   "--external",
   "@ballast/twitch",
   "--external",
+  "@ballast/websocket",
+  "--external",
   "@sceneify/core",
   "--external",
   "@sceneify/sources",
@@ -177,6 +179,7 @@ const sdkPackages = {
   core: ["index"],
   obs: ["index"],
   twitch: ["index"],
+  websocket: ["index"],
   artifact: ["index", "protocol", "solid", "wire"],
 };
 for (const [pkg, entries] of Object.entries(sdkPackages)) {
@@ -237,8 +240,18 @@ if (existsSync(nodeTypesSource)) {
 }
 
 // Runtime dependencies user scripts import directly.
+const pnpmDir = path.join(repoRoot, "node_modules", ".pnpm");
+const findPnpmPackage = (packageName) => {
+  const prefix = packageName.replace("/", "+") + "@";
+  const match = readdirSync(pnpmDir).find((entry) => entry.startsWith(prefix));
+  if (match === undefined) {
+    throw new Error(`could not find ${packageName} in node_modules/.pnpm`);
+  }
+  return path.join(pnpmDir, match, "node_modules", packageName);
+};
 const copyPackage = (from, to) => {
-  const source = realpathSync(path.join(repoRoot, "node_modules", from));
+  const direct = path.join(repoRoot, "node_modules", from);
+  const source = existsSync(direct) ? realpathSync(direct) : findPnpmPackage(from);
   cpSync(source, path.join(stage, "sdk", "node_modules", to), {
     recursive: true,
     dereference: true,
@@ -249,6 +262,10 @@ copyPackage("solid-js", "solid-js");
 copyPackage("@solidjs/web", "@solidjs/web");
 copyPackage("@sceneify/core", "@sceneify/core");
 copyPackage("@sceneify/sources", "@sceneify/sources");
+copyPackage("@effect/platform-node", "@effect/platform-node");
+copyPackage("@effect/platform-node-shared", "@effect/platform-node-shared");
+copyPackage("undici", "undici");
+copyPackage("ws", "ws");
 writeFileSync(path.join(stage, "sdk", "entry.mjs"), "export {};\n");
 
 writeFileSync(
@@ -289,15 +306,6 @@ mkdirSync(toolsModules, { recursive: true });
 // TypeScript native compiler for `ballast check`.
 const tsgoPlatform = `${process.platform}-${process.arch}`;
 const tsgoPlatformName = `@typescript/native-preview-${tsgoPlatform}`;
-const pnpmDir = path.join(repoRoot, "node_modules", ".pnpm");
-const findPnpmPackage = (packageName) => {
-  const prefix = packageName.replace("/", "+") + "@";
-  const match = readdirSync(pnpmDir).find((entry) => entry.startsWith(prefix));
-  if (match === undefined) {
-    throw new Error(`could not find ${packageName} in node_modules/.pnpm`);
-  }
-  return path.join(pnpmDir, match, "node_modules", packageName);
-};
 const tsgoPackage = findPnpmPackage(tsgoPlatformName);
 cpSync(tsgoPackage, path.join(toolsDir, "tsgo"), { recursive: true, dereference: true });
 

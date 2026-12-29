@@ -12,6 +12,7 @@
 		"@ballast/core": "workspace:*",
 		"@ballast/obs": "workspace:*",
 		"@ballast/twitch": "workspace:*",
+		"@ballast/websocket": "workspace:*",
 		"@effect/platform-node": "4.1.7",
 		"@solidjs/babel-plugin": "2.0.2",
 		"@solidjs/web": "2.0.3",

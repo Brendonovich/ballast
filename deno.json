@@ -4,6 +4,7 @@
     "./packages/core",
     "./packages/obs",
     "./packages/twitch",
+    "./packages/websocket",
     "./packages/cli"
   ],
   "nodeModulesDir": "auto"

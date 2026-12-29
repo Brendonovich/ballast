@@ -7,7 +7,11 @@
         "globals": [
           {
             "name": "WebSocket",
-            "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+            "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocket global."
+          },
+          {
+            "name": "WebSocketStream",
+            "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocketStream global."
           },
           {
             "name": "fetch",
@@ -39,7 +43,7 @@
           },
           {
             "name": "require",
-            "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+            "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch, @ballast/websocket) instead of Node's require."
           },
           {
             "name": "module",
@@ -97,7 +101,12 @@
       {
         "object": "globalThis",
         "property": "WebSocket",
-        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocket global."
+      },
+      {
+        "object": "globalThis",
+        "property": "WebSocketStream",
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocketStream global."
       },
       {
         "object": "globalThis",
@@ -137,7 +146,7 @@
       {
         "object": "globalThis",
         "property": "require",
-        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch, @ballast/websocket) instead of Node's require."
       },
       {
         "object": "globalThis",
@@ -202,7 +211,12 @@
       {
         "object": "self",
         "property": "WebSocket",
-        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocket global."
+      },
+      {
+        "object": "self",
+        "property": "WebSocketStream",
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocketStream global."
       },
       {
         "object": "self",
@@ -242,7 +256,7 @@
       {
         "object": "self",
         "property": "require",
-        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch, @ballast/websocket) instead of Node's require."
       },
       {
         "object": "self",
@@ -307,7 +321,12 @@
       {
         "object": "window",
         "property": "WebSocket",
-        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocket global."
+      },
+      {
+        "object": "window",
+        "property": "WebSocketStream",
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocketStream global."
       },
       {
         "object": "window",
@@ -347,7 +366,7 @@
       {
         "object": "window",
         "property": "require",
-        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch, @ballast/websocket) instead of Node's require."
       },
       {
         "object": "window",
@@ -412,7 +431,12 @@
       {
         "object": "global",
         "property": "WebSocket",
-        "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the WebSocket global."
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocket global."
+      },
+      {
+        "object": "global",
+        "property": "WebSocketStream",
+        "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the WebSocketStream global."
       },
       {
         "object": "global",
@@ -452,7 +476,7 @@
       {
         "object": "global",
         "property": "require",
-        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch) instead of Node's require."
+        "message": "Use ESM imports from allowed modules (effect, @ballast/core, @ballast/obs, @ballast/twitch, @ballast/websocket) instead of Node's require."
       },
       {
         "object": "global",
@@ -521,31 +545,31 @@
         "paths": [
           {
             "name": "http",
-            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of Node HTTP modules."
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, or Effect's Socket and SocketServer APIs from \"effect/socket\" for WebSocket upgrades, instead of Node HTTP modules."
           },
           {
             "name": "https",
-            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of Node HTTP modules."
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, or Effect's Socket and SocketServer APIs from \"effect/socket\" for WebSocket upgrades, instead of Node HTTP modules."
           },
           {
             "name": "http2",
-            "message": "Use Effect's HTTP client (\"effect/http\") or socket APIs (\"effect/socket\") instead of Node HTTP/2."
+            "message": "Use Effect's HTTP client (\"effect/http\") for HTTP/2, or Effect's Socket and SocketServer APIs from \"effect/socket\" for sockets, instead of Node HTTP/2."
           },
           {
             "name": "net",
-            "message": "Use Effect's socket/WebSocket APIs from \"effect/socket\" instead of Node net sockets."
+            "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" instead of Node net sockets."
           },
           {
             "name": "tls",
-            "message": "Use Effect's socket/WebSocket APIs from \"effect/socket\" instead of Node TLS sockets."
+            "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" instead of Node TLS sockets."
           },
           {
             "name": "dgram",
-            "message": "Use Effect's socket APIs from \"effect/socket\" instead of Node datagram sockets."
+            "message": "Use Effect's Socket APIs from \"effect/socket\" instead of Node datagram sockets."
           },
           {
             "name": "ws",
-            "message": "Use Effect's WebSocket/socket APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket) instead of the ws package."
+            "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the ws package."
           },
           {
             "name": "child_process",
@@ -586,8 +610,16 @@
         ],
         "patterns": [
           {
+            "regex": "^@effect/platform",
+            "message": "Effect platform packages such as @effect/platform-node are provided by the Ballast runtime. Use Effect's Socket and SocketServer APIs from \"effect/socket\" and WebSocketServer(\"id\") from \"@ballast/websocket\" instead of importing @effect/platform packages."
+          },
+          {
             "regex": "^node:",
-            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, Effect's socket/WebSocket APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
+            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, Effect's Socket and SocketServer APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
+          },
+          {
+            "regex": "^ws/",
+            "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the ws package."
           }
         ]
       }

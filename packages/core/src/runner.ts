@@ -1,5 +1,6 @@
 import type { MessagePort } from "node:worker_threads";
 import { Cause, Context, Effect, Exit, Layer, Path, PubSub, Ref, Schema } from "effect";
+import { Socket } from "effect/socket";
 import {
   collectCredentialFieldReferences,
   findCredentialDefinition,
@@ -31,9 +32,14 @@ import {
 } from "./observer.ts";
 import { makeRuntime, Runtime, runtimeKey, type RuntimeKey } from "./runtime.ts";
 import {
+  makeObservedWebSocketConstructorLayer,
+  observeSocketServerCapability,
+} from "./sockets.ts";
+import {
   ScriptHost,
   type Script,
   type ScriptHandler,
+  type ScriptRuntimeServices,
   type SubscriptionOptions,
   type SubscriptionProducer,
   type SubscriptionRuntime,
@@ -620,7 +626,7 @@ export const runScript = (
       }> = [];
       const layers: Array<{
         key: RuntimeKey<Context.Context<any>>;
-        layer: Layer.Layer<any, any, Runtime>;
+        layer: Layer.Layer<any, any, ScriptRuntimeServices>;
       }> = [];
       const definitions = definitionsByKind(resources);
       const storeHost = options.storeHost ?? makeStoreHostMemory();
@@ -805,6 +811,13 @@ export const runScript = (
 
       if (options.validateOnly === true) return;
 
+      const webSocketConstructorContext = yield* Layer.build(
+        makeObservedWebSocketConstructorLayer(observer),
+      );
+      const webSocketConstructor = Context.get(
+        webSocketConstructorContext,
+        Socket.WebSocketConstructor,
+      );
       const credentials = makeCredentialService(preparedCredentials);
       const capabilities = new Map<string, unknown>();
       for (const item of validated) {
@@ -833,6 +846,7 @@ export const runScript = (
           },
         };
         const capability = yield* item.definition.connect(item.value, connectContext).pipe(
+          Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
           Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
           Effect.onExit((exit) =>
             Effect.sync(() => {
@@ -845,10 +859,13 @@ export const runScript = (
             }),
           ),
         );
-        capabilities.set(item.id, capability);
+        capabilities.set(
+          item.id,
+          observeSocketServerCapability(capability, observer, item.id),
+        );
       }
 
-      const subscriptionRunners: Array<Effect.Effect<void, any, Runtime>> = [];
+      const subscriptionRunners: Array<Effect.Effect<void, any, ScriptRuntimeServices>> = [];
       for (const subscription of subscriptions) {
         const pubsub = yield* PubSub.unbounded<unknown>();
         yield* Effect.addFinalizer(() => PubSub.shutdown(pubsub));
@@ -891,11 +908,12 @@ export const runScript = (
 
       const runtime = makeRuntime(capabilities);
       for (const registered of layers) {
-        const context = yield* Layer.build(registered.layer).pipe(
+        const built = yield* Layer.build(registered.layer).pipe(
           Effect.provideService(Runtime, runtime),
           Effect.provideService(StoreHost, storeHost),
+          Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
         );
-        capabilities.set(registered.key.key, context);
+        capabilities.set(registered.key.key, built);
       }
 
       if (options.artifactPort !== undefined && apiStart !== undefined) {
@@ -908,12 +926,14 @@ export const runScript = (
             handler().pipe(
               Effect.provideService(Runtime, runtime),
               Effect.provideService(StoreHost, storeHost),
+              Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
             ),
           ),
           ...subscriptionRunners.map((runner) =>
             runner.pipe(
               Effect.provideService(Runtime, runtime),
               Effect.provideService(StoreHost, storeHost),
+              Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
             ),
           ),
         ],

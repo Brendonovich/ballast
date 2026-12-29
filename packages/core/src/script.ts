@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import { Socket } from "effect/socket";
 import type { ApiDeclarationError, ApiStart } from "./api.ts";
 import type {
   ApiManifest,
@@ -9,7 +10,10 @@ import type {
 import type { ResourceDeclaration } from "./resource.ts";
 import { Runtime, type RuntimeKey } from "./runtime.ts";
 
-export type ScriptHandler = () => Effect.Effect<void, any, Runtime>;
+/** Services the Ballast runtime provides to script handlers, layers and subscriptions. */
+export type ScriptRuntimeServices = Runtime | Socket.WebSocketConstructor;
+
+export type ScriptHandler = () => Effect.Effect<void, any, ScriptRuntimeServices>;
 
 export interface SubscriptionOptions {
   /** Stable identifier for this subscription. */
@@ -25,7 +29,7 @@ export interface SubscriptionRuntime<Event> {
 
 export type SubscriptionProducer<Event> = (
   publish: (event: Event) => Effect.Effect<void>,
-) => Effect.Effect<void, any, Runtime>;
+) => Effect.Effect<void, any, ScriptRuntimeServices>;
 
 export interface EventSubscription<Event> {
   /** Stable identifier for this subscription. */
@@ -68,7 +72,7 @@ export interface ScriptHostService {
     attributes?: Readonly<Record<string, string>>,
   ) => Effect.Effect<RuntimeKey<SubscriptionRuntime<Event>>>;
   readonly registerLayer: (
-    layer: Layer.Layer<any, any, Runtime>,
+    layer: Layer.Layer<any, any, ScriptRuntimeServices>,
   ) => Effect.Effect<RuntimeKey<Context.Context<any>>>;
 }
 
@@ -89,9 +93,9 @@ export function script(input: unknown): unknown {
     : input;
 }
 
-/** Register a runtime handler. Its Runtime requirement is supplied only when runtime executes it. */
-export const run = <E>(
-  handler: Effect.Effect<void, E, Runtime>,
+/** Register a runtime handler. Its runtime service requirements are supplied only when runtime executes it. */
+export const run = <E, R extends ScriptRuntimeServices>(
+  handler: Effect.Effect<void, E, R>,
 ): Effect.Effect<void, never, ScriptHost> =>
   Effect.gen(function* () {
     const host = yield* ScriptHost;
@@ -104,7 +108,7 @@ export const run = <E>(
  * Plan mode records nothing and never builds the layer.
  */
 export const layer = <ROut, E>(
-  input: Layer.Layer<ROut, E, Runtime>,
+  input: Layer.Layer<ROut, E, ScriptRuntimeServices>,
 ): Effect.Effect<Layer.Layer<ROut, never, Runtime>, never, ScriptHost> =>
   Effect.gen(function* () {
     const host = yield* ScriptHost;

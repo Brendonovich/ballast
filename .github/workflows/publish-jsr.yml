@@ -43,7 +43,7 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const version = process.env.VERSION;
-            for (const pkg of ["artifact", "core", "obs", "twitch", "cli"]) {
+            for (const pkg of ["artifact", "core", "obs", "twitch", "websocket", "cli"]) {
               const path = "packages/" + pkg + "/deno.json";
               const config = JSON.parse(fs.readFileSync(path, "utf8"));
               config.version = version;
@@ -61,7 +61,7 @@ jobs:
             echo "JSR_TOKEN secret is required to create missing JSR packages" >&2
             exit 1
           fi
-          for pkg in artifact core obs twitch cli; do
+          for pkg in artifact core obs twitch websocket cli; do
             status=$(curl -s -o /dev/null -w "%{http_code}" "https://api.jsr.io/scopes/ballast/packages/$pkg")
             if [ "$status" = "404" ]; then
               echo "creating @ballast/$pkg on JSR"
