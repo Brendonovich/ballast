@@ -1,7 +1,6 @@
 Package {
     name: "ballast"
     entry: "ballast.main"
+    deps: [Dep { name: "opentui", path: "../libs/opentui", allow_ffi: true }]
     ffi: .Some { value: Ffi {} }
-    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Tty, .Clock, .Time, .Sleep, .Random]
-    test_caps: [.Fs, .Net, .Process, .Env, .Stdio, .Tty, .Clock, .Time, .Sleep, .Random]
 }

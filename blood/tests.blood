@@ -38,53 +38,40 @@ test "TUI state tracks resource and subscription lifecycle" {
         ballast.tui.set_resource_status(mut state, "main", "connected", Option.None)
         ballast.tui.set_resource_status(mut state, "main", "reconnecting", Option.Some("connection closed"))
         ballast.tui.set_resource_status(mut state, "main", "connected", Option.None)
+        assert state.resources[0].status == "connected"
+        assert state.resources[0].entries[0].tag == "STATUS"
+        assert state.resources[0].entries[3].text == "reconnected"
+        assert state.resources[0].entries[2].text == "reconnecting: connection closed"
         ballast.tui.add_resource_log(mut state, "main", "INFO", "resource log")
         ballast.tui.add_stdout_log(mut state, "INFO", "stdout log")
         ballast.tui.set_subscription_status(mut state, "chat", "active", Option.None)
         let event_obj: std.json.ObjectBuilder = ballast.util.obj()
         ballast.util.add_str(mut event_obj, "message", "hi")
         ballast.tui.add_subscription_event(mut state, "chat", event_obj.finish())
-
-        let screen: str = ballast.tui.render(state, 90u64, 16u64, false)
-        assert screen.contains("OUTPUT")
-        assert screen.contains("stdout")
-        assert screen.contains("RESOURCES")
-        assert screen.contains("main")
-        assert screen.contains("SUBSCRIPTIONS")
-        assert screen.contains("Chat (chat)")
-        assert screen.contains("stdout log")
-        assert !screen.contains("resource log")
-        assert !screen.contains("EVENT")
-
-        ballast.tui.move_selection(mut state, 1i64)
-        let resource_screen: str = ballast.tui.render(state, 90u64, 16u64, false)
-        assert resource_screen.contains("main (obs.connection) · connected")
-        assert resource_screen.contains("resource log")
-        assert resource_screen.contains("reconnecting: connection closed")
-        assert resource_screen.contains("reconnected")
-        assert !resource_screen.contains("stdout log")
-
-        ballast.tui.move_selection(mut state, 1i64)
-        let sub_screen: str = ballast.tui.render(state, 90u64, 16u64, false)
-        assert sub_screen.contains("Chat (chat) · channel.chat.message")
-        assert !sub_screen.contains("· active")
-        assert sub_screen.contains("EVENT")
-        assert sub_screen.contains("\"message\": \"hi\"")
+        assert state.stdout[0].text == "stdout log"
+        assert state.subscriptions[0].entries.len() == 2
+        assert state.subscriptions[0].entries[1].tag == "EVENT"
+        assert state.subscriptions[0].entries[1].text.contains("\"message\": \"hi\"")
     }
 }
 
-test "TUI follows output at the bottom and scrolls to the top" {
+test "TUI selection and scroll helpers clamp cleanly" {
     provide { std.sys.SystemTime } {
         let state: ballast.tui.State = ballast.tui.new_state("scroll")
-        for i in 0..40u64 {
-            ballast.tui.add_stdout_log(mut state, "INFO", "line-${i}")
-        };
-        let tail: str = ballast.tui.render(state, 80u64, 10u64, false)
-        assert tail.contains("line-39")
-        assert !tail.contains("line-0")
-        ballast.tui.scroll_selected(mut state, 100i64)
-        let top: str = ballast.tui.render(state, 80u64, 10u64, false)
-        assert top.contains("line-0")
-        assert !top.contains("line-39")
+        let ids: Vec<str> = ["main", "second"]
+        let kinds: Vec<str> = ["obs.connection", "obs.connection"]
+        ballast.tui.declare_resources(mut state, ids, kinds)
+        assert ballast.tui.selectable_count(state) == 3u64
+        ballast.tui.move_selection(mut state, 5i64)
+        assert state.selected == 2u64
+        ballast.tui.move_selection(mut state, -10i64)
+        assert state.selected == 0u64
+        ballast.tui.scroll_selected(mut state, 25i64)
+        assert state.scroll[0] == 25i64
+        ballast.tui.scroll_selected(mut state, -100i64)
+        assert state.scroll[0] == 0i64
+        ballast.tui.scroll_selected(mut state, 10i64)
+        ballast.tui.follow_selected(mut state)
+        assert state.scroll[0] == 0i64
     }
 }

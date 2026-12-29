@@ -110,11 +110,6 @@ pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), 
     .Ok((schema_path, out_config_path))
 }
 
-fn tui_write(text: str) needs { std.sys.Stdio } {
-    let bytes: Vec<u8> = std.text.to_bytes(text)
-    let _ = try { std.sys.Stdio.write_out(bytes)? } catch { _ => () }
-}
-
 fn get_terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     let fd: std.os.Fd = std.os.from_raw(1)
     let result: Result<std.sys.Winsize, std.sys.IoError> = try {
@@ -129,7 +124,7 @@ fn get_terminal_size() -> (u64, u64) needs { std.sys.Tty } {
     }
 }
 
-fn enter_tui() -> Option<std.sys.TtyMode> needs { std.sys.Tty, std.sys.Stdio } {
+fn enter_raw() -> Option<std.sys.TtyMode> needs { std.sys.Tty } {
     let fd: std.os.Fd = std.os.from_raw(0)
     let result: Result<std.sys.TtyMode, std.sys.IoError> = try {
         .Ok(std.sys.Tty.raw_mode(fd)?)
@@ -138,44 +133,15 @@ fn enter_tui() -> Option<std.sys.TtyMode> needs { std.sys.Tty, std.sys.Stdio } {
     };
     let _ = std.os.into_raw(move fd)
     match result {
-        .Ok(mode) => {
-            tui_write("\u{1b}[?1049h\u{1b}[?25l")
-            Option.Some(mode)
-        },
+        .Ok(mode) => Option.Some(mode),
         .Err(_) => Option.None,
     }
 }
 
-fn leave_tui(mode: std.sys.TtyMode) needs { std.sys.Tty, std.sys.Stdio } {
-    tui_write("\u{1b}[?25h\u{1b}[?1049l")
+fn leave_raw(mode: std.sys.TtyMode) needs { std.sys.Tty } {
     let fd: std.os.Fd = std.os.from_raw(0)
     let _ = try { std.sys.Tty.restore(fd, mode)? } catch { _ => () }
     let _ = std.os.into_raw(move fd)
-}
-
-fn read_stdin_into(mut buf: std.bytes.Bytes) needs { std.sys.Stdio } {
-    let chunk: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256)
-    let result: Result<u64, std.sys.IoError> = try {
-        .Ok(std.sys.Stdio.read_in(mut chunk)?)
-    } catch {
-        e => .Err(e),
-    };
-    match result {
-        .Ok(n) => if n > 0u64 { buf.push_bytes(chunk.view_of()) },
-        .Err(_) => (),
-    }
-}
-
-fn peek_byte(buf: std.bytes.Bytes, idx: u64) -> u8 {
-    buf.view_of()[idx]
-}
-
-fn consume_input(mut buf: std.bytes.Bytes, n: u64) {
-    if n >= buf.len() {
-        buf.clear()
-    } else {
-        buf.consume(n)
-    }
 }
 
 fn poll_watch(mut poll: std.sys.Poller, fd: i32, token_raw: u64) -> bool needs { std.sys.Poll } {
@@ -194,17 +160,6 @@ fn poll_watch(mut poll: std.sys.Poller, fd: i32, token_raw: u64) -> bool needs {
 fn poll_unwatch(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll } {
     let _ = try { std.sys.Poll.deregister(mut poll, fd)? } catch { _ => () }
 }
-
-fn color_enabled() -> bool needs { std.sys.Stdio, std.sys.Env } {
-    if !std.sys.Stdio.is_tty(1) {
-        return false
-    };
-    match std.sys.Env.var("NO_COLOR") {
-        .Some(_) => false,
-        .None => true,
-    }
-}
-
 enum TuiEvent {
     None,
     Done,
@@ -315,10 +270,61 @@ fn run_plain(move b: ballast.bridge.Bridge) -> Result<(), str> needs { std.sys.N
     outcome
 }
 
-fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Stdio, std.sys.Tty } {
+fn handle_key(mut state: ballast.tui.State, key: opentui.Key, rows: u64) -> bool {
+    if key.action == opentui.ACTION_RELEASE {
+        return false
+    };
+    let code: u32 = key.code
+    let mods: u32 = key.modifiers
+    if code == 113u32 || code == 81u32 || code == opentui.KEY_ESCAPE || code == 3u32 || (code == 99u32 && (mods & opentui.MOD_CTRL) != 0u32) {
+        return true
+    };
+    if code == opentui.KEY_TAB {
+        let count: u64 = ballast.tui.selectable_count(state)
+        if (mods & opentui.MOD_SHIFT) != 0u32 {
+            if state.selected == 0u64 {
+                ballast.tui.move_selection(mut state, (count - 1u64).to_i64())
+            } else {
+                ballast.tui.move_selection(mut state, -1i64)
+            }
+        } else if state.selected + 1u64 >= count {
+            ballast.tui.move_selection(mut state, -(count.to_i64()))
+        } else {
+            ballast.tui.move_selection(mut state, 1i64)
+        };
+        return false
+    };
+    if code == opentui.KEY_UP {
+        ballast.tui.move_selection(mut state, -1i64)
+    } else if code == opentui.KEY_DOWN {
+        ballast.tui.move_selection(mut state, 1i64)
+    } else if code == opentui.KEY_PAGE_UP {
+        let page: i64 = if rows > 4u64 { (rows - 4u64).to_i64() } else { 1i64 }
+        ballast.tui.scroll_selected(mut state, page)
+    } else if code == opentui.KEY_PAGE_DOWN {
+        let page: i64 = if rows > 4u64 { (rows - 4u64).to_i64() } else { 1i64 }
+        ballast.tui.scroll_selected(mut state, -page)
+    } else if code == opentui.KEY_END {
+        ballast.tui.follow_selected(mut state)
+    } else if code == opentui.KEY_HOME {
+        ballast.tui.scroll_selected(mut state, 1_000_000i64)
+    };
+    false
+}
+
+fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Clock, std.sys.Tty, opentui.OpenTuiSys } {
     let title: str = basename(script_path)
     let state: ballast.tui.State = ballast.tui.new_state(title)
-    let mode_opt: Option<std.sys.TtyMode> = enter_tui()
+    let saved: Option<std.sys.TtyMode> = enter_raw()
+    let size_pair: (u64, u64) = get_terminal_size()
+    let cols: u64 = size_pair.0
+    let rows: u64 = size_pair.1
+    let app: u64 = opentui.app_new(if cols == 0u64 { 80u32 } else { cols.to_u32() }, if rows == 0u64 { 24u32 } else { rows.to_u32() })
+    if app == 0u64 {
+        match saved { .Some(mode) => leave_raw(mode), .None => () };
+        ballast.bridge.close(move b)
+        return .Err("Could not start OpenTUI")
+    };
     let open_result: Result<std.sys.Poller, std.sys.IoError> = try {
         .Ok(std.sys.Poll.open()?)
     } catch {
@@ -327,7 +333,8 @@ fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<()
     let poller: std.sys.Poller = match open_result {
         .Ok(p) => p,
         .Err(_) => {
-            match mode_opt { .Some(mode) => leave_tui(mode), .None => () };
+            opentui.app_close(app)
+            match saved { .Some(mode) => leave_raw(mode), .None => () };
             ballast.bridge.close(move b)
             return .Err("Could not create poller")
         },
@@ -335,23 +342,23 @@ fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<()
     let bridge_token: u64 = 1u64
     let stdin_token: u64 = 2u64
     if !poll_watch(mut poller, b.fd, bridge_token) {
-        match mode_opt { .Some(mode) => leave_tui(mode), .None => () };
+        opentui.app_close(app)
+        match saved { .Some(mode) => leave_raw(mode), .None => () };
         ballast.bridge.close(move b)
         return .Err("Could not watch script bridge")
     };
     let _ = poll_watch(mut poller, 0i32, stdin_token)
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
-    let input_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64)
-    let color: bool = color_enabled()
-    let (cols, rows) = get_terminal_size()
-    tui_write(ballast.tui.render(state, cols, rows, color))
+    ballast.tui.draw(app, state, cols, rows)
     let quit: bool = false
     let finished: bool = false
     let run_error: Option<str> = Option.None
     let dirty: bool = false
+    let current_cols: u64 = cols
+    let current_rows: u64 = rows
     while !quit {
         let waited: Result<u64, std.sys.IoError> = try {
-            .Ok(std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000u64))?)
+            .Ok(std.sys.Poll.wait(mut poller, mut events, .Some(50_000_000u64))?)
         } catch {
             e => .Err(e),
         };
@@ -379,78 +386,30 @@ fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<()
                 };
                 if !alive && !finished && run_error is .None {
                     run_error = Option.Some("Script bridge closed unexpectedly")
-                }
-            } else if tok == stdin_token {
-                read_stdin_into(mut input_buf)
-                while input_buf.len() > 0u64 && !quit {
-                    let b0: u8 = peek_byte(input_buf, 0u64)
-                    if b0 == 27u8 {
-                        if input_buf.len() == 1u64 {
-                            quit = true
-                            break
-                        };
-                        if input_buf.len() >= 3u64 && peek_byte(input_buf, 1u64) == 91u8 {
-                            let code: u8 = peek_byte(input_buf, 2u64)
-                            if code == 65u8 {
-                                ballast.tui.move_selection(mut state, -1i64)
-                                consume_input(mut input_buf, 3u64)
-                                dirty = true
-                                break
-                            } else if code == 66u8 {
-                                ballast.tui.move_selection(mut state, 1i64)
-                                consume_input(mut input_buf, 3u64)
-                                dirty = true
-                                break
-                            } else if code == 70u8 {
-                                ballast.tui.follow_selected(mut state)
-                                consume_input(mut input_buf, 3u64)
-                                dirty = true
-                                break
-                            } else if code == 53u8 || code == 54u8 || code == 52u8 {
-                                let (cols_tmp, rows_tmp) = get_terminal_size()
-                                let page: i64 = if rows_tmp > 4u64 { (rows_tmp - 4u64).to_i64() } else { 1i64 }
-                                if code == 53u8 {
-                                    ballast.tui.scroll_selected(mut state, page)
-                                } else if code == 54u8 {
-                                    ballast.tui.scroll_selected(mut state, -page)
-                                } else {
-                                    ballast.tui.follow_selected(mut state)
-                                };
-                                consume_input(mut input_buf, 4u64)
-                                dirty = true
-                                break
-                            } else {
-                                consume_input(mut input_buf, 1u64)
-                                continue
-                            }
-                        } else {
-                            consume_input(mut input_buf, 1u64)
-                            continue
-                        }
-                    } else if b0 == 9u8 {
-                        let count: u64 = ballast.tui.selectable_count(state)
-                        if state.selected + 1u64 >= count {
-                            let steps: i64 = -(count.to_i64())
-                            ballast.tui.move_selection(mut state, steps)
-                        } else {
-                            ballast.tui.move_selection(mut state, 1i64)
-                        };
-                        consume_input(mut input_buf, 1u64)
-                        dirty = true
-                        break
-                    } else if b0 == 113u8 || b0 == 3u8 {
-                        quit = true
-                        break
-                    } else {
-                        consume_input(mut input_buf, 1u64)
-                        continue
-                    }
+                    dirty = true
                 }
             }
         };
+        let now: u64 = std.sys.Clock.now()
+        let _ = opentui.io_tick(app, now)
+        let key_opt: Option<opentui.Key> = opentui.next_key(app)
+        while key_opt is .Some(key) {
+            if handle_key(mut state, key, current_rows) {
+                quit = true
+                break
+            };
+            dirty = true
+            key_opt = opentui.next_key(app)
+        };
+        let next_size: (u64, u64) = get_terminal_size()
+        if (next_size.0 != current_cols || next_size.1 != current_rows) && next_size.0 > 0u64 && next_size.1 > 0u64 {
+            current_cols = next_size.0
+            current_rows = next_size.1
+            let _ = opentui.resize(app, current_cols.to_u32(), current_rows.to_u32())
+            dirty = true
+        };
         if dirty {
-            let (c, r) = get_terminal_size()
-            tui_write(ballast.tui.render(state, c, r, color))
+            ballast.tui.draw(app, state, current_cols, current_rows)
             dirty = false
         }
     };
@@ -460,14 +419,14 @@ fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<()
     ballast.bridge.close(move b)
     poll_unwatch(mut poller, 0i32)
     let _ = try { std.sys.Poll.close(mut poller)? } catch { _ => () }
-    match mode_opt { .Some(mode) => leave_tui(mode), .None => () };
+    opentui.app_close(app)
+    match saved { .Some(mode) => leave_raw(mode), .None => () };
     match run_error {
         .Some(e) => .Err(e),
         .None => .Ok(()),
     }
 }
-
-pub fn run_command(script_path: str, config_path: str, interactive: bool) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Stdio, std.sys.Tty, std.os.Libc } {
+pub fn run_command(script_path: str, config_path: str, interactive: bool) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.os.Libc, opentui.OpenTuiSys } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("run", script_path, config_path, interactive) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),

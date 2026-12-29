@@ -48,7 +48,7 @@ fn usage() needs { std.os.Libc } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, opentui.OpenTuiSys } {
         let args: Vec<str> = std.os.args()
         if args.len() == 0u64 {
             usage()

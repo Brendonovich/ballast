@@ -47,6 +47,14 @@ Implemented in this slice:
   TUI with Output/Resources/Subscriptions panes, keys, lifecycle entries,
   subscription events, scrolling, and the same session behavior as the
   TypeScript runner).
+- **TUI on OpenTUI through Blood FFI:** `libs/opentui` binds OpenTUI's C ABI
+  (`opentui.h`, ABI v2) with a small C shim (`shim.c`) behind Blood typed
+  extern-service calls, and loads `libopentui.dylib` at runtime via `dlopen`.
+  The TUI is rebuilt in Blood on OpenTUI scene nodes with Yoga flex layout,
+  truecolor styling, text wrapping, item counts, selection highlighting,
+  scroll indicators, resize handling, and OpenTUI-parsed keyboard input
+  (arrows, Tab/Shift+Tab, PgUp/PgDn, Home/End, q/Esc/Ctrl+C). OpenTUI 0.9.18 is
+  vendored for macOS arm64 in `libs/opentui/`; see its README for details.
 - The existing TypeScript runtime underneath: Sceneify OBS WebSocket client with
   reconnects and waiting calls, Twitch Helix/EventSub wiring, `$NAME` config
   environment references, `.env` loading, and draft-07 config schema output
@@ -66,10 +74,12 @@ pnpm test:blood                   # Blood unit tests + Node integration + TUI pt
 ```
 
 `./ballast` is a thin launcher: it rebuilds `.build/ballast` only when missing or
-when `blood/`/`workspace.blood` changed, then executes it with the same arguments.
+when `blood/`, `libs/opentui/`, or `workspace.blood` changed, then executes it with
+the same arguments.
 
 `blood/` is the Blood package (CLI, runtime launcher, TUI, JSON/path helpers and
-unit tests). `bridge/main.ts` is the Node worker that takes over after launch.
+unit tests). `libs/opentui/` is the Blood↔OpenTUI FFI binding package.
+`bridge/main.ts` is the Node worker that takes over after launch.
 Integration tests (`test/blood-integration.mjs`, `test/blood-tui.py`) run the built
 binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 

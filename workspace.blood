@@ -1,4 +1,4 @@
 Workspace {
-    members: ["std", "blood"]
+    members: ["std", "libs/opentui", "blood"]
     default: ["blood"]
 }

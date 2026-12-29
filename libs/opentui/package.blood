@@ -1,0 +1,13 @@
+Package {
+    name: "opentui"
+    ffi: .Some { value: Ffi {
+        symbols: ["blood_ot_*", "ot_*"]
+        macos: Link {
+            c_sources: ["shim.c"]
+            include_dirs: ["."]
+        }
+
+    } }
+}
+
+

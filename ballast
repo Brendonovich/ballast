@@ -12,7 +12,7 @@ if [[ ! -x .build/ballast ]]; then
   needs_build=1
 elif [[ workspace.blood -nt .build/ballast ]]; then
   needs_build=1
-elif find blood -type f -name '*.blood' -newer .build/ballast -print -quit | grep -q .; then
+elif find blood libs/opentui -type f \( -name '*.blood' -o -name '*.c' -o -name 'package.blood' \) -newer .build/ballast -print -quit | grep -q .; then
   needs_build=1
 fi
 

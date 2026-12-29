@@ -259,43 +259,18 @@ pub fn follow_selected(mut s: State) {
     s.scroll[idx] = 0
 }
 
-struct Line {
+struct SideRow {
     text: str,
     key: i64,
-    dim: bool
+    dim: bool,
+    tone: str
 }
 
-fn side_lines(s: State) -> Vec<Line> {
-    let lines: Vec<Line> = Vec.new<Line>()
-    lines.push(Line { text: "OUTPUT".clone(), key: -1, dim: true })
-    lines.push(Line { text: "  stdout".clone(), key: 0, dim: false })
-    lines.push(Line { text: "RESOURCES".clone(), key: -1, dim: true })
-    if s.resources.len() == 0u64 {
-        lines.push(Line { text: "  (none)".clone(), key: -1, dim: true })
-    };
-    for i in 0..s.resources.len() {
-        let r: ResourcePane = s.resources[i]
-        let key: i64 = (1u64 + i).to_i64()
-        let selected_prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
-        let text: str = "${selected_prefix}${status_icon(r.status.clone())} ${r.id}"
-        lines.push(Line { text, key, dim: false })
-    };
-    lines.push(Line { text: "SUBSCRIPTIONS".clone(), key: -1, dim: true })
-    if s.subscriptions.len() == 0u64 {
-        lines.push(Line { text: "  (none)".clone(), key: -1, dim: true })
-    };
-    for i in 0..s.subscriptions.len() {
-        let sub: SubscriptionPane = s.subscriptions[i]
-        let key: i64 = (1u64 + s.resources.len() + i).to_i64()
-        let selected_prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
-        let label: str = match sub.display {
-            .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },
-            .None => sub.id.clone(),
-        };
-        let text: str = "${selected_prefix}${status_icon(sub.status.clone())} ${label}"
-        lines.push(Line { text, key, dim: false })
-    };
-    lines
+struct RenderLine {
+    time_part: str,
+    tag_part: str,
+    tone: str,
+    text: str
 }
 
 fn status_icon(status: str) -> str {
@@ -317,17 +292,266 @@ fn status_icon(status: str) -> str {
     "○"
 }
 
+fn bg_color() -> opentui.Rgba {
+    opentui.Rgba { r: 16u8, g: 18u8, b: 23u8, a: 255u8 }
+}
+
+fn panel_color() -> opentui.Rgba {
+    opentui.Rgba { r: 21u8, g: 25u8, b: 32u8, a: 255u8 }
+}
+
+fn panel_alt_color() -> opentui.Rgba {
+    opentui.Rgba { r: 18u8, g: 21u8, b: 27u8, a: 255u8 }
+}
+
+fn border_color() -> opentui.Rgba {
+    opentui.Rgba { r: 43u8, g: 50u8, b: 63u8, a: 255u8 }
+}
+
+fn text_color() -> opentui.Rgba {
+    opentui.Rgba { r: 240u8, g: 243u8, b: 247u8, a: 255u8 }
+}
+
+fn muted_color() -> opentui.Rgba {
+    opentui.Rgba { r: 138u8, g: 150u8, b: 168u8, a: 255u8 }
+}
+
+fn dim_color() -> opentui.Rgba {
+    opentui.Rgba { r: 95u8, g: 107u8, b: 124u8, a: 255u8 }
+}
+
+fn accent_color() -> opentui.Rgba {
+    opentui.Rgba { r: 19u8, g: 118u8, b: 255u8, a: 255u8 }
+}
+
+fn selected_bg() -> opentui.Rgba {
+    opentui.Rgba { r: 27u8, g: 44u8, b: 68u8, a: 255u8 }
+}
+
+fn green_color() -> opentui.Rgba {
+    opentui.Rgba { r: 78u8, g: 201u8, b: 122u8, a: 255u8 }
+}
+
+fn yellow_color() -> opentui.Rgba {
+    opentui.Rgba { r: 229u8, g: 180u8, b: 90u8, a: 255u8 }
+}
+
+fn red_color() -> opentui.Rgba {
+    opentui.Rgba { r: 232u8, g: 108u8, b: 108u8, a: 255u8 }
+}
+
+fn magenta_color() -> opentui.Rgba {
+    opentui.Rgba { r: 196u8, g: 134u8, b: 232u8, a: 255u8 }
+}
+
+fn cyan_color() -> opentui.Rgba {
+    opentui.Rgba { r: 89u8, g: 194u8, b: 214u8, a: 255u8 }
+}
+
+fn transparent_color() -> opentui.Rgba {
+    opentui.Rgba { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
+}
+
+fn tone_color(tone: str) -> opentui.Rgba {
+    if tone == "error" {
+        return red_color()
+    };
+    if tone == "warn" {
+        return yellow_color()
+    };
+    if tone == "event" {
+        return magenta_color()
+    };
+    if tone == "status" {
+        return green_color()
+    };
+    if tone == "muted" {
+        return dim_color()
+    };
+    text_color()
+}
+
+fn tag_color(tone: str) -> opentui.Rgba {
+    if tone == "error" {
+        return red_color()
+    };
+    if tone == "warn" {
+        return yellow_color()
+    };
+    if tone == "event" {
+        return magenta_color()
+    };
+    if tone == "status" {
+        return green_color()
+    };
+    if tone == "muted" {
+        return dim_color()
+    };
+    cyan_color()
+}
+
+fn tone_for_status(status: str) -> str {
+    if status == "connected" || status == "active" {
+        return "status"
+    };
+    if status == "connecting" || status == "reconnecting" {
+        return "warn"
+    };
+    if status == "failed" {
+        return "error"
+    };
+    "muted"
+}
+
+fn utf8_step(text: str, at: u64) -> u64 {
+    let b: u8 = text.byte(at)
+    if (b & 0x80u8) == 0u8 {
+        return 1u64
+    };
+    if (b & 0xE0u8) == 0xC0u8 {
+        return 2u64
+    };
+    if (b & 0xF0u8) == 0xE0u8 {
+        return 3u64
+    };
+    4u64
+}
+
+fn wrap_text(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = Vec.new<str>()
+    let limit: u64 = if width < 1u64 { 1u64 } else { width }
+    let paragraphs: Vec<str> = text.split("\n")
+    for p in 0..paragraphs.len() {
+        let para: str = paragraphs[p]
+        if para.len == 0u64 {
+            lines.push("".clone())
+            continue
+        };
+        let current: str = ""
+        let used: u64 = 0u64
+        let i: u64 = 0u64
+        while i < para.len {
+            let step: u64 = utf8_step(para, i)
+            let end: u64 = if i + step > para.len { para.len } else { i + step }
+            if used >= limit && current.len > 0u64 {
+                lines.push(current.clone())
+                current = "".clone()
+                used = 0u64
+            };
+            current.push(para[i..end])
+            used += 1u64
+            i = end
+        };
+        lines.push(current)
+    };
+    lines
+}
+
+fn spaces(count: u64) -> str {
+    let out: str = ""
+    for _i in 0..count {
+        out.push(" ")
+    };
+    out
+}
+
+fn output_count(entries: Vec<Entry>) -> u64 {
+    let count: u64 = 0u64
+    for i in 0..entries.len() {
+        if entries[i].tag != "STATUS" {
+            count += 1u64
+        }
+    };
+    count
+}
+
+fn build_entry_lines(entries: [Entry], inner_width: u64) -> Vec<RenderLine> {
+    let out: Vec<RenderLine> = Vec.new<RenderLine>()
+    for i in 0..entries.len() {
+        let entry: Entry = entries[i]
+        let prefix_len: u64 = entry.time.len + 1u64 + entry.tag.len + 1u64
+        let content_width: u64 = if inner_width > prefix_len + 1u64 { inner_width - prefix_len } else { 4u64 }
+        let wrapped: Vec<str> = wrap_text(entry.text.clone(), content_width)
+        for j in 0..wrapped.len() {
+            let segment: str = wrapped[j].clone()
+            if j == 0u64 {
+                out.push(RenderLine {
+                    time_part: "${entry.time} ",
+                    tag_part: "${entry.tag} ",
+                    tone: entry.tone.clone(),
+                    text: segment
+                })
+            } else {
+                out.push(RenderLine {
+                    time_part: spaces(prefix_len),
+                    tag_part: "".clone(),
+                    tone: entry.tone.clone(),
+                    text: segment
+                })
+            }
+        }
+    };
+    out
+}
+
+fn build_side_rows(s: State) -> Vec<SideRow> {
+    let rows: Vec<SideRow> = Vec.new<SideRow>()
+    rows.push(SideRow { text: "OUTPUT".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    let sel_stdout: bool = s.selected == 0u64
+    let stdout_prefix: str = if sel_stdout { "▸ " } else { "  " }
+    let stdout_count: u64 = output_count(s.stdout)
+    let stdout_suffix: str = if stdout_count > 0u64 { " (${stdout_count})" } else { "" }
+    rows.push(SideRow { text: "${stdout_prefix}stdout${stdout_suffix}", key: 0i64, dim: false, tone: "info".clone() })
+    rows.push(SideRow { text: "RESOURCES".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    if s.resources.len() == 0u64 {
+        rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    };
+    for i in 0..s.resources.len() {
+        let r: ResourcePane = s.resources[i]
+        let key: i64 = (1u64 + i).to_i64()
+        let prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
+        let count: u64 = output_count(r.entries)
+        let suffix: str = if count > 0u64 { " (${count})" } else { "" }
+        rows.push(SideRow {
+            text: "${prefix}${status_icon(r.status.clone())} ${r.id}${suffix}",
+            key,
+            dim: false,
+            tone: tone_for_status(r.status.clone())
+        })
+    };
+    rows.push(SideRow { text: "SUBSCRIPTIONS".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    if s.subscriptions.len() == 0u64 {
+        rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    };
+    for i in 0..s.subscriptions.len() {
+        let sub: SubscriptionPane = s.subscriptions[i]
+        let key: i64 = (1u64 + s.resources.len() + i).to_i64()
+        let prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
+        let label: str = match sub.display {
+            .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },
+            .None => sub.id.clone(),
+        };
+        let count: u64 = output_count(sub.entries)
+        let suffix: str = if count > 0u64 { " (${count})" } else { "" }
+        rows.push(SideRow {
+            text: "${prefix}${status_icon(sub.status.clone())} ${label}${suffix}",
+            key,
+            dim: false,
+            tone: tone_for_status(sub.status.clone())
+        })
+    };
+    rows
+}
+
 fn fit_text(text: str, width: u64) -> str {
     if width == 0u64 {
         return ""
     };
-    // ASCII-oriented slicing that never splits a UTF-8 scalar.
     let out: str = ""
     let used: u64 = 0u64
     let i: u64 = 0u64
     while i < text.len && used < width {
-        let b: u8 = text.byte(i)
-        let step: u64 = if (b & 0x80u8) == 0u8 { 1u64 } else if (b & 0xE0u8) == 0xC0u8 { 2u64 } else if (b & 0xF0u8) == 0xE0u8 { 3u64 } else { 4u64 }
+        let step: u64 = utf8_step(text, i)
         let end: u64 = if i + step > text.len { text.len } else { i + step }
         out.push(text[i..end])
         used += 1u64
@@ -336,116 +560,86 @@ fn fit_text(text: str, width: u64) -> str {
     out
 }
 
-fn pad_plain(text: str, width: u64) -> str {
-    let fitted: str = fit_text(text, width)
-    let out: str = fitted.clone()
-    let used: u64 = fitted.len
-    for _i in used..width {
-        out.push(" ")
+fn add_text(app: u64, parent: u32, text: str, fg: opentui.Rgba, attrs: u32) -> u32 needs { opentui.OpenTuiSys } {
+    let node: u32 = opentui.node_new(app, opentui.SCENE_TEXT, parent)
+    if node != 0u32 {
+        opentui.set_text(app, node, text)
+        opentui.set_text_options(app, node, fg, transparent_color(), attrs, opentui.WRAP_NONE, opentui.ALIGN_LEFT, false)
     };
-    out
+    node
 }
 
-fn ansi(on: bool, code: str, text: str) -> str {
-    if on {
-        return "\u{1b}[${code}m${text}\u{1b}[0m"
+fn add_row_text(app: u64, parent: u32, text: str, fg: opentui.Rgba, attrs: u32) needs { opentui.OpenTuiSys } {
+    let row: u32 = opentui.node_new(app, opentui.SCENE_BOX, parent)
+    if row == 0u32 {
+        return
     };
-    text.clone()
+    opentui.flex_direction(app, row, opentui.FLEX_DIRECTION_ROW)
+    opentui.width_pct(app, row, 100.0f32)
+    opentui.height_cells(app, row, 1.0f32)
+    let _ = add_text(app, row, text, fg, attrs)
 }
 
-fn entry_lines(entries: Vec<Entry>, width: u64, color: bool, mut out: Vec<str>) {
-    for i in 0..entries.len() {
-        let entry: Entry = entries[i]
-        let desired_prefix: str = "${entry.time} ${entry.tag} "
-        let max_prefix: u64 = if width > 4u64 { width - 4u64 } else { width }
-        let prefix: str = fit_text(desired_prefix.clone(), std.num.min<u64>(desired_prefix.len, max_prefix))
-        let content_width: u64 = if width > prefix.len { width - prefix.len } else { 1u64 }
-        let paragraphs: Vec<str> = entry.text.split("\n")
-        let first: str = paragraphs[0]
-        let first_fitted: str = fit_text(first, content_width)
-        let prefix_styled: str = if color {
-            "\u{1b}[90m${entry.time} \u{1b}[${tag_code(entry.tone.clone())}m${entry.tag}\u{1b}[0m "
-        } else {
-            prefix.clone()
-        }
-        if !color {
-            out.push("${prefix}${first_fitted}")
-        } else {
-            let text_styled: str = if entry.tone == "error" { "\u{1b}[31m${first_fitted}\u{1b}[0m" } else if entry.tone == "warn" { "\u{1b}[33m${first_fitted}\u{1b}[0m" } else { first_fitted.clone() }
-            out.push("${prefix_styled}${text_styled}")
-        }
-        for p in 1..paragraphs.len() {
-            let seg: str = fit_text(paragraphs[p], content_width)
-            let pad: str = ""
-            for _k in 0..prefix.len {
-                pad.push(" ")
-            }
-            out.push("${pad}${seg}")
-        }
-    }
-}
-
-fn prefix_width_hint(width: u64) -> u64 {
-    let half: u64 = width / 2u64
-    if half < 4u64 { 4u64 } else if half > 12u64 { 12u64 } else { half }
-}
-
-fn tag_code(tone: str) -> str {
-    if tone == "error" {
-        return "31"
-    };
-    if tone == "warn" {
-        return "33"
-    };
-    if tone == "event" {
-        return "35"
-    };
-    if tone == "status" {
-        return "32"
-    };
-    if tone == "muted" {
-        return "90"
-    };
-    "36"
-}
-
-pub fn render(s: State, cols: u64, rows: u64, color: bool) -> str {
+pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys, std.sys.Time } {
+    let _ = s
     let columns: u64 = if cols == 0u64 { 80u64 } else { cols }
     let total_rows: u64 = if rows == 0u64 { 24u64 } else { rows }
     let body_rows: u64 = if total_rows > 2u64 { total_rows - 2u64 } else { 1u64 }
-    let desired: u64 = if columns >= 60u64 {
+
+    let desired_sidebar: u64 = if columns >= 60u64 {
         let third: u64 = (columns * 3u64) / 10u64
         if third < 22u64 { 22u64 } else if third > 34u64 { 34u64 } else { third }
     } else if columns >= 36u64 {
-        if (columns * 38u64) / 100u64 < 14u64 { 14u64 } else { (columns * 38u64) / 100u64 }
+        let value: u64 = (columns * 38u64) / 100u64
+        if value < 14u64 { 14u64 } else { value }
     } else {
         let half: u64 = columns / 2u64
         if half > 1u64 { half - 1u64 } else { 1u64 }
     };
     let max_side: u64 = if columns > 4u64 { columns - 4u64 } else { 1u64 }
-    let sidebar_w: u64 = if desired > max_side { max_side } else { desired }
+    let sidebar_w: u64 = if desired_sidebar > max_side { max_side } else { desired_sidebar }
     let right_w: u64 = if columns > sidebar_w + 1u64 { columns - sidebar_w - 1u64 } else { 1u64 }
+    let right_inner: u64 = if right_w > 2u64 { right_w - 2u64 } else { 1u64 }
 
-    let status_text: str = if s.run_status == "finished" { "✓ finished" } else if s.run_status == "failed" { "✗ failed" } else { "● running" }
-    let title_raw: str = " ballast run · ${s.title}"
-    let left_budget: u64 = if columns > status_text.len + 1u64 { columns - status_text.len - 1u64 } else { 0u64 }
-    let left_title: str = fit_text(title_raw, left_budget)
-    let gap_count: u64 = if columns > left_title.len + status_text.len { columns - left_title.len - status_text.len } else { 1u64 }
-    let gap: str = ""
-    for _i in 0..gap_count {
-        gap.push(" ")
-    }
-    let styled_status: str = if s.run_status == "finished" {
-        ansi(color, "32", status_text.clone())
-    } else if s.run_status == "failed" {
-        ansi(color, "31", status_text.clone())
-    } else {
-        ansi(color, "33", status_text.clone())
+    let root: u32 = opentui.scene_begin(app)
+    if root == 0u32 {
+        return
     };
-    let top_line: str = "${ansi(color, "1", left_title.clone())}${gap}${styled_status}"
+    opentui.set_background(app, bg_color())
+    opentui.flex_direction(app, root, opentui.FLEX_DIRECTION_COLUMN)
+    opentui.width_pct(app, root, 100.0f32)
+    opentui.height_pct(app, root, 100.0f32)
 
-    let side: Vec<Line> = side_lines(s)
-    let mut_side_start: i64 = 0
+    // Title bar.
+    let top: u32 = opentui.node_new(app, opentui.SCENE_BOX, root)
+    opentui.flex_direction(app, top, opentui.FLEX_DIRECTION_ROW)
+    opentui.justify_content(app, top, opentui.JUSTIFY_SPACE_BETWEEN)
+    opentui.width_pct(app, top, 100.0f32)
+    opentui.height_cells(app, top, 1.0f32)
+    opentui.padding(app, top, opentui.EDGE_LEFT, 1.0f32)
+    opentui.padding(app, top, opentui.EDGE_RIGHT, 1.0f32)
+    opentui.set_fill(app, top, panel_color())
+    let status_text: str = if s.run_status == "finished" { "✓ finished" } else if s.run_status == "failed" { "✗ failed" } else { "● running" }
+    let status_kind: str = if s.run_status == "finished" { "status" } else if s.run_status == "failed" { "error" } else { "warn" }
+    let title_budget: u64 = if columns > status_text.len + 4u64 { columns - status_text.len - 4u64 } else { 8u64 }
+    let title_text: str = fit_text(" ballast run · ${s.title}", title_budget)
+    let _ = add_text(app, top, title_text, text_color(), opentui.ATTR_BOLD)
+    let _ = add_text(app, top, status_text, tone_color(status_kind), opentui.ATTR_BOLD)
+
+    // Body row.
+    let body: u32 = opentui.node_new(app, opentui.SCENE_BOX, root)
+    opentui.flex_direction(app, body, opentui.FLEX_DIRECTION_ROW)
+    opentui.width_pct(app, body, 100.0f32)
+    opentui.flex_grow(app, body, 1.0f32)
+    opentui.overflow(app, body, 1u32)
+
+    // Sidebar.
+    let sidebar: u32 = opentui.node_new(app, opentui.SCENE_BOX, body)
+    opentui.flex_direction(app, sidebar, opentui.FLEX_DIRECTION_COLUMN)
+    opentui.width_cells(app, sidebar, sidebar_w.to_f32())
+    opentui.height_pct(app, sidebar, 100.0f32)
+    opentui.set_fill(app, sidebar, panel_alt_color())
+    let side: Vec<SideRow> = build_side_rows(s)
     let selected_line: i64 = loop (i: u64 = 0, found: i64 = 0) {
         if i >= side.len() { break found };
         if side[i].key == s.selected.to_i64() { break i.to_i64() };
@@ -454,34 +648,77 @@ pub fn render(s: State, cols: u64, rows: u64, color: bool) -> str {
     let side_start: u64 = if side.len() > body_rows {
         let center: i64 = selected_line - (body_rows / 2u64).to_i64()
         let max_start: i64 = (side.len() - body_rows).to_i64()
-        let clamped: i64 = if center < 0 { 0 } else if center > max_start { max_start } else { center }
+        let clamped: i64 = if center < 0i64 { 0i64 } else if center > max_start { max_start } else { center }
         clamped.to_u64()
     } else {
         0u64
-    }
+    };
+    for row_index in 0..body_rows {
+        let side_index: u64 = side_start + row_index
+        if side_index >= side.len() {
+            break
+        };
+        let row_data: SideRow = side[side_index]
+        let row: u32 = opentui.node_new(app, opentui.SCENE_BOX, sidebar)
+        opentui.flex_direction(app, row, opentui.FLEX_DIRECTION_ROW)
+        opentui.width_pct(app, row, 100.0f32)
+        opentui.height_cells(app, row, 1.0f32)
+        opentui.padding(app, row, opentui.EDGE_LEFT, 1.0f32)
+        opentui.overflow(app, row, 1u32)
+        let selected: bool = row_data.key == s.selected.to_i64()
+        if selected {
+            opentui.set_fill(app, row, selected_bg())
+        };
+        let color: opentui.Rgba = if selected {
+            text_color()
+        } else if row_data.dim {
+            dim_color()
+        } else {
+            tone_color(row_data.tone.clone())
+        };
+        let attrs: u32 = if row_data.dim || selected { opentui.ATTR_BOLD } else { 0u32 }
+        let _ = add_text(app, row, row_data.text, color, attrs)
+    };
 
-    // Right pane header and contents.
+    // Separator.
+    let separator: u32 = opentui.node_new(app, opentui.SCENE_BOX, body)
+    opentui.width_cells(app, separator, 1.0f32)
+    opentui.height_pct(app, separator, 100.0f32)
+    opentui.set_fill(app, separator, border_color())
+
+    // Right pane.
+    let right: u32 = opentui.node_new(app, opentui.SCENE_BOX, body)
+    opentui.flex_direction(app, right, opentui.FLEX_DIRECTION_COLUMN)
+    opentui.flex_grow(app, right, 1.0f32)
+    opentui.height_pct(app, right, 100.0f32)
+    opentui.padding(app, right, opentui.EDGE_LEFT, 1.0f32)
+    opentui.padding(app, right, opentui.EDGE_RIGHT, 1.0f32)
+    opentui.set_fill(app, right, bg_color())
+    opentui.overflow(app, right, 1u32)
+
     let selected: u64 = s.selected
     let header: str = ""
-    let tone: str = "info"
-    let content: Vec<str> = Vec.new<str>()
+    let header_tone: str = "info"
     let empty_text: str = ""
+    let content: Vec<RenderLine> = Vec.new<RenderLine>()
     if selected == 0u64 {
-        let count: u64 = s.stdout.len()
-        header = "stdout · ${count} lines"
+        let count: u64 = output_count(s.stdout)
+        let unit: str = if count == 1u64 { "line" } else { "lines" }
+        header = "stdout · ${count} ${unit}"
+        header_tone = "info"
         empty_text = if s.run_status == "running" { "(waiting for output…)" } else { "(no output)" }
-        entry_lines(s.stdout, right_w, color, mut content)
+        content = build_entry_lines(s.stdout.view_of(), right_inner)
     } else if selected <= s.resources.len() {
         let idx: u64 = selected - 1u64
         let r: ResourcePane = s.resources[idx]
         let status_detail: str = match r.error {
             .Some(e) => if r.status == "failed" { " · ${r.status} · ${e}" } else { " · ${r.status}" },
             .None => " · ${r.status}",
-        }
+        };
         header = "${r.id} (${r.kind})${status_detail}"
-        tone = if r.status == "failed" { "error" } else if r.status == "connecting" || r.status == "reconnecting" { "warn" } else if r.status == "connected" { "status" } else { "muted" }
+        header_tone = tone_for_status(r.status.clone())
         empty_text = if r.status == "connected" { "(no logs)" } else { "(waiting…)" }
-        entry_lines(r.entries, right_w, color, mut content)
+        content = build_entry_lines(r.entries.view_of(), right_inner)
     } else {
         let idx: u64 = selected - 1u64 - s.resources.len()
         let sub: SubscriptionPane = s.subscriptions[idx]
@@ -499,13 +736,15 @@ pub fn render(s: State, cols: u64, rows: u64, color: bool) -> str {
             },
             .None => header = "${label} · ${sub.status}",
         };
-        tone = if sub.status == "failed" { "error" } else if sub.status == "active" { "status" } else { "muted" }
+        header_tone = tone_for_status(sub.status.clone())
         empty_text = "(no events yet)"
-        entry_lines(sub.entries, right_w, color, mut content)
+        content = build_entry_lines(sub.entries.view_of(), right_inner)
     };
-    if content.len() == 0u64 {
-        content.push(ansi(color, "90", fit_text(empty_text, right_w)))
-    };
+    let header_row: u32 = opentui.node_new(app, opentui.SCENE_BOX, right)
+    opentui.width_pct(app, header_row, 100.0f32)
+    opentui.height_cells(app, header_row, 1.0f32)
+    let _ = add_text(app, header_row, header.clone(), tone_color(header_tone.clone()), opentui.ATTR_BOLD)
+
     let content_height: u64 = if body_rows > 1u64 { body_rows - 1u64 } else { 1u64 }
     let max_scroll: i64 = if content.len() > content_height { (content.len() - content_height).to_i64() } else { 0i64 }
     let requested: i64 = if selected < s.scroll.len() { s.scroll[selected] } else { 0i64 }
@@ -513,58 +752,44 @@ pub fn render(s: State, cols: u64, rows: u64, color: bool) -> str {
     let end_index: i64 = content.len().to_i64() - scroll_offset
     let start_index: i64 = if end_index > content_height.to_i64() { end_index - content_height.to_i64() } else { 0i64 }
 
-    let body: Vec<str> = Vec.new<str>()
-    for row in 0..body_rows {
-        let line: str = ""
-        let side_idx: u64 = side_start + row
-        if side_idx < side.len() {
-            let sl: Line = side[side_idx]
-            let plain: str = pad_plain(fit_text(sl.text, sidebar_w), sidebar_w)
-            if sl.key == selected.to_i64() {
-                line = ansi(color, "7", plain)
-            } else if sl.dim {
-                line = ansi(color, "90", plain)
-            } else {
-                line = plain
-            }
-        } else {
-            line = pad_plain("", sidebar_w)
-        };
-        let sep: str = ansi(color, "90", "│")
-        let right: str = if row == 0u64 {
-            let code: str = if tone == "error" { "31" } else if tone == "warn" { "33" } else if tone == "status" { "32" } else if tone == "muted" { "90" } else { "1" }
-            ansi(color, code, fit_text(header.clone(), right_w))
-        } else {
-            let ci: i64 = start_index + (row - 1u64).to_i64()
-            if ci >= 0i64 && ci < content.len().to_i64() {
-                content[ci.to_u64()].clone()
-            } else {
-                ""
-            }
-        };
-        body.push("${line}${sep}${right}")
+    if content.len() == 0u64 {
+        let empty_row: u32 = opentui.node_new(app, opentui.SCENE_BOX, right)
+        opentui.width_pct(app, empty_row, 100.0f32)
+        opentui.height_cells(app, empty_row, 1.0f32)
+        let _ = add_text(app, empty_row, empty_text.clone(), dim_color(), 0u32)
+    } else {
+        for row_index in 0..content_height {
+            let line_index: i64 = start_index + row_index.to_i64()
+            if line_index >= content.len().to_i64() {
+                break
+            };
+            let line: RenderLine = content[line_index.to_u64()]
+            let row: u32 = opentui.node_new(app, opentui.SCENE_BOX, right)
+            opentui.flex_direction(app, row, opentui.FLEX_DIRECTION_ROW)
+            opentui.width_pct(app, row, 100.0f32)
+            opentui.height_cells(app, row, 1.0f32)
+            opentui.overflow(app, row, 1u32)
+            let _ = add_text(app, row, line.time_part.clone(), dim_color(), 0u32)
+            if line.tag_part.len > 0u64 {
+                let _ = add_text(app, row, line.tag_part.clone(), tag_color(line.tone.clone()), opentui.ATTR_BOLD)
+            };
+            let _ = add_text(app, row, line.text.clone(), tone_color(line.tone.clone()), 0u32)
+        }
     };
 
-    let help_raw: str = "↑/↓ select · PgUp/PgDn scroll · End follow · q quit"
-    let scroll_text: str = if scroll_offset > 0i64 { "↑ ${scroll_offset} lines (End to follow)" } else { "" }
-    let help_budget: u64 = if columns > scroll_text.len + 1u64 { columns - scroll_text.len - 1u64 } else { 0u64 }
-    let left_help: str = fit_text(help_raw, help_budget)
-    let help_gap_count: u64 = if columns > left_help.len + scroll_text.len { columns - left_help.len - scroll_text.len } else { 1u64 }
-    let help_gap: str = ""
-    for _i in 0..help_gap_count {
-        help_gap.push(" ")
+    // Footer.
+    let footer: u32 = opentui.node_new(app, opentui.SCENE_BOX, root)
+    opentui.flex_direction(app, footer, opentui.FLEX_DIRECTION_ROW)
+    opentui.justify_content(app, footer, opentui.JUSTIFY_SPACE_BETWEEN)
+    opentui.width_pct(app, footer, 100.0f32)
+    opentui.height_cells(app, footer, 1.0f32)
+    opentui.padding(app, footer, opentui.EDGE_LEFT, 1.0f32)
+    opentui.padding(app, footer, opentui.EDGE_RIGHT, 1.0f32)
+    opentui.set_fill(app, footer, panel_color())
+    let _ = add_text(app, footer, "↑/↓ select · PgUp/PgDn scroll · End follow · q quit", muted_color(), 0u32)
+    if scroll_offset > 0i64 {
+        let _ = add_text(app, footer, "↑ ${scroll_offset} lines (End to follow)", yellow_color(), 0u32)
     }
-    let footer: str = "${ansi(color, "90", left_help)}${help_gap}${ansi(color, "33", scroll_text)}"
 
-    let frame: str = "\u{1b}[H"
-    // top + blank? original lines = [top, body..., footer]; write with cursor moves simpler:
-    let out: str = "\u{1b}[H"
-    out.push("${top_line}\u{1b}[K\r\n")
-    for i in 0..body.len() {
-        out.push("${body[i]}\u{1b}[K\r\n")
-    };
-    out.push("${footer}\u{1b}[K\u{1b}[0m")
-    out
+    let _ = opentui.present(app)
 }
-
-pub fn max_scroll_for(s: State, rows: u64) -> i64 { let _ = rows; 0i64 }
