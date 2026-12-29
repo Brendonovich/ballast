@@ -6,6 +6,14 @@ Package {
             c_sources: ["shim.c"]
             include_dirs: ["."]
         }
+        linux: Link {
+            c_sources: ["shim.c"]
+            include_dirs: ["."]
+        }
+        windows: Link {
+            c_sources: ["shim.c"]
+            include_dirs: ["."]
+        }
 
     } }
 }

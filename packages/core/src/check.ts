@@ -79,11 +79,12 @@ const writeCheckConfig = (
   cwd: string,
   dir: string,
   paths?: Record<string, ReadonlyArray<string>>,
+  artifacts?: boolean,
 ): Effect.Effect<string, unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const configPath = path.join(dir, "tsconfig.json");
+    const configPath = path.join(dir, artifacts === true ? "tsconfig.artifacts.json" : "tsconfig.json");
     const baseConfig = path.join(cwd, "tsconfig.json");
     const typeRoots = path.join(cwd, "node_modules", "@types");
     const sdkDir = process.env.BALLAST_SDK_DIR;
@@ -116,17 +117,59 @@ const writeCheckConfig = (
     const compilerOptions: Record<string, unknown> = {
       ...defaults,
       noEmit: true,
+      ...(artifacts === true
+        ? {
+            lib: ["ES2024", "DOM", "DOM.Iterable"],
+            jsx: "preserve",
+            jsxImportSource: "@solidjs/web",
+          }
+        : {}),
       ...(roots.length > 0 ? { typeRoots: roots, types: ["node"] } : {}),
       ...(paths === undefined ? {} : { paths }),
     };
     const config: Record<string, unknown> = {
       ...(hasBaseConfig ? { extends: baseConfig } : {}),
       compilerOptions,
-      files: [entry],
+      files: artifacts === true ? entry.split("\n").filter((item) => item.length > 0) : [entry],
       include: [],
     };
     yield* fs.writeFileString(configPath, JSON.stringify(config, null, 2));
     return configPath;
+  });
+
+const artifactSourceFiles = (
+  directory: string,
+): Effect.Effect<Array<string>, unknown, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const files: Array<string> = [];
+    if (!(yield* fs.exists(directory))) return files;
+    const walk = (current: string): Effect.Effect<void, unknown, FileSystem.FileSystem | Path.Path> =>
+      Effect.gen(function* () {
+        const entries = yield* fs.readDirectoryEntries(current);
+        for (const entry of entries) {
+          if (
+            entry.name === "node_modules" ||
+            entry.name === "dist" ||
+            entry.name.startsWith(".")
+          ) {
+            continue;
+          }
+          const full = path.join(current, entry.name);
+          if (entry.type === "Directory") {
+            yield* walk(full);
+          } else if (
+            (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
+            !entry.name.endsWith(".d.ts")
+          ) {
+            files.push(full);
+          }
+        }
+      });
+    yield* walk(directory);
+    files.sort();
+    return files;
   });
 
 /**
@@ -172,6 +215,12 @@ export const checkScript = (
           ["@ballast/core", path.join(sdkModules, "@ballast", "core", "src", "index.ts")],
           ["@ballast/obs", path.join(sdkModules, "@ballast", "obs", "src", "index.ts")],
           ["@ballast/twitch", path.join(sdkModules, "@ballast", "twitch", "src", "index.ts")],
+          ["@ballast/artifact", path.join(sdkModules, "@ballast", "artifact", "src", "index.ts")],
+          [
+            "@ballast/artifact/protocol",
+            path.join(sdkModules, "@ballast", "artifact", "src", "protocol.ts"),
+          ],
+          ["@ballast/artifact/solid", path.join(sdkModules, "@ballast", "artifact", "src", "solid.ts")],
           ["effect", path.join(sdkModules, "effect", "dist", "index.d.ts")],
           ["@sceneify/core", path.join(sdkModules, "@sceneify", "core", "dist", "index.d.ts")],
           ["@sceneify/sources", path.join(sdkModules, "@sceneify", "sources", "dist", "index.d.ts")],
@@ -218,13 +267,42 @@ export const checkScript = (
         resolvedCwd,
       );
       const localFiles = yield* localSourceFiles(listed.output, resolvedCwd, workspaceSourceDir);
-      const files = localFiles.length > 0 ? localFiles : [entry];
+      const artifactFiles = yield* artifactSourceFiles(
+        path.join(path.dirname(entry), "artifacts"),
+      );
+      const files = [
+        ...(localFiles.length > 0 ? localFiles : [entry]),
+        ...artifactFiles,
+      ];
 
       const typecheckRun = yield* runCommand(
         tsgoCommand,
         ["--noEmit", "-p", configPath],
         resolvedCwd,
       );
+      let artifactTypecheck: CommandResult | undefined;
+      let artifactConfigPath: string | undefined;
+      if (artifactFiles.length > 0) {
+        artifactConfigPath = yield* writeCheckConfig(
+          artifactFiles.join("\n"),
+          resolvedCwd,
+          tempDir,
+          Object.keys(paths).length > 0 ? paths : undefined,
+          true,
+        );
+        artifactTypecheck = yield* runCommand(
+          tsgoCommand,
+          ["--noEmit", "-p", artifactConfigPath],
+          resolvedCwd,
+        );
+      }
+      const typecheckOk = typecheckRun.ok && (artifactTypecheck?.ok ?? true);
+      const typecheckOutput = [
+        typecheckRun.output.trim(),
+        artifactTypecheck?.output.trim() ?? "",
+      ]
+        .filter((text) => text.length > 0)
+        .join("\n");
       const lintRun = yield* runCommand(
         oxlintCommand,
         [...oxlintPrefix, "--config", lintConfigPath, "--deny-warnings", ...files],
@@ -232,10 +310,10 @@ export const checkScript = (
       );
 
       return {
-        ok: typecheckRun.ok && lintRun.ok,
+        ok: typecheckOk && lintRun.ok,
         entry,
         files,
-        typecheck: { ok: typecheckRun.ok, output: typecheckRun.output.trim() },
+        typecheck: { ok: typecheckOk, output: typecheckOutput },
         lint: { ok: lintRun.ok, output: lintRun.output.trim() },
       };
     }),

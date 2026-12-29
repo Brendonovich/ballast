@@ -1,0 +1,5 @@
+/// oauth: the Artery app for the stateless OAuth relay.
+Package {
+    name: "oauth"
+    deps: [Dep { name: "artery" }]
+}

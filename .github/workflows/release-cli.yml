@@ -71,6 +71,17 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
+      - name: Cache Blood toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            .toolchain
+            std
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ vars.BLOOD_VERSION || 'latest' }}
+      - name: Install Blood toolchain
+        run: node scripts/bootstrap-blood.mjs
+        env:
+          BLOOD_VERSION: ${{ vars.BLOOD_VERSION || 'latest' }}
       - name: Build CLI bundle
         run: node scripts/build-cli.mjs --version "${{ needs.plan.outputs.version }}" --target "${{ matrix.target }}" --out dist
         env:

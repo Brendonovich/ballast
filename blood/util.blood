@@ -23,15 +23,15 @@ pub fn obj() -> std.json.ObjectBuilder {
 }
 
 pub fn add(mut o: std.json.ObjectBuilder, key: str, value: std.json.Value) {
-    o.add(key, value)
+    o.push(key, value)
 }
 
 pub fn add_str(mut o: std.json.ObjectBuilder, key: str, value: str) {
-    o.add(key, val_str(value))
+    o.push(key, val_str(value))
 }
 
 pub fn add_num(mut o: std.json.ObjectBuilder, key: str, value: i64) {
-    o.add(key, val_num(value))
+    o.push(key, val_num(value))
 }
 
 pub fn get_opt(v: std.json.Value, key: str) -> Option<std.json.Value> {
@@ -83,14 +83,12 @@ pub fn decode(bytes: [u8]) -> Result<std.json.Value, std.json.Bad> {
 }
 
 pub fn parse(text: str) -> Result<std.json.Value, std.json.Bad> {
-    decode(std.text.to_bytes(text))
+    let bytes: [u8] = text
+    decode(bytes)
 }
 
 pub fn is_null(v: std.json.Value) -> bool {
-    match v {
-        .Null => true,
-        _ => false,
-    }
+    v is std.json.Value.Null
 }
 
 pub fn take_line(mut inbox: std.bytes.Bytes) -> Option<str> {
@@ -102,7 +100,9 @@ pub fn take_line(mut inbox: std.bytes.Bytes) -> Option<str> {
     };
     let span: std.bytes.Span = std.bytes.Span { off: 0u32, len: nl.to_u32() }
     let line: str = try {
-        std.bytes.to_str_view(inbox.slice(span))?.trim_end().clone()
+        let slice: [u8] = std.bytes.Bytes.view_span(inbox, span)
+        let decoded: str = std.text.from_utf8_slice(slice)?
+        decoded.trim_end().clone()
     } catch {
         _ => ""
     };

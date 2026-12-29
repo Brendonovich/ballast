@@ -1,11 +1,14 @@
 {
-	"$schema": "./ballast.config.schema.json",
-	"broadcaster": {
-		"clientId": "{env:TWITCH_CLIENT_ID}",
-		"userId": "53168490",
-		"auth": {
-			"type": "accessToken",
-			"accessToken": "{env:TWITCH_ACCESS_TOKEN}"
-		}
-	}
+  "$schema": "./ballast.config.schema.json",
+  "credentials": {
+    "twitch": {
+      "oauth": "twitch.tv"
+    }
+  },
+  "broadcaster": {
+    "auth": {
+      "type": "accessToken",
+      "accessToken": "{credential:twitch.accessToken}"
+    }
+  }
 }

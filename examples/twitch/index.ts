@@ -1,6 +1,21 @@
-import { Effect } from "effect";
+import { Effect, PubSub, Stream } from "effect";
 import * as Ballast from "@ballast/core";
 import * as Twitch from "@ballast/twitch";
+import { ChatApi, type ChatLine } from "./src/api.ts";
+
+const toChatLine = (event: {
+  readonly message_id: string;
+  readonly chatter_user_login: string;
+  readonly chatter_user_name: string;
+  readonly color: string;
+  readonly message: { readonly text: string };
+}): ChatLine => ({
+  id: event.message_id,
+  userName: event.chatter_user_name,
+  userLogin: event.chatter_user_login,
+  color: event.color,
+  text: event.message.text,
+});
 
 export default Ballast.script(function* () {
   // Plan phase: records the twitch.account declaration; no socket or HTTP call.
@@ -12,6 +27,22 @@ export default Ballast.script(function* () {
   });
   const chatMessages = yield* Twitch.ChatMessage.subscribe(broadcaster, {
     id: "chat",
+  });
+  const chatLive = yield* PubSub.unbounded<ChatLine>();
+
+  yield* Ballast.Artifact("chat", {
+    title: "Twitch chat",
+    description: "Live chat messages from the broadcaster's channel.",
+    entry: "./artifacts/chat/main.tsx",
+  });
+
+  yield* Ballast.Api.serve(ChatApi, {
+    History: () =>
+      Effect.gen(function* () {
+        const events = yield* chatMessages.list();
+        return events.map(toChatLine);
+      }),
+    Messages: () => Stream.fromPubSub(chatLive),
   });
 
   // Runtime phase: typed Helix call.
@@ -31,7 +62,11 @@ export default Ballast.script(function* () {
             Effect.log(`${event.broadcaster_user_name} went live`),
           ),
           chatMessages.forEach((event) =>
-            Effect.log(`${event.chatter_user_name}: ${event.message.text}`),
+            Effect.gen(function* () {
+              const line = toChatLine(event);
+              yield* PubSub.publish(chatLive, line);
+              yield* Effect.log(`${event.chatter_user_name}: ${event.message.text}`);
+            }),
           ),
         ],
         { concurrency: "unbounded" },

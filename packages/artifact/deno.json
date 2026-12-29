@@ -1,0 +1,22 @@
+{
+  "name": "@ballast/artifact",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts",
+    "./solid": "./src/solid.ts",
+    "./wire": "./src/wire.ts"
+  },
+  "imports": {
+    "effect": "npm:effect@4.1.7",
+    "solid-js": "npm:solid-js@2.0.3",
+    "@solidjs/web": "npm:@solidjs/web@2.0.3"
+  },
+  "publish": {
+    "include": [
+      "src",
+      "deno.json"
+    ]
+  }
+}

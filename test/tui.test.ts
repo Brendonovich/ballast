@@ -174,6 +174,57 @@ test("TUI renders sidebar sections and selected pane content", () => {
   assert.equal(subscriptionPaneKey("chat"), "subscription:chat");
 });
 
+test("TUI lists artifacts below stdout with a clickable URL", () => {
+  const model = new TuiModel("demo");
+  model.declareResources([{ id: "main", kind: "obs.connection" }]);
+  model.declareArtifacts([
+    {
+      name: "chat",
+      title: "Twitch chat",
+      url: "http://127.0.0.1:47831/a/token/chat/index.html",
+    },
+  ]);
+  model.addArtifactRequest({
+    artifact: "chat",
+    channel: "api",
+    procedure: "History",
+    payload: null,
+  });
+
+  const size = { columns: 140, rows: 16 };
+  let screen = renderTui(model.state, size, { color: false }).lines.join("\n");
+  assert.ok(screen.indexOf("OUTPUT") < screen.indexOf("ARTIFACTS"));
+  assert.match(screen, /Twitch chat \(chat\)/);
+  assert.match(screen, /stdout/);
+
+  model.moveSelection(1);
+  screen = renderTui(model.state, size, { color: false }).lines.join("\n");
+  assert.match(screen, /Twitch chat \(chat\) · artifact/);
+  assert.match(
+    screen,
+    /\x1b\]8;;http:\/\/127\.0\.0\.1:47831\/a\/token\/chat\/index\.html/, // oxlint-disable-line no-control-regex -- testing OSC 8 hyperlink output
+  );
+  assert.doesNotMatch(screen, /\d\d:\d\d:\d\d\.\d+ URL/);
+  assert.match(screen, /API History/);
+
+  for (let index = 0; index < 40; index++) {
+    model.addArtifactRequest({
+      artifact: "chat",
+      channel: "api",
+      procedure: `Request${index}`,
+      payload: index,
+    });
+  }
+  model.scrollSelected(5, 100);
+  const scrolled = renderTui(model.state, size, { color: false });
+  const scrolledScreen = scrolled.lines.join("\n");
+  assert.match(
+    scrolledScreen,
+    /\x1b\]8;;http:\/\/127\.0\.0\.1:47831\/a\/token\/chat\/index\.html/, // oxlint-disable-line no-control-regex -- testing OSC 8 hyperlink output
+  );
+  assert.match(scrolledScreen, /Request3\d/);
+});
+
 test("TUI follows streaming output at the bottom and can scroll to the top", () => {
   const model = new TuiModel("scroll");
   for (let index = 0; index < 40; index++) {

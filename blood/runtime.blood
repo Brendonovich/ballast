@@ -7,6 +7,18 @@ pub struct PreflightResult {
     error: Option<str>
 }
 
+pub struct PreflightCredentialResult {
+    id: str,
+    oauth: str,
+    ok: bool,
+    error: Option<str>
+}
+
+pub struct PreflightReport {
+    credentials: Vec<PreflightCredentialResult>,
+    resources: Vec<PreflightResult>
+}
+
 fn basename(path: str) -> str {
     let idx: i64 = -1
     for i in 0..path.len {
@@ -28,13 +40,40 @@ fn print_line(text: str) needs { std.os.Libc } {
     }
 }
 
-fn apply_single(move b: ballast.bridge.Bridge, timeout_ns: u64, command: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process } {
+fn print_inline(text: str) needs { std.os.Libc } {
+    let _ = try {
+        std.os.print(text)?
+    } catch {
+        _ => (),
+    }
+}
+
+fn answer_credential_prompt(mut b: ballast.bridge.Bridge) needs { std.sys.Stdio, std.os.Libc, std.sys.Net } {
+    print_inline("Press Enter to open the authorization page in your browser (Ctrl+C cancels): ")
+    let reader: std.io.StdinLineReader = std.io.StdinLineReader.new(std.io.Options.default())
+    let confirmed: bool = try {
+        reader.next_line()?.is_some()
+    } catch {
+        _ => false,
+    };
+    let reply: std.json.ObjectBuilder = ballast.util.obj()
+    ballast.util.add_str(mut reply, "type", "credentialConfirmation")
+    ballast.util.add(mut reply, "confirmed", ballast.util.val_bool(confirmed))
+    let _ = ballast.bridge.send(mut b, reply.finish())
+}
+
+fn apply_single(move b: ballast.bridge.Bridge, timeout_ns: u64, command: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.os.Libc, std.sys.Stdio } {
     let outcome: Result<std.json.Value, str> = loop {
         match ballast.bridge.read_message(mut b, timeout_ns) {
             .Err(e) => break .Err(e),
             .Ok(message) => {
                 let kind: str = ballast.util.get_str(message, "type") ?? ""
-                if kind == "error" {
+                if kind == "log" {
+                    let text: str = ballast.util.get_str(message, "message") ?? ""
+                    print_line(text)
+                } else if kind == "credentialPrompt" {
+                    answer_credential_prompt(mut b)
+                } else if kind == "error" {
                     let text: str = ballast.util.get_str(message, "message") ?? "command failed"
                     break .Err(text)
                 };
@@ -49,7 +88,7 @@ fn apply_single(move b: ballast.bridge.Bridge, timeout_ns: u64, command: str) ->
     outcome
 }
 
-pub fn plan_manifest(script_path: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+pub fn plan_manifest(script_path: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("plan", script_path, "", false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -64,7 +103,39 @@ pub fn plan_manifest(script_path: str) -> Result<std.json.Value, str> needs { st
     }
 }
 
-pub fn preflight(script_path: str, config_path: str) -> Result<Vec<PreflightResult>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+fn parse_preflight_report(message: std.json.Value) -> Result<PreflightReport, str> {
+    let credentials: Vec<PreflightCredentialResult> = Vec.new<PreflightCredentialResult>()
+    match ballast.util.get_opt(message, "credentials") {
+        .Some(std.json.Value.List { items }) => {
+            for i in 0..items.len() {
+                let item: std.json.Value = items[i]
+                let id: str = ballast.util.get_str(item, "id") ?? ""
+                let oauth: str = ballast.util.get_str(item, "oauth") ?? ""
+                let ok: bool = ballast.util.get_bool(item, "ok") ?? false
+                let error: Option<str> = ballast.util.get_str(item, "error")
+                credentials.push(PreflightCredentialResult { id, oauth, ok, error })
+            }
+        },
+        _ => (),
+    };
+    let resources: Vec<PreflightResult> = Vec.new<PreflightResult>()
+    match ballast.util.get_opt(message, "resources") {
+        .Some(std.json.Value.List { items }) => {
+            for i in 0..items.len() {
+                let item: std.json.Value = items[i]
+                let id: str = ballast.util.get_str(item, "id") ?? ""
+                let kind: str = ballast.util.get_str(item, "kind") ?? ""
+                let ok: bool = ballast.util.get_bool(item, "ok") ?? false
+                let error: Option<str> = ballast.util.get_str(item, "error")
+                resources.push(PreflightResult { id, kind, ok, error })
+            }
+        },
+        _ => return .Err("Script bridge returned no preflight results"),
+    };
+    .Ok(PreflightReport { credentials, resources })
+}
+
+pub fn preflight(script_path: str, config_path: str) -> Result<PreflightReport, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("preflight", script_path, config_path, false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -73,24 +144,326 @@ pub fn preflight(script_path: str, config_path: str) -> Result<Vec<PreflightResu
         .Ok(m) => m,
         .Err(e) => return .Err(e),
     };
-    let results: Vec<PreflightResult> = Vec.new<PreflightResult>()
-    match ballast.util.get_opt(message, "results") {
-        .Some(std.json.Value.List { items }) => {
-            for i in 0..items.len() {
-                let item: std.json.Value = items[i]
-                let id: str = ballast.util.get_str(item, "id") ?? ""
-                let kind: str = ballast.util.get_str(item, "kind") ?? ""
-                let ok: bool = ballast.util.get_bool(item, "ok") ?? false
-                let error: Option<str> = ballast.util.get_str(item, "error")
-                results.push(PreflightResult { id, kind, ok, error })
-            }
-        },
-        _ => return .Err("Script bridge returned no preflight results"),
-    };
-    .Ok(results)
+    parse_preflight_report(message)
 }
 
-pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+fn append_preflight_line_flags(app: u64, text: str, tone: str, bold: bool, flags: u32) needs { opentui.OpenTuiSys } {
+    let color: opentui.Rgba = ballast.tui.tone_color(tone)
+    let attrs: u32 = if bold { opentui.ATTR_BOLD } else { 0u32 }
+    opentui.split_append_line_flags(app, text, color, attrs, flags)
+}
+
+fn append_preflight_line(app: u64, text: str, tone: str, bold: bool) needs { opentui.OpenTuiSys } {
+    append_preflight_line_flags(app, text, tone, bold, 1u32)
+}
+
+fn append_preflight_blank(app: u64) needs { opentui.OpenTuiSys } {
+    append_preflight_line_flags(app, " ", "muted", false, 3u32)
+}
+
+fn pending_spinner(phase: u64) -> str {
+    match phase % 10u64 {
+        0u64 => "⠋",
+        1u64 => "⠙",
+        2u64 => "⠹",
+        3u64 => "⠸",
+        4u64 => "⠼",
+        5u64 => "⠴",
+        6u64 => "⠦",
+        7u64 => "⠧",
+        8u64 => "⠇",
+        _ => "⠏",
+    }
+}
+
+pub fn preflight_interactive(script_path: str, config_path: str) -> Result<PreflightReport, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio, std.sys.Tty, std.sys.Clock, opentui.OpenTuiSys } {
+    let b: ballast.bridge.Bridge = match ballast.bridge.spawn("preflight", script_path, config_path, true) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    };
+    let open_result: Result<std.sys.Poller, std.sys.IoError> = try {
+        .Ok(std.sys.Poll.open()?)
+    } catch {
+        e => .Err(e),
+    };
+    let poller: std.sys.Poller = match open_result {
+        .Ok(p) => p,
+        .Err(_) => {
+            ballast.bridge.close(move b)
+            return .Err("Could not create poller")
+        },
+    };
+    let bridge_token: u64 = 1u64
+    let stdin_token: u64 = 2u64
+    if !poll_watch(mut poller, b.fd, bridge_token) {
+        let _ = try { std.sys.Poll.close(mut poller)? } catch { _ => () }
+        ballast.bridge.close(move b)
+        return .Err("Could not watch script bridge")
+    };
+    let size_pair: (u64, u64) = get_terminal_size()
+    let columns: u64 = if size_pair.0 == 0u64 { 80u64 } else { size_pair.0 }
+    let rows: u64 = if size_pair.1 == 0u64 { 24u64 } else { size_pair.1 }
+    let saved: Option<std.sys.TtyMode> = enter_raw()
+    let app: u64 = opentui.split_app_new(columns.to_u32(), rows.to_u32(), 3u32)
+    if app == 0u64 {
+        match saved { .Some(mode) => leave_raw(mode), .None => () };
+        poll_unwatch(mut poller, b.fd)
+        let _ = try { std.sys.Poll.close(mut poller)? } catch { _ => () }
+        ballast.bridge.close(move b)
+        return .Err("Could not start OpenTUI preflight UI")
+    };
+    let _ = poll_watch(mut poller, 0i32, stdin_token)
+
+    ballast.tui.draw_preflight_footer(app, columns, "", "", "warn", "muted")
+    append_preflight_line(app, "Credentials", "info", true)
+
+    let active_line: str = ""
+    let active_id: str = ""
+    let active_oauth: str = ""
+    let has_active: bool = false
+    let spinner_phase: u64 = 0u64
+    let last_spin: u64 = std.sys.Clock.now()
+    let status_line: str = ""
+    let waiting_confirm: bool = false
+    let waiting_existing: bool = false
+    let dirty: bool = true
+    let finished: bool = false
+    let current_report: Option<PreflightReport> = Option.None
+    let run_error: Option<str> = Option.None
+    let shown_credentials: u64 = 0u64
+    let current_cols: u64 = columns
+    let current_rows: u64 = rows
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+
+    while !finished {
+        let waited: Result<u64, std.sys.IoError> = try {
+            .Ok(std.sys.Poll.wait(mut poller, mut events, .Some(50_000_000u64))?)
+        } catch {
+            e => .Err(e),
+        };
+        let _ = match waited {
+            .Ok(n) => n,
+            .Err(_) => {
+                run_error = Option.Some("Poll failed")
+                break
+            },
+        };
+        let alive: bool = ballast.bridge.poll_fill(mut b)
+        let messages: Vec<std.json.Value> = ballast.bridge.drain(mut b)
+        for mi in 0..messages.len() {
+            let message: std.json.Value = messages[mi]
+            let kind: str = ballast.util.get_str(message, "type") ?? ""
+                    if kind == "credentialStarted" {
+                        let id: str = ballast.util.get_str(message, "id") ?? ""
+                        let oauth: str = ballast.util.get_str(message, "oauth") ?? ""
+                        active_id = id
+                        active_oauth = oauth
+                        has_active = true
+                        active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
+                        status_line = ""
+                        waiting_confirm = false
+                        waiting_existing = false
+                        dirty = true
+                    } else if kind == "credentialPrompt" {
+                        let id: str = ballast.util.get_str(message, "id") ?? ""
+                        let oauth: str = ballast.util.get_str(message, "oauth") ?? ""
+                        active_id = id
+                        active_oauth = oauth
+                        has_active = true
+                        active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
+                        status_line = "Press Enter to open the authorization page in your browser (Ctrl+C cancels)"
+                        waiting_confirm = true
+                        waiting_existing = false
+                        dirty = true
+                    } else if kind == "credentialExisting" {
+                        let id: str = ballast.util.get_str(message, "id") ?? ""
+                        let oauth: str = ballast.util.get_str(message, "oauth") ?? ""
+                        let account: str = ballast.util.get_str(message, "account") ?? ""
+                        active_id = id
+                        active_oauth = oauth
+                        has_active = true
+                        active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
+                        status_line = "Existing ${account}: Enter use, R re-authorize, ^C cancel"
+                        waiting_existing = true
+                        waiting_confirm = false
+                        dirty = true
+                    } else if kind == "credentialFinished" {
+                        let id: str = ballast.util.get_str(message, "id") ?? ""
+                        let oauth: str = ballast.util.get_str(message, "oauth") ?? ""
+                        let ok: bool = ballast.util.get_bool(message, "ok") ?? false
+                        let error: Option<str> = ballast.util.get_str(message, "error")
+                        let text: str = if ok {
+                            "✓ ${id} (${oauth})"
+                        } else {
+                            let detail: str = match error {
+                                .Some(e) => e,
+                                .None => "failed",
+                            };
+                            "✗ ${id} (${oauth}): ${detail}"
+                        };
+                        active_line = ""
+                        active_id = ""
+                        active_oauth = ""
+                        has_active = false
+                        status_line = ""
+                        waiting_confirm = false
+                        waiting_existing = false
+                        append_preflight_line(app, text, if ok { "status" } else { "error" }, false)
+                        shown_credentials += 1u64
+                        dirty = true
+                    } else if kind == "preflight" {
+                        match parse_preflight_report(message) {
+                            .Ok(report) => {
+                                if shown_credentials == 0u64 && report.credentials.len() == 0u64 {
+                                    append_preflight_line(app, "(none)", "muted", false)
+                                };
+                                append_preflight_blank(app)
+                                append_preflight_line(app, "Resources", "info", true)
+                                let failed: bool = false
+                                for ci in 0..report.credentials.len() {
+                                    if !report.credentials[ci].ok {
+                                        failed = true
+                                    }
+                                };
+                                if report.resources.len() == 0u64 {
+                                    append_preflight_line(app, "(none)", "muted", false)
+                                };
+                                for ri in 0..report.resources.len() {
+                                    let result: PreflightResult = report.resources[ri]
+                                    let text: str = if result.ok {
+                                        "✓ ${result.id} (${result.kind})"
+                                    } else {
+                                        let detail: str = match result.error {
+                                            .Some(e) => e,
+                                            .None => "failed",
+                                        };
+                                        "✗ ${result.id} (${result.kind}): ${detail}"
+                                    };
+                                    append_preflight_line(app, text, if result.ok { "status" } else { "error" }, false)
+                                    if !result.ok {
+                                        failed = true
+                                    }
+                                };
+                                if failed {
+                                    append_preflight_line_flags(app, "preflight failed", "error", true, 3u32)
+                                } else {
+                                    append_preflight_line_flags(app, "preflight passed", "status", true, 3u32)
+                                };
+                                current_report = Option.Some(report)
+                                finished = true
+                            },
+                            .Err(err) => {
+                                run_error = Option.Some(err)
+                                finished = true
+                            },
+                        }
+                    } else if kind == "error" {
+                        let text: str = ballast.util.get_str(message, "message") ?? "preflight failed"
+                        run_error = Option.Some(text)
+                        finished = true
+                    }
+        };
+        if !alive && !finished && run_error is .None {
+            run_error = Option.Some("Script bridge closed unexpectedly")
+            finished = true
+        };
+        let now: u64 = std.sys.Clock.now()
+        if has_active {
+            if now >= last_spin + 80_000_000u64 {
+                last_spin = now
+                spinner_phase = (spinner_phase + 1u64) % 10u64
+                active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
+                dirty = true
+            }
+        } else {
+            last_spin = now
+        };
+        let _ = opentui.io_tick(app, now)
+        let key_opt: Option<opentui.Key> = opentui.next_key(app)
+        while key_opt is .Some(key) {
+            if key.action != opentui.ACTION_RELEASE {
+                let is_enter: bool = key.code == opentui.KEY_ENTER || key.code == 10u32
+                let is_reauth: bool = key.code == 114u32 || key.code == 82u32 || key.code == 110u32 || key.code == 78u32
+                let is_cancel: bool = key.code == 3u32 || key.code == opentui.KEY_ESCAPE || (key.code == 99u32 && (key.modifiers & opentui.MOD_CTRL) != 0u32)
+                if waiting_existing && is_enter {
+                    let reply: std.json.ObjectBuilder = ballast.util.obj()
+                    ballast.util.add_str(mut reply, "type", "credentialExistingChoice")
+                    ballast.util.add_str(mut reply, "choice", "existing")
+                    let _ = ballast.bridge.send(mut b, reply.finish())
+                    waiting_existing = false
+                    status_line = "Using existing authorization…"
+                    dirty = true
+                } else if waiting_existing && is_reauth {
+                    let reply: std.json.ObjectBuilder = ballast.util.obj()
+                    ballast.util.add_str(mut reply, "type", "credentialExistingChoice")
+                    ballast.util.add_str(mut reply, "choice", "reauth")
+                    let _ = ballast.bridge.send(mut b, reply.finish())
+                    waiting_existing = false
+                    status_line = "Opening authorization page in your browser…"
+                    dirty = true
+                } else if waiting_existing && is_cancel {
+                    let reply: std.json.ObjectBuilder = ballast.util.obj()
+                    ballast.util.add_str(mut reply, "type", "credentialExistingChoice")
+                    ballast.util.add_str(mut reply, "choice", "cancel")
+                    let _ = ballast.bridge.send(mut b, reply.finish())
+                    waiting_existing = false
+                    status_line = "Authorization cancelled"
+                    dirty = true
+                } else if waiting_confirm && is_enter {
+                    let reply: std.json.ObjectBuilder = ballast.util.obj()
+                    ballast.util.add_str(mut reply, "type", "credentialConfirmation")
+                    ballast.util.add(mut reply, "confirmed", ballast.util.val_bool(true))
+                    let _ = ballast.bridge.send(mut b, reply.finish())
+                    waiting_confirm = false
+                    status_line = "Waiting for authorization in your browser…"
+                    dirty = true
+                } else if waiting_confirm && is_cancel {
+                    let reply: std.json.ObjectBuilder = ballast.util.obj()
+                    ballast.util.add_str(mut reply, "type", "credentialConfirmation")
+                    ballast.util.add(mut reply, "confirmed", ballast.util.val_bool(false))
+                    let _ = ballast.bridge.send(mut b, reply.finish())
+                    waiting_confirm = false
+                    status_line = "Authorization cancelled"
+                    dirty = true
+                } else if !waiting_confirm && !waiting_existing && is_cancel {
+                    run_error = Option.Some("Credential authorization cancelled")
+                    finished = true
+                }
+            };
+            if finished {
+                break
+            };
+            key_opt = opentui.next_key(app)
+        };
+        let next_size: (u64, u64) = get_terminal_size()
+        if (next_size.0 != current_cols || next_size.1 != current_rows) && next_size.0 > 0u64 && next_size.1 > 0u64 {
+            current_cols = next_size.0
+            current_rows = next_size.1
+            let _ = opentui.resize(app, current_cols.to_u32(), current_rows.to_u32())
+            dirty = true
+        };
+        if dirty {
+            let credential_tone: str = "normal"
+            let status_tone: str = if waiting_confirm || waiting_existing { "normal" } else { "muted" }
+            ballast.tui.draw_preflight_footer(app, current_cols, active_line.clone(), status_line.clone(), credential_tone, status_tone)
+            dirty = false
+        }
+    };
+    ballast.bridge.close(move b)
+    poll_unwatch(mut poller, 0i32)
+    let _ = try { std.sys.Poll.close(mut poller)? } catch { _ => () }
+    opentui.app_close(app)
+    match saved { .Some(mode) => leave_raw(mode), .None => () };
+    match current_report {
+        .Some(report) => .Ok(report),
+        .None => match run_error {
+            .Some(e) => .Err(e),
+            .None => .Err("Preflight did not finish"),
+        },
+    }
+}
+
+pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("schema", script_path, config_path, false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -110,7 +483,7 @@ pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), 
     .Ok((schema_path, out_config_path))
 }
 
-pub fn inspect_packages(package_filter: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+pub fn inspect_packages(package_filter: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("inspect", package_filter, "", false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -147,10 +520,7 @@ fn enter_raw() -> Option<std.sys.TtyMode> needs { std.sys.Tty } {
         e => .Err(e),
     };
     let _ = std.os.into_raw(move fd)
-    match result {
-        .Ok(mode) => Option.Some(mode),
-        .Err(_) => Option.None,
-    }
+    result.ok()
 }
 
 fn leave_raw(mode: std.sys.TtyMode) needs { std.sys.Tty } {
@@ -161,15 +531,12 @@ fn leave_raw(mode: std.sys.TtyMode) needs { std.sys.Tty } {
 
 fn poll_watch(mut poll: std.sys.Poller, fd: i32, token_raw: u64) -> bool needs { std.sys.Poll } {
     let result: Result<(), std.sys.IoError> = try {
-        std.sys.Poll.register(mut poll, fd, std.sys.Token { raw: token_raw }, std.sys.interest(std.sys.READABLE))?
+        std.sys.Poll.register(mut poll, fd, std.sys.Token { raw: token_raw }, std.sys.Interest.of(.Readable))?
         .Ok(())
     } catch {
         e => .Err(e),
     };
-    match result {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
+    result.is_ok()
 }
 
 fn poll_unwatch(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll } {
@@ -181,8 +548,34 @@ enum TuiEvent {
     Failed { message: str }
 }
 
-fn handle_tui_message(mut state: ballast.tui.State, message: std.json.Value) -> TuiEvent needs { std.sys.Time } {
+fn handle_tui_message(mut state: ballast.tui.State, message: std.json.Value) -> TuiEvent needs { std.sys.Clock } {
     let kind: str = ballast.util.get_str(message, "type") ?? ""
+    if kind == "artifacts" {
+        let names: Vec<str> = Vec.new<str>()
+        let titles: Vec<Option<str>> = Vec.new<Option<str>>()
+        let urls: Vec<Option<str>> = Vec.new<Option<str>>()
+        match ballast.util.get_opt(message, "artifacts") {
+            .Some(std.json.Value.List { items }) => {
+                for i in 0..items.len() {
+                    let item: std.json.Value = items[i]
+                    names.push(ballast.util.get_str(item, "name") ?? "")
+                    titles.push(ballast.util.get_str(item, "title"))
+                    urls.push(ballast.util.get_str(item, "url"))
+                }
+            },
+            _ => (),
+        };
+        ballast.tui.declare_artifacts(mut state, names, titles, urls)
+        return .None
+    };
+    if kind == "artifactRequest" {
+        let artifact: Option<str> = ballast.util.get_str(message, "artifact")
+        let channel: str = ballast.util.get_str(message, "channel") ?? "api"
+        let procedure: str = ballast.util.get_str(message, "procedure") ?? ""
+        let payload: std.json.Value = ballast.util.get_opt(message, "payload") ?? ballast.util.val_null()
+        ballast.tui.add_artifact_request(mut state, artifact, channel, procedure, payload)
+        return .None
+    };
     if kind == "resources" {
         let ids: Vec<str> = Vec.new<str>()
         let kinds: Vec<str> = Vec.new<str>()
@@ -262,7 +655,7 @@ fn handle_tui_message(mut state: ballast.tui.State, message: std.json.Value) -> 
     };
     .None
 }
-fn run_plain(move b: ballast.bridge.Bridge) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Time, std.os.Libc } {
+fn run_plain(move b: ballast.bridge.Bridge) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Stdio } {
     let outcome: Result<(), str> = loop {
         match ballast.bridge.read_message(mut b, 3_600_000_000_000u64) {
             .Err(e) => break .Err(e),
@@ -272,6 +665,8 @@ fn run_plain(move b: ballast.bridge.Bridge) -> Result<(), str> needs { std.sys.N
                     let level: str = ballast.util.get_str(message, "level") ?? "INFO"
                     let text: str = ballast.util.get_str(message, "message") ?? ""
                     print_line("[${ballast.tui.now_text()}] ${level} (#1): ${text}")
+                } else if kind == "credentialPrompt" {
+                    answer_credential_prompt(mut b)
                 } else if kind == "done" {
                     break .Ok(())
                 } else if kind == "error" {
@@ -285,7 +680,27 @@ fn run_plain(move b: ballast.bridge.Bridge) -> Result<(), str> needs { std.sys.N
     outcome
 }
 
-fn handle_key(mut state: ballast.tui.State, key: opentui.Key, rows: u64) -> bool {
+fn open_browser(url: str) needs { std.sys.Process } {
+    let cmd: std.sys.Command = if std.os.macos() {
+        std.sys.command("open")
+    } else if std.os.windows() {
+        std.sys.command("cmd")
+    } else {
+        std.sys.command("xdg-open")
+    };
+    if std.os.windows() {
+        std.sys.arg(mut cmd, "/c");
+        std.sys.arg(mut cmd, "start");
+        std.sys.arg(mut cmd, "");
+    };
+    std.sys.arg(mut cmd, url);
+    let _ = try {
+        let out: std.sys.Output = std.sys.Process.run(cmd)?;
+        ()
+    } catch { _ => () }
+}
+
+fn handle_key(mut state: ballast.tui.State, key: opentui.Key, rows: u64) -> bool needs { std.sys.Process } {
     if key.action == opentui.ACTION_RELEASE {
         return false
     };
@@ -293,6 +708,13 @@ fn handle_key(mut state: ballast.tui.State, key: opentui.Key, rows: u64) -> bool
     let mods: u32 = key.modifiers
     if code == 113u32 || code == 81u32 || code == opentui.KEY_ESCAPE || code == 3u32 || (code == 99u32 && (mods & opentui.MOD_CTRL) != 0u32) {
         return true
+    };
+    if code == opentui.KEY_ENTER || code == 10u32 {
+        match ballast.tui.selected_artifact_url(state) {
+            .Some(url) => open_browser(url),
+            .None => (),
+        };
+        return false
     };
     if code == opentui.KEY_TAB {
         let count: u64 = ballast.tui.selectable_count(state)
@@ -327,7 +749,7 @@ fn handle_key(mut state: ballast.tui.State, key: opentui.Key, rows: u64) -> bool
     false
 }
 
-fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Clock, std.sys.Tty, opentui.OpenTuiSys } {
+fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Tty, opentui.OpenTuiSys } {
     let title: str = basename(script_path)
     let state: ballast.tui.State = ballast.tui.new_state(title)
     let saved: Option<std.sys.TtyMode> = enter_raw()
@@ -416,6 +838,27 @@ fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<()
             dirty = true
             key_opt = opentui.next_key(app)
         };
+        let mouse_opt: Option<opentui.Mouse> = opentui.next_mouse(app)
+        while mouse_opt is .Some(mouse) {
+            if mouse.action == 5u32 {
+                let side: u64 = ballast.tui.sidebar_width(current_cols)
+                if mouse.x.to_u64() > side + 1u64 {
+                    if mouse.code == 0u32 {
+                        ballast.tui.scroll_selected(mut state, 3i64)
+                    } else if mouse.code == 1u32 {
+                        ballast.tui.scroll_selected(mut state, -3i64)
+                    };
+                } else {
+                    if mouse.code == 0u32 {
+                        ballast.tui.move_selection(mut state, -1i64)
+                    } else if mouse.code == 1u32 {
+                        ballast.tui.move_selection(mut state, 1i64)
+                    };
+                };
+                dirty = true
+            };
+            mouse_opt = opentui.next_mouse(app)
+        };
         let next_size: (u64, u64) = get_terminal_size()
         if (next_size.0 != current_cols || next_size.1 != current_rows) && next_size.0 > 0u64 && next_size.1 > 0u64 {
             current_cols = next_size.0
@@ -441,7 +884,7 @@ fn run_interactive(move b: ballast.bridge.Bridge, script_path: str) -> Result<()
         .None => .Ok(()),
     }
 }
-pub fn run_command(script_path: str, config_path: str, interactive: bool) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Time, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.os.Libc, opentui.OpenTuiSys } {
+pub fn run_command(script_path: str, config_path: str, interactive: bool) -> Result<(), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.os.Libc, opentui.OpenTuiSys } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("run", script_path, config_path, interactive) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),

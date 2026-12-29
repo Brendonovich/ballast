@@ -5,6 +5,81 @@
     "$schema": {
       "type": "string"
     },
+    "credentials": {
+      "type": "object",
+      "description": "OAuth credentials keyed by user-defined id",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "oauth": {
+                "type": "string",
+                "description": "OAuth site domain or domain/subpath for this credential, e.g. \"twitch.tv\" or \"twitch.tv/bot\"",
+                "pattern": "^(https?://)?(www\\.)?twitch\\.tv(/.*)?$"
+              },
+              "serviceUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clientId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "userId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "validateUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scopes": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "oauth"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
     "main": {
       "type": "object",
       "properties": {
@@ -31,10 +106,24 @@
       "type": "object",
       "properties": {
         "clientId": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "userId": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "auth": {
           "anyOf": [
@@ -120,8 +209,6 @@
         }
       },
       "required": [
-        "clientId",
-        "userId",
         "auth"
       ],
       "additionalProperties": true

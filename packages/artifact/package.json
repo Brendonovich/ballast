@@ -1,0 +1,18 @@
+{
+  "name": "@ballast/artifact",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts",
+    "./solid": "./src/solid.ts",
+    "./wire": "./src/wire.ts"
+  },
+  "dependencies": {
+    "effect": "4.1.7",
+    "solid-js": "2.0.3",
+    "@solidjs/web": "2.0.3"
+  }
+}

@@ -1,8 +1,10 @@
 import {
   configSchemaMetadata,
+  credentialEntrySchema,
   type ConfigSchemaDocument,
   type ResourceDefinition,
 } from "./resource.ts";
+import { normalizeCredentialReference, type CredentialDefinition } from "./credential.ts";
 
 export interface PackageResourceVariant {
   /** Discriminator value for this branch, e.g. "clientCredentials". */
@@ -22,6 +24,13 @@ export interface PackageResourceField {
 
 export interface PackageResourceInfo {
   readonly kind: string;
+  readonly fields: ReadonlyArray<PackageResourceField>;
+  readonly configSchema: ConfigSchemaDocument;
+}
+
+export interface PackageCredentialInfo {
+  /** Credential domain, e.g. "twitch.tv"; subpaths are allowed at use sites. */
+  readonly domain: string;
   readonly fields: ReadonlyArray<PackageResourceField>;
   readonly configSchema: ConfigSchemaDocument;
 }
@@ -48,6 +57,7 @@ export interface PackageInfo {
   readonly name: string;
   readonly description: string;
   readonly resources: ReadonlyArray<PackageResourceInfo>;
+  readonly credentials: ReadonlyArray<PackageCredentialInfo>;
   readonly subscriptions: ReadonlyArray<PackageSubscriptionInfo>;
   readonly requests: ReadonlyArray<PackageRequestInfo>;
   /** Other script-facing exports; resources, subscriptions and requests are listed separately. */
@@ -58,6 +68,7 @@ export interface PackageDescriptor {
   readonly name: string;
   readonly description: string;
   readonly resources?: ReadonlyArray<ResourceDefinition<any, any>>;
+  readonly credentials?: ReadonlyArray<CredentialDefinition<any, any>>;
   readonly subscriptions?: ReadonlyArray<PackageSubscriptionInfo>;
   readonly requests?: ReadonlyArray<PackageRequestInfo>;
   readonly exports?: ReadonlyArray<string>;
@@ -148,11 +159,28 @@ const resourceInfo = (definition: ResourceDefinition<any, any>): PackageResource
   return { kind: definition.kind, fields: parseFields(root), configSchema };
 };
 
+const credentialInfo = (
+  definition: CredentialDefinition<any, any>,
+): PackageCredentialInfo => {
+  const schema = credentialEntrySchema(definition);
+  const configSchema: ConfigSchemaDocument = {
+    dialect: "draft-2020-12",
+    schema,
+    definitions: {},
+  };
+  return {
+    domain: normalizeCredentialReference(definition.domain) ?? definition.domain,
+    fields: parseFields(schema),
+    configSchema,
+  };
+};
+
 /** Build user-facing package metadata from a package's integration definitions. */
 export const describePackage = (descriptor: PackageDescriptor): PackageInfo => ({
   name: descriptor.name,
   description: descriptor.description,
   resources: (descriptor.resources ?? []).map(resourceInfo),
+  credentials: (descriptor.credentials ?? []).map(credentialInfo),
   subscriptions: descriptor.subscriptions ?? [],
   requests: descriptor.requests ?? [],
   exports: descriptor.exports ?? [],

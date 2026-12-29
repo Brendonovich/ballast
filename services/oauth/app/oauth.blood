@@ -1,0 +1,710 @@
+namespace oauth;
+
+// Stateless OAuth relay for Cloudflare Workers, built with Artery. The OAuth
+// state is HMAC-SHA256 signed and carries the caller's loopback callback plus
+// the caller's own state; tokens are exchanged with the provider's client
+// secret and posted straight to the localhost callback. Nothing is stored.
+
+pub struct Provider {
+    pub client_id: str,
+    pub client_secret: str,
+    pub authorization_url: str,
+    pub token_url: str,
+}
+
+pub struct Config {
+    pub state_secret: str,
+    pub public_origin: str,
+    pub twitch: Option<Provider>,
+}
+
+@derive(std.Json)
+pub struct RelayState {
+    pub provider: str,
+    pub redirect_uri: str,
+    pub state: str,
+    pub scope: str,
+}
+
+@derive(std.Json)
+struct TokenReply {
+    access_token: str,
+    expires_in: i64,
+    refresh_token: Option<str> = .None,
+    token_type: Option<str> = .None,
+    scope: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+struct ProviderError {
+    error_description: Option<str> = .None,
+    message: Option<str> = .None,
+    error: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct RefreshRequest {
+    refresh_token: str,
+}
+
+pub struct Field {
+    pub name: str,
+    pub value: str,
+}
+
+enum FormResult {
+    Ok { response: artery.Response },
+    Err { reason: str },
+}
+
+const MAX_REDIRECT_URI_LEN: u64 = 2048;
+const MAX_STATE_LEN: u64 = 512;
+
+// ---- JSON responses and decoding ---------------------------------------
+
+fn decode_json<T: std.Json>(body: [u8]) -> Option<T> {
+    try {
+        Option.Some { value: std.json.decode<T>(std.text.from_utf8_lossy(body))? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+}
+
+fn json_response(status: u16, body: str) -> artery.Response {
+    let res: artery.Response = artery.Response.json(status, body)
+    res.headers.set("cache-control", "no-store")
+    res.headers.set("pragma", "no-cache")
+    res
+}
+
+fn error_json(status: u16, code: str, description: str) -> artery.Response {
+    let o = std.json.object()
+    std.json.ObjectBuilder.push(mut o, "error", std.json.Value.Str { value: code.clone() })
+    std.json.ObjectBuilder.push(
+        mut o,
+        "error_description",
+        std.json.Value.Str { value: description.clone() },
+    )
+    json_response(status, std.json.Value.encode(o.finish()))
+}
+
+// ---- HTML helpers -------------------------------------------------------
+
+fn html_escape(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len + 16u64)
+    for i: u64 in 0..s.len {
+        let b: u8 = s.byte(i)
+        if b == 38u8 { out.push_str("&amp;") }
+        else if b == 60u8 { out.push_str("&lt;") }
+        else if b == 62u8 { out.push_str("&gt;") }
+        else if b == 34u8 { out.push_str("&quot;") }
+        else if b == 39u8 { out.push_str("&#39;") }
+        else { out.push_byte(b) }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+fn html_body(status: u16, html: str) -> artery.Response {
+    let headers: artery.Headers = artery.Headers.new()
+    headers.add("content-type", "text/html; charset=utf-8")
+    headers.add("cache-control", "no-store")
+    headers.add("pragma", "no-cache")
+    headers.add("referrer-policy", "no-referrer")
+    let body: std.bytes.Bytes = std.bytes.Bytes.new()
+    body.push_str(html)
+    artery.Response { status, headers, body }
+}
+
+fn simple_page(title: str, message: str) -> str {
+    let out: str = "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>"
+    out.push(html_escape(title))
+    out.push("</title><style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1.5rem;line-height:1.6;color:#222}</style></head><body><h1>")
+    out.push(html_escape(title))
+    out.push("</h1><p>")
+    out.push(html_escape(message))
+    out.push("</p></body></html>")
+    out
+}
+
+fn simple_html_response(status: u16, title: str, message: str) -> artery.Response {
+    html_body(status, simple_page(title, message))
+}
+
+fn local_form_html(redirect_uri: str, fields: Vec<Field>) -> str {
+    let out: str = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Returning to Ballast</title><style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1.5rem;line-height:1.6;color:#222}button{font:inherit;padding:.5rem 1rem;cursor:pointer}</style></head><body><p>Returning to Ballast...</p><form method=\"post\" action=\""
+    out.push(html_escape(redirect_uri))
+    out.push("\">")
+    for i: u64 in 0..fields.len() {
+        out.push("<input type=\"hidden\" name=\"")
+        out.push(html_escape(fields[i].name))
+        out.push("\" value=\"")
+        out.push(html_escape(fields[i].value))
+        out.push("\">")
+    }
+    out.push("<noscript><button type=\"submit\">Continue</button></noscript></form><script>document.forms[0].submit()</script></body></html>")
+    out
+}
+
+fn local_form_response(redirect_uri: str, fields: Vec<Field>) -> artery.Response {
+    html_body(200, local_form_html(redirect_uri, fields))
+}
+
+fn redirect_response(location: str) -> artery.Response {
+    let headers: artery.Headers = artery.Headers.new()
+    headers.add("location", location)
+    headers.add("cache-control", "no-store")
+    headers.add("pragma", "no-cache")
+    headers.add("referrer-policy", "no-referrer")
+    artery.Response { status: 302, headers, body: std.bytes.Bytes.new() }
+}
+
+// ---- crypto: HMAC-SHA256 and signed state --------------------------------
+
+fn hmac_sha256(key: [u8], message: [u8]) -> [u8; 32] {
+    let k: std.bytes.Bytes = std.bytes.Bytes.new()
+    if key.len > 64u64 {
+        let hashed: [u8; 32] = std.crypto.sha256(key)
+        for i: u64 in 0..32u64 { k.push_byte(hashed[i]) }
+    } else {
+        for i: u64 in 0..key.len { k.push_byte(key[i]) }
+    }
+    for _ in 0..(64u64 - k.len()) { k.push_byte(0u8) }
+    let inner: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i: u64 in 0..64u64 { inner.push_byte(k.view_of()[i] ^ 54u8) }
+    inner.push_bytes(message)
+    let inner_hash: [u8; 32] = std.crypto.sha256(inner.view_of())
+    let outer: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i: u64 in 0..64u64 { outer.push_byte(k.view_of()[i] ^ 92u8) }
+    for i: u64 in 0..32u64 { outer.push_byte(inner_hash[i]) }
+    std.crypto.sha256(outer.view_of())
+}
+
+fn base64url_encode(bytes: [u8]) -> str {
+    let out: str = ""
+    std.enc.push_base64(mut out, bytes, bytes.len, std.enc.Base64.UrlNoPad)
+    out
+}
+
+fn base64url_decode(text: str) -> Option<Vec<u8>> {
+    if text.len == 0u64 { return Option.None }
+    let input: Vec<u8> = std.bytes.of_str(text)
+    try {
+        Option.Some { value: std.enc.base64_decode_vec(input.view_of(), std.enc.Base64.UrlNoPad)? }
+    } catch {
+        std.Malformed { .. } => Option.None,
+    }
+}
+
+fn sign_state(secret: str, state: RelayState) -> str {
+    let payload: Vec<u8> = std.bytes.of_str(std.json.encode(state))
+    let body: str = base64url_encode(payload.view_of())
+    let key: Vec<u8> = std.bytes.of_str(secret)
+    let body_bytes: Vec<u8> = std.bytes.of_str(body)
+    let sig: [u8; 32] = hmac_sha256(key.view_of(), body_bytes.view_of())
+    let sig_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i: u64 in 0..32u64 { sig_bytes.push_byte(sig[i]) }
+    let out: str = body
+    out.push(".")
+    out.push(base64url_encode(sig_bytes.view_of()))
+    out
+}
+
+fn verify_state(secret: str, signed: str) -> Option<RelayState> {
+    let dot: u64 = try { signed.find(".")? } catch { std.NotFound { .. } => return Option.None }
+    if dot == 0u64 || dot + 1u64 >= signed.len { return Option.None }
+    let body: str = signed[0u64..dot].clone()
+    let sig_text: str = signed[dot + 1u64..signed.len].clone()
+    let sig: Option<Vec<u8>> = base64url_decode(sig_text)
+    match sig {
+        Option.None => return Option.None,
+        Option.Some { value: sig_bytes } => {
+            let key: Vec<u8> = std.bytes.of_str(secret)
+            let body_bytes: Vec<u8> = std.bytes.of_str(body)
+            let expected: [u8; 32] = hmac_sha256(key.view_of(), body_bytes.view_of())
+            let expected_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+            for i: u64 in 0..32u64 { expected_bytes.push_byte(expected[i]) }
+            if !std.crypto.ct_eq(sig_bytes.view_of(), expected_bytes.view_of()) { return Option.None }
+        },
+    }
+    let bytes: Option<Vec<u8>> = base64url_decode(body)
+    match bytes {
+        Option.None => Option.None,
+        Option.Some { value: decoded } => {
+            let text: str = try {
+                std.bytes.to_str(decoded.view_of())?
+            } catch { std.Malformed { .. } => return Option.None }
+            try {
+                Option.Some { value: std.json.decode<RelayState>(text)? }
+            } catch { std.json.Bad { .. } => Option.None }
+        },
+    }
+}
+
+// ---- request helpers ----------------------------------------------------
+
+fn request_origin(config: Config, req: artery.Request) -> str {
+    if config.public_origin.len > 0u64 { return config.public_origin.clone() }
+    let u: str = req.url
+    let scheme_end: u64 = u.find("://") ?? 0u64
+    if scheme_end == 0u64 { return "http://localhost".clone() }
+    let start: u64 = scheme_end + 3u64
+    let end: u64 = u.find_from("/", start) ?? u.len
+    if end <= start { return "http://localhost".clone() }
+    u[0u64..end].clone()
+}
+
+fn callback_uri_for(origin: str, provider: str) -> str {
+    let out: str = origin.clone()
+    out.push("/oauth/")
+    out.push(artery.url_encode(provider))
+    out.push("/callback")
+    out
+}
+
+fn valid_scope(scope: str) -> bool {
+    if scope.len == 0u64 || scope.len > 64u64 { return false }
+    for i: u64 in 0..scope.len {
+        let b: u8 = scope.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == 58u8 || b == 46u8 || b == 95u8 || b == 45u8) {
+            return false
+        }
+    }
+    true
+}
+
+fn parse_scope_list(raw: Option<str>) -> Option<Vec<str>> {
+    let out: Vec<str> = Vec.new<str>()
+    match raw {
+        Option.Some { value: text } => {
+            let parts: Vec<str> = std.text.split_whitespace(text)
+            for i: u64 in 0..parts.len() {
+                let scope: str = parts[i]
+                if !valid_scope(scope) { return Option.None }
+                if !out.contains(scope) { out.push(scope.clone()) }
+            }
+            if out.len() > 64u64 { return Option.None }
+        },
+        Option.None => (),
+    }
+    Option.Some { value: out }
+}
+
+fn join_scopes(scopes: Vec<str>) -> str {
+    std.text.join(scopes, " ")
+}
+
+fn parse_loopback_redirect(raw: str) -> Option<str> {
+    if raw.len == 0u64 || raw.len > MAX_REDIRECT_URI_LEN { return Option.None }
+    let url: std.url.Url = try {
+        std.url.parse(raw)?
+    } catch {
+        std.Malformed { .. } => return Option.None,
+    }
+    if url.scheme != "http" { return Option.None }
+    let host: str = url.host
+    if !(host == "localhost" || host == "127.0.0.1" || host == "[::1]") { return Option.None }
+    let port_ok: bool = match url.port {
+        Option.Some { value: port } => port > 0u16,
+        Option.None => false,
+    }
+    if !port_ok || url.userinfo.len > 0u64 { return Option.None }
+    match url.fragment {
+        Option.Some { .. } => return Option.None,
+        Option.None => (),
+    }
+    Option.Some { value: raw.clone() }
+}
+
+fn provider_error_message(body: Option<ProviderError>, fallback: str) -> str {
+    match body {
+        Option.Some { value } => {
+            match value.error_description {
+                Option.Some { value: text } => if text.len > 0u64 { return text.clone() },
+                Option.None => (),
+            }
+            match value.message {
+                Option.Some { value: text } => if text.len > 0u64 { return text.clone() },
+                Option.None => (),
+            }
+            match value.error {
+                Option.Some { value: text } => if text.len > 0u64 { return text.clone() },
+                Option.None => (),
+            }
+            fallback.clone()
+        },
+        Option.None => fallback.clone(),
+    }
+}
+
+fn append_query(mut target: str, key: str, value: str) {
+    let has_query: bool = try {
+        let _ = target.find("?")?
+        true
+    } catch { std.NotFound { .. } => false }
+    if has_query { target.push("&") } else { target.push("?") }
+    target.push(key)
+    target.push("=")
+    std.url.encode_component(mut target, value)
+}
+
+// ---- provider HTTP ------------------------------------------------------
+
+fn post_form(url: str, form: str) -> FormResult needs { artery.Fetch } {
+    let headers: artery.Headers = artery.Headers.new()
+    headers.add("accept", "application/json")
+    headers.add("content-type", "application/x-www-form-urlencoded")
+    let req: artery.Request = artery.Request {
+        method: "POST",
+        url: url.clone(),
+        headers,
+        body: std.bytes.of_str(form),
+    }
+    let response: Option<artery.Response> = try {
+        Option.Some { value: artery.Fetch.send(req)? }
+    } catch {
+        artery.BindingError { .. } => Option.None,
+    }
+    match response {
+        Option.Some { value } => FormResult.Ok { response: value },
+        Option.None => FormResult.Err { reason: "Could not reach the OAuth provider".clone() },
+    }
+}
+
+// ---- config and route helpers -------------------------------------------
+
+fn env_or(name: str, fallback: str) -> str needs { artery.Vars } {
+    match artery.Vars.get(name) {
+        Option.Some { value } => value,
+        Option.None => fallback.clone(),
+    }
+}
+
+fn load_config() -> Config needs { artery.Vars } {
+    let secret: str = env_or("OAUTH_STATE_SECRET", "")
+    let public_origin: str = env_or("PUBLIC_ORIGIN", "")
+    let client_id: str = env_or("TWITCH_CLIENT_ID", "")
+    let client_secret: str = env_or("TWITCH_CLIENT_SECRET", "")
+    let twitch: Option<Provider> = if client_id.len > 0u64 && client_secret.len > 0u64 {
+        Option.Some {
+            value: Provider {
+                client_id,
+                client_secret,
+                authorization_url: env_or("TWITCH_AUTHORIZATION_URL", "https://id.twitch.tv/oauth2/authorize"),
+                token_url: env_or("TWITCH_TOKEN_URL", "https://id.twitch.tv/oauth2/token"),
+            },
+        }
+    } else {
+        Option.None
+    }
+    Config {
+        state_secret: secret,
+        public_origin,
+        twitch,
+    }
+}
+
+fn twitch_provider(config: Config, name: str) -> Option<Provider> {
+    if name != "twitch" { return Option.None }
+    match config.twitch {
+        Option.Some { value } => Option.Some { value: value.clone() },
+        Option.None => Option.None,
+    }
+}
+
+fn health_answer(config: Config) -> artery.Response {
+    let providers: str = match config.twitch {
+        Option.Some { .. } => "[\"twitch\"]",
+        Option.None => "[]",
+    }
+    let res: artery.Response = artery.Response.json(200, "{\"ok\":true,\"providers\":${providers}}")
+    res.headers.set("cache-control", "no-store")
+    res
+}
+
+fn authorize_answer(config: Config, provider_name: str, req: artery.Request) -> artery.Response {
+    let provider: Provider = match twitch_provider(config, provider_name) {
+        Option.Some { value } => value,
+        Option.None => return simple_html_response(404, "Unknown provider", "This OAuth provider is not configured."),
+    }
+    if config.state_secret.len == 0u64 {
+        return error_json(500, "internal_error", "OAUTH_STATE_SECRET is not configured")
+    }
+    let redirect_uri: str = match req.query("redirect_uri") {
+        Option.Some { value } => match parse_loopback_redirect(value) {
+            Option.Some { value: ok } => ok,
+            Option.None => return simple_html_response(400, "Invalid redirect", "Only http loopback redirect URIs on localhost, 127.0.0.1 or [::1] are allowed."),
+        },
+        Option.None => return simple_html_response(400, "Invalid redirect", "Only http loopback redirect URIs on localhost, 127.0.0.1 or [::1] are allowed."),
+    }
+    let state_value: str = match req.query("state") {
+        Option.Some { value } => if value.len == 0u64 || value.len > MAX_STATE_LEN {
+            return simple_html_response(400, "Invalid state", "The authorization state is missing or too long.")
+        } else { value },
+        Option.None => return simple_html_response(400, "Invalid state", "The authorization state is missing or too long."),
+    }
+    let scopes: Vec<str> = match parse_scope_list(req.query("scope")) {
+        Option.Some { value } => value,
+        Option.None => return simple_html_response(400, "Invalid scope", "The requested OAuth scopes are not valid."),
+    }
+    let scope_text: str = join_scopes(scopes)
+    let signed: str = sign_state(
+        config.state_secret,
+        RelayState {
+            provider: provider_name.clone(),
+            redirect_uri: redirect_uri.clone(),
+            state: state_value,
+            scope: scope_text.clone(),
+        },
+    )
+    let origin: str = request_origin(config, req)
+    let callback_uri: str = callback_uri_for(origin, provider_name)
+    let upstream: str = provider.authorization_url.clone()
+    append_query(mut upstream, "client_id", provider.client_id)
+    append_query(mut upstream, "redirect_uri", callback_uri)
+    append_query(mut upstream, "response_type", "code")
+    if scope_text.len > 0u64 { append_query(mut upstream, "scope", scope_text) }
+    append_query(mut upstream, "state", signed)
+    let force_verify: bool = match req.query("force_verify") {
+        Option.Some { value } => value == "true",
+        Option.None => false,
+    }
+    if force_verify { append_query(mut upstream, "force_verify", "true") }
+    redirect_response(upstream)
+}
+
+fn callback_answer(config: Config, provider_name: str, req: artery.Request) -> artery.Response needs { artery.Fetch } {
+    let provider: Provider = match twitch_provider(config, provider_name) {
+        Option.Some { value } => value,
+        Option.None => return simple_html_response(404, "Unknown provider", "This OAuth provider is not configured."),
+    }
+    if config.state_secret.len == 0u64 {
+        return error_json(500, "internal_error", "OAUTH_STATE_SECRET is not configured")
+    }
+    let signed: str = match req.query("state") {
+        Option.Some { value } => value,
+        Option.None => return simple_html_response(400, "Authorization expired", "This authorization link is invalid or was already used. Start again from Ballast."),
+    }
+    let state: RelayState = match verify_state(config.state_secret, signed) {
+        Option.Some { value } => if value.provider == provider_name {
+            value
+        } else {
+            return simple_html_response(400, "Authorization expired", "This authorization link is invalid or was already used. Start again from Ballast.")
+        },
+        Option.None => return simple_html_response(400, "Authorization expired", "This authorization link is invalid or was already used. Start again from Ballast."),
+    }
+    match req.query("error") {
+        Option.Some { value: error } => if error.len > 0u64 {
+            let fields: Vec<Field> = [
+                Field { name: "state", value: state.state.clone() },
+                Field { name: "error", value: error },
+                Field {
+                    name: "error_description",
+                    value: match req.query("error_description") {
+                        Option.Some { value: text } => text,
+                        Option.None => "".clone(),
+                    },
+                },
+            ]
+            return local_form_response(state.redirect_uri, fields)
+        },
+        Option.None => (),
+    }
+    let auth_code: str = match req.query("code") {
+        Option.Some { value } => if value.len > 0u64 {
+            value
+        } else {
+            return local_form_response(
+                state.redirect_uri,
+                [
+                    Field { name: "state", value: state.state.clone() },
+                    Field { name: "error", value: "invalid_callback".clone() },
+                    Field { name: "error_description", value: "The authorization callback did not include a code".clone() },
+                ],
+            )
+        },
+        Option.None => return local_form_response(
+            state.redirect_uri,
+            [
+                Field { name: "state", value: state.state.clone() },
+                Field { name: "error", value: "invalid_callback".clone() },
+                Field { name: "error_description", value: "The authorization callback did not include a code".clone() },
+            ],
+        ),
+    }
+    let callback_uri: str = callback_uri_for(request_origin(config, req), provider_name)
+    let form: str = ""
+    std.url.push_query(mut form, "client_id", provider.client_id)
+    form.push("&")
+    std.url.push_query(mut form, "client_secret", provider.client_secret)
+    form.push("&")
+    std.url.push_query(mut form, "code", auth_code)
+    form.push("&")
+    std.url.push_query(mut form, "grant_type", "authorization_code")
+    form.push("&")
+    std.url.push_query(mut form, "redirect_uri", callback_uri)
+    let reply: artery.Response = match post_form(provider.token_url, form) {
+        FormResult.Ok { response } => response,
+        FormResult.Err { reason } => return local_form_response(
+            state.redirect_uri,
+            [
+                Field { name: "state", value: state.state.clone() },
+                Field { name: "error", value: "token_exchange_failed".clone() },
+                Field { name: "error_description", value: "${reason}".clone() },
+            ],
+        ),
+    }
+    let body_ok: bool = reply.status >= 200u16 && reply.status < 300u16
+    let token_reply: Option<TokenReply> = if body_ok { decode_json<TokenReply>(reply.body.view_of()) } else { Option.None }
+    let token_valid: bool = match token_reply {
+        Option.Some { value: tr } => tr.access_token.len > 0u64 && tr.expires_in > 0i64,
+        Option.None => false,
+    }
+    if !body_ok || !token_valid {
+        let fallback: str = "The OAuth provider rejected the authorization code (${reply.status})"
+        let err_body: Option<ProviderError> = decode_json<ProviderError>(reply.body.view_of())
+        let msg: str = provider_error_message(err_body, fallback)
+        return local_form_response(
+            state.redirect_uri,
+            [
+                Field { name: "state", value: state.state.clone() },
+                Field { name: "error", value: "token_exchange_failed".clone() },
+                Field { name: "error_description", value: msg },
+            ],
+        )
+    }
+    let tr: TokenReply = match token_reply { Option.Some { value } => value, Option.None => TokenReply { access_token: "".clone(), expires_in: 0i64 } }
+    let scope_text: str = match tr.scope {
+        Option.Some { value: scopes } => join_scopes(scopes),
+        Option.None => state.scope.clone(),
+    }
+    let exp_text: str = ""
+    exp_text.push_i64(tr.expires_in)
+    let fields: Vec<Field> = [
+        Field { name: "state", value: state.state.clone() },
+        Field { name: "access_token", value: tr.access_token.clone() },
+        Field { name: "expires_in", value: exp_text },
+        Field { name: "scope", value: scope_text },
+    ]
+    match tr.refresh_token {
+        Option.Some { value: refresh } => if refresh.len > 0u64 {
+            fields.push(Field { name: "refresh_token", value: refresh.clone() })
+        },
+        Option.None => (),
+    }
+    match tr.token_type {
+        Option.Some { value: token_type } => if token_type.len > 0u64 {
+            fields.push(Field { name: "token_type", value: token_type.clone() })
+        },
+        Option.None => (),
+    }
+    local_form_response(state.redirect_uri, fields)
+}
+
+fn refresh_answer(config: Config, provider_name: str, req: artery.Request) -> artery.Response needs { artery.Fetch } {
+    let provider: Provider = match twitch_provider(config, provider_name) {
+        Option.Some { value } => value,
+        Option.None => return error_json(404, "unknown_provider", "Unknown provider"),
+    }
+    let body_string: str = req.text().trim()
+    let refresh_token: Option<str> = if body_string.starts_with("{") {
+        match decode_json<RefreshRequest>(req.body.view_of()) {
+            Option.Some { value } => Option.Some { value: value.refresh_token },
+            Option.None => Option.None,
+        }
+    } else {
+        artery.form_param(body_string, "refresh_token")
+    }
+    let token: str = match refresh_token {
+        Option.Some { value } => if value.len == 0u64 {
+            return error_json(400, "invalid_request", "refresh_token is required")
+        } else { value },
+        Option.None => return error_json(400, "invalid_request", "refresh_token is required"),
+    }
+    let form: str = ""
+    std.url.push_query(mut form, "client_id", provider.client_id)
+    form.push("&")
+    std.url.push_query(mut form, "client_secret", provider.client_secret)
+    form.push("&")
+    std.url.push_query(mut form, "grant_type", "refresh_token")
+    form.push("&")
+    std.url.push_query(mut form, "refresh_token", token)
+    let reply: artery.Response = match post_form(provider.token_url, form) {
+        FormResult.Ok { response } => response,
+        FormResult.Err { reason } => return error_json(502, "token_refresh_failed", "${reason}"),
+    }
+    let body_ok: bool = reply.status >= 200u16 && reply.status < 300u16
+    let reply_json: Option<TokenReply> = if body_ok { decode_json<TokenReply>(reply.body.view_of()) } else { Option.None }
+    let reply_valid: bool = match reply_json {
+        Option.Some { value: tr } => tr.access_token.len > 0u64 && tr.expires_in > 0i64,
+        Option.None => false,
+    }
+    if !body_ok || !reply_valid {
+        let fallback: str = "The OAuth provider rejected the refresh token (${reply.status})"
+        let err_body: Option<ProviderError> = decode_json<ProviderError>(reply.body.view_of())
+        let msg: str = provider_error_message(err_body, fallback)
+        let status: u16 = if reply.status >= 200u16 && reply.status < 300u16 { 502u16 } else { 400u16 }
+        return error_json(status, "token_refresh_failed", msg)
+    }
+    let tr: TokenReply = match reply_json { Option.Some { value } => value, Option.None => TokenReply { access_token: "".clone(), expires_in: 0i64 } }
+    let o = std.json.object()
+    std.json.ObjectBuilder.push(mut o, "access_token", std.json.Value.Str { value: tr.access_token.clone() })
+    match tr.refresh_token {
+        Option.Some { value: refresh } => if refresh.len > 0u64 {
+            std.json.ObjectBuilder.push(mut o, "refresh_token", std.json.Value.Str { value: refresh.clone() })
+        },
+        Option.None => (),
+    }
+    std.json.ObjectBuilder.push(mut o, "expires_in", std.json.Value.from_i64(tr.expires_in))
+    let scope_text: str = match tr.scope {
+        Option.Some { value: scopes } => join_scopes(scopes),
+        Option.None => "".clone(),
+    }
+    std.json.ObjectBuilder.push(mut o, "scope", std.json.Value.Str { value: scope_text })
+    match tr.token_type {
+        Option.Some { value: token_type } => std.json.ObjectBuilder.push(mut o, "token_type", std.json.Value.Str { value: token_type.clone() }),
+        Option.None => (),
+    }
+    json_response(200, std.json.Value.encode(o.finish()))
+}
+
+// ---- routes -------------------------------------------------------------
+
+@derive(artery.Routes)
+pub service oauth.App {
+    @artery.get("/")
+    fn health() -> artery.Response
+
+    @artery.get("/health")
+    fn health_alias() -> artery.Response
+
+    @artery.get("/oauth/{provider}/authorize")
+    fn authorize(provider: str, req: artery.Request) -> artery.Response
+
+    @artery.get("/oauth/{provider}/callback")
+    fn callback(provider: str, req: artery.Request) -> artery.Response
+
+    @artery.post("/oauth/{provider}/refresh")
+    fn refresh(provider: str, req: artery.Request) -> artery.Response
+}
+
+pub layer oauth.App.Live: oauth.App needs { artery.Vars, artery.Fetch } {
+    fn health() -> artery.Response {
+        health_answer(load_config())
+    }
+
+    fn health_alias() -> artery.Response {
+        health_answer(load_config())
+    }
+
+    fn authorize(provider: str, req: artery.Request) -> artery.Response {
+        authorize_answer(load_config(), provider.clone(), req)
+    }
+
+    fn callback(provider: str, req: artery.Request) -> artery.Response {
+        callback_answer(load_config(), provider.clone(), req)
+    }
+
+    fn refresh(provider: str, req: artery.Request) -> artery.Response {
+        refresh_answer(load_config(), provider.clone(), req)
+    }
+}

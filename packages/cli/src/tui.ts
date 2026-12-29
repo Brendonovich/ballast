@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   Cause,
   Effect,
@@ -11,6 +12,7 @@ import {
   Terminal,
 } from "effect";
 import {
+  artifactPaneKey,
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
   errorMessage,
@@ -18,9 +20,12 @@ import {
   stdoutPaneKey,
   subscriptionPaneKey,
   runScript,
+  type ArtifactDeclarationInfo,
+  type ArtifactRequestInfo,
   type ResourceDefinition,
   type ResourceStatus,
   type RunObserver,
+  type RunScriptOptions,
   type SubscriptionStatus,
 } from "@ballast/core";
 
@@ -32,6 +37,14 @@ export interface TuiEntry {
   readonly tag: string;
   readonly tone: EntryTone;
   readonly text: string;
+}
+
+export interface TuiArtifactPane {
+  readonly name: string;
+  title: string | undefined;
+  description: string | undefined;
+  url: string | undefined;
+  readonly entries: TuiEntry[];
 }
 
 export interface TuiResourcePane {
@@ -53,6 +66,7 @@ export interface TuiSubscriptionPane {
 
 export interface TuiState {
   readonly title: string;
+  readonly artifacts: TuiArtifactPane[];
   readonly stdout: TuiEntry[];
   readonly resources: TuiResourcePane[];
   readonly subscriptions: TuiSubscriptionPane[];
@@ -129,6 +143,7 @@ export class TuiModel {
   constructor(title: string) {
     this.state = {
       title,
+      artifacts: [],
       stdout: [],
       resources: [],
       subscriptions: [],
@@ -147,12 +162,58 @@ export class TuiModel {
     for (const listener of this.listeners) listener();
   }
 
+  private findArtifact(name: string): TuiArtifactPane | undefined {
+    return this.state.artifacts.find((artifact) => artifact.name === name);
+  }
+
   private findResource(id: string): TuiResourcePane | undefined {
     return this.state.resources.find((resource) => resource.id === id);
   }
 
   private findSubscription(id: string): TuiSubscriptionPane | undefined {
     return this.state.subscriptions.find((subscription) => subscription.id === id);
+  }
+
+  declareArtifacts(artifacts: ReadonlyArray<ArtifactDeclarationInfo>): void {
+    for (const info of artifacts) {
+      let pane = this.findArtifact(info.name);
+      if (pane === undefined) {
+        pane = {
+          name: info.name,
+          title: info.title,
+          description: info.description,
+          url: info.url,
+          entries: [],
+        };
+        this.state.artifacts.push(pane);
+      } else {
+        pane.title = info.title;
+        pane.description = info.description;
+        pane.url = info.url;
+      }
+    }
+    this.notify();
+  }
+
+  addArtifactRequest(request: ArtifactRequestInfo): void {
+    const pane =
+      request.artifact === undefined
+        ? this.state.artifacts.length === 1
+          ? this.state.artifacts[0]
+          : undefined
+        : this.findArtifact(request.artifact);
+    if (pane === undefined) return;
+    const payload =
+      request.payload === undefined || request.payload === null
+        ? ""
+        : " " + JSON.stringify(request.payload);
+    pushEntry(pane.entries, {
+      time: nowClock(),
+      tag: "API",
+      tone: "info",
+      text: `${request.procedure}${payload}`,
+    });
+    this.notify();
   }
 
   declareResources(resources: ReadonlyArray<{ readonly id: string; readonly kind: string }>): void {
@@ -325,6 +386,7 @@ export class TuiModel {
   selectableKeys(): string[] {
     return [
       stdoutPaneKey,
+      ...this.state.artifacts.map((artifact) => artifactPaneKey(artifact.name)),
       ...this.state.resources.map((resource) => resourcePaneKey(resource.id)),
       ...this.state.subscriptions.map((subscription) => subscriptionPaneKey(subscription.id)),
     ];
@@ -359,6 +421,8 @@ export class TuiModel {
 }
 
 export const makeTuiObserver = (model: TuiModel): RunObserver => ({
+  artifactsDeclared: (artifacts) => model.declareArtifacts(artifacts),
+  artifactRequest: (request) => model.addArtifactRequest(request),
   resourcesDeclared: (resources) => model.declareResources(resources),
   subscriptionsDeclared: (subscriptions) => model.declareSubscriptions(subscriptions),
   resourceChanged: (id, status, error) => {
@@ -387,7 +451,31 @@ const logTone = (level: string): EntryTone => {
   }
 };
 
-export const makeTuiLogger = (model: TuiModel): Logger.Logger<unknown, void> =>
+export interface TuiLogHook {
+  readonly level: "debug" | "info" | "warning" | "error";
+  readonly message: string;
+  readonly unitName?: string;
+}
+
+const hookLevel = (level: string): TuiLogHook["level"] => {
+  switch (level) {
+    case "DEBUG":
+      return "debug";
+    case "WARN":
+    case "WARNING":
+      return "warning";
+    case "ERROR":
+    case "FATAL":
+      return "error";
+    default:
+      return "info";
+  }
+};
+
+export const makeTuiLogger = (
+  model: TuiModel,
+  onLog?: (line: TuiLogHook) => void,
+): Logger.Logger<unknown, void> =>
   Logger.make<unknown, void>((options) => {
     const annotations = options.fiber.getRef(References.CurrentLogAnnotations);
     const resource = annotations[ballastResourceAnnotation];
@@ -408,6 +496,15 @@ export const makeTuiLogger = (model: TuiModel): Logger.Logger<unknown, void> =>
       const cause = Cause.pretty(options.cause);
       text = text.length > 0 ? text + "\n" + cause : cause;
     }
+    onLog?.({
+      level: hookLevel(level),
+      message: text,
+      ...(typeof resource === "string"
+        ? { unitName: resource }
+        : typeof subscription === "string"
+          ? { unitName: subscription }
+          : {}),
+    });
     model.addLog(paneKey, {
       time: formatClock(options.date),
       tag: level,
@@ -436,9 +533,14 @@ const charWidth = (codePoint: number): number => {
   return 1;
 };
 
+const stripTerminalEscapes = (text: string): string =>
+  text
+    .replace(/\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/g, "") // oxlint-disable-line no-control-regex -- stripping terminal escape sequences
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ""); // oxlint-disable-line no-control-regex -- stripping terminal escape sequences
+
 export const displayWidth = (text: string): number => {
   let width = 0;
-  for (const char of text) {
+  for (const char of stripTerminalEscapes(text)) {
     const codePoint = char.codePointAt(0);
     if (codePoint !== undefined) width += charWidth(codePoint);
   }
@@ -564,6 +666,28 @@ const buildSidebar = (state: TuiState): SidebarLine[] => {
     key: stdoutPaneKey,
   });
 
+  lines.push({ text: "ARTIFACTS", dim: true });
+  if (state.artifacts.length === 0) {
+    lines.push({ text: "  (none)", dim: true });
+  } else {
+    for (const artifact of state.artifacts) {
+      const key = artifactPaneKey(artifact.name);
+      const label =
+        artifact.title === undefined || artifact.title === artifact.name
+          ? artifact.name
+          : `${artifact.title} (${artifact.name})`;
+      const count = outputCount(artifact.entries);
+      lines.push({
+        text:
+          (state.selectedKey === key ? "▸ " : "  ") +
+          "● " +
+          label +
+          (count > 0 ? ` (${count})` : ""),
+        key,
+      });
+    }
+  }
+
   lines.push({ text: "RESOURCES", dim: true });
   if (state.resources.length === 0) {
     lines.push({ text: "  (none)", dim: true });
@@ -610,10 +734,29 @@ interface RightPane {
   readonly headerTone: EntryTone;
   readonly entries: ReadonlyArray<TuiEntry>;
   readonly empty: string;
+  readonly link?: string;
 }
 
 const selectedRightPane = (state: TuiState): RightPane => {
   const selected = state.selectedKey;
+  if (selected.startsWith("artifact:")) {
+    const name = selected.slice("artifact:".length);
+    const artifact = state.artifacts.find((item) => item.name === name);
+    if (artifact === undefined) {
+      return { header: name, headerTone: "muted", entries: [], empty: "(artifact not found)" };
+    }
+    const label =
+      artifact.title === undefined || artifact.title === artifact.name
+        ? artifact.name
+        : `${artifact.title} (${artifact.name})`;
+    return {
+      header: `${label} · artifact`,
+      headerTone: "status",
+      entries: artifact.entries,
+      empty: "(no URL)",
+      ...(artifact.url === undefined ? {} : { link: artifact.url }),
+    };
+  }
   if (selected === stdoutPaneKey) {
     const count = outputCount(state.stdout);
     return {
@@ -702,6 +845,16 @@ const headerColor = (tone: EntryTone): string | undefined => {
   }
 };
 
+const sidebarWidthFor = (columns: number): number => {
+  const desiredSidebar =
+    columns >= 60
+      ? Math.max(22, Math.min(34, Math.floor(columns * 0.3)))
+      : columns >= 36
+        ? Math.max(14, Math.floor(columns * 0.38))
+        : Math.max(8, Math.floor(columns / 2) - 1);
+  return Math.max(1, Math.min(Math.max(1, columns - 4), desiredSidebar));
+};
+
 export const renderTui = (
   state: TuiState,
   size: TuiSize,
@@ -711,13 +864,7 @@ export const renderTui = (
   const columns = size.columns > 0 ? size.columns : 80;
   const rows = size.rows > 0 ? size.rows : 24;
   const bodyRows = Math.max(1, rows - 2);
-  const desiredSidebar =
-    columns >= 60
-      ? Math.max(22, Math.min(34, Math.floor(columns * 0.3)))
-      : columns >= 36
-        ? Math.max(14, Math.floor(columns * 0.38))
-        : Math.max(8, Math.floor(columns / 2) - 1);
-  const sidebarWidth = Math.max(1, Math.min(Math.max(1, columns - 4), desiredSidebar));
+  const sidebarWidth = sidebarWidthFor(columns);
   const rightWidth = Math.max(1, columns - sidebarWidth - 1);
 
   const statusText =
@@ -754,7 +901,18 @@ export const renderTui = (
       ? fitText(pane.header, rightWidth)
       : ansi(color, headerToneCode, fitText(pane.header, rightWidth));
 
+  const pinnedLines: string[] = [];
   const allContentLines: string[] = [];
+  if (pane.link !== undefined) {
+    const url = pane.link;
+    for (const segment of wrapText(url, rightWidth)) {
+      pinnedLines.push(
+        `\x1b]8;;${url}\x1b\\` +
+          ansi(color, "36;4", segment) +
+          "\x1b]8;;\x1b\\",
+      );
+    }
+  }
   for (const entry of pane.entries) {
     const desiredPrefix = `${entry.time} ${entry.tag} `;
     const prefixLimit = Math.max(
@@ -790,16 +948,17 @@ export const renderTui = (
       }
     });
   }
-  if (allContentLines.length === 0) {
+  if (allContentLines.length === 0 && pinnedLines.length === 0) {
     allContentLines.push(ansi(color, "90", fitText(pane.empty, rightWidth)));
   }
 
-  const contentHeight = Math.max(1, bodyRows - 1);
-  const maxScroll = Math.max(0, allContentLines.length - contentHeight);
+  const contentHeight = Math.max(0, bodyRows - 1 - pinnedLines.length);
+  const maxScroll = Math.max(0, allContentLines.length - Math.max(1, contentHeight));
   const requestedScroll = state.scroll[state.selectedKey] ?? 0;
   const scrollOffset = Math.max(0, Math.min(maxScroll, requestedScroll));
   const start = Math.max(0, allContentLines.length - contentHeight - scrollOffset);
-  const visibleContent = allContentLines.slice(start, start + contentHeight);
+  const visibleContent =
+    contentHeight === 0 ? [] : allContentLines.slice(start, start + contentHeight);
 
   const bodyLines: string[] = [];
   for (let row = 0; row < bodyRows; row++) {
@@ -816,11 +975,12 @@ export const renderTui = (
     }
     let right = "";
     if (row === 0) right = headerStyled;
-    else right = visibleContent[row - 1] ?? "";
+    else if (row - 1 < pinnedLines.length) right = pinnedLines[row - 1] ?? "";
+    else right = visibleContent[row - 1 - pinnedLines.length] ?? "";
     bodyLines.push(styledSide + ansi(color, "90", "│") + right);
   }
 
-  const help = "↑/↓ select · PgUp/PgDn scroll · End follow · q quit";
+  const help = "↑/↓ select · Enter open · PgUp/PgDn scroll · End follow · q quit";
   const scrollText = scrollOffset > 0 ? `↑ ${scrollOffset} lines (End to follow)` : "";
   const helpBudget = Math.max(0, columns - displayWidth(scrollText) - 1);
   const leftHelp = truncateWidth(help, helpBudget);
@@ -837,10 +997,27 @@ export const renderTui = (
   return { frame, lines, maxScroll };
 };
 
+const openUrl = (url: string): void => {
+  const command: readonly [string, ReadonlyArray<string>] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  try {
+    const child = spawn(command[0], command[1], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // Opening a browser is best effort.
+  }
+};
+
 const interactiveRun = (
   scriptPath: string,
   resources: readonly ResourceDefinition<any, any>[],
   config: unknown,
+  options: RunTuiOptions = {},
 ): Effect.Effect<void, unknown, Terminal.Terminal | Path.Path> =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -854,7 +1031,8 @@ const interactiveRun = (
       };
       model.onChange(notify);
       const observer = makeTuiObserver(model);
-      const logger = makeTuiLogger(model);
+      options.bindArtifactRequests?.((request) => observer.artifactRequest?.(request));
+      const logger = makeTuiLogger(model, options.onLog);
 
       const terminalColumns = yield* terminal.columns;
       const terminalRows = yield* terminal.rows;
@@ -866,9 +1044,9 @@ const interactiveRun = (
       }));
       const maxScrollRef = { current: 0 };
 
-      yield* terminal.display("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+      yield* terminal.display("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H\x1b[?1000h\x1b[?1006h");
       yield* Effect.addFinalizer(() =>
-        terminal.display("\x1b[0m\x1b[?25h\x1b[?1049l").pipe(Effect.ignore),
+        terminal.display("\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l").pipe(Effect.ignore),
       );
 
       const quittingRef = { current: false };
@@ -908,9 +1086,62 @@ const interactiveRun = (
       );
 
       const input = yield* terminal.readInput;
+      const events = yield* Queue.unbounded<
+        | {
+            readonly kind: "input";
+            readonly value: {
+              readonly key: {
+                readonly name: string;
+                readonly ctrl: boolean;
+                readonly meta: boolean;
+                readonly shift: boolean;
+              };
+            };
+          }
+        | { readonly kind: "mouse"; readonly direction: "up" | "down"; readonly x: number }
+        | { readonly kind: "done" }
+      >();
+      yield* Effect.forkChild(
+        Effect.gen(function* () {
+          while (true) {
+            const next = yield* Queue.take(input).pipe(
+              Effect.catchTag("Done", () => Effect.succeed(undefined)),
+            );
+            if (next === undefined) {
+              yield* Queue.offer(events, { kind: "done" });
+              break;
+            }
+            yield* Queue.offer(events, { kind: "input", value: next });
+          }
+        }),
+      );
+      let mouseBuffer = "";
+      const onStdinData = (chunk: Buffer | string): void => {
+        mouseBuffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        let consumed = 0;
+        for (const match of mouseBuffer.matchAll(/\x1b\[<(\d+);(\d+);(\d+)[Mm]/g)) { // oxlint-disable-line no-control-regex -- parsing SGR mouse scroll events
+          if (match.index !== undefined) consumed = match.index + match[0].length;
+          const code = Number(match[1]);
+          if ((code & 64) !== 64) continue;
+          const direction = (code & 1) === 0 ? "up" : "down";
+          const x = Number(match[2]);
+          Queue.offerUnsafe(events, { kind: "mouse", direction, x });
+        }
+        const rest = mouseBuffer.slice(consumed);
+        const lastEscape = rest.lastIndexOf("\x1b");
+        mouseBuffer = lastEscape === -1 ? "" : rest.slice(lastEscape);
+      };
+      yield* Effect.sync(() => {
+        process.stdin.on("data", onStdinData);
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          process.stdin.off("data", onStdinData);
+        }),
+      );
 
       const runFiber = yield* Effect.forkChild(
-        runScript(scriptPath, resources, config, { observer }).pipe(
+        runScript(scriptPath, resources, config, { ...options, observer }).pipe(
           Effect.provide(Logger.layer([logger])),
           Effect.onExit((exit) =>
             Effect.sync(() => {
@@ -930,11 +1161,21 @@ const interactiveRun = (
 
       const pageSize = () => Math.max(1, sizeRef.current.rows - 4);
       while (true) {
-        const next = yield* Queue.take(input).pipe(
-          Effect.catchTag("Done", () => Effect.succeed(undefined)),
-        );
-        if (next === undefined) break;
-        const key = next.key;
+        const event = yield* Queue.take(events);
+        if (event.kind === "done") break;
+        if (event.kind === "mouse") {
+          if (event.x > sidebarWidthFor(sizeRef.current.columns) + 1) {
+            model.scrollSelected(
+              event.direction === "up" ? 3 : -3,
+              maxScrollRef.current,
+            );
+          } else {
+            model.moveSelection(event.direction === "up" ? -1 : 1);
+          }
+          notify();
+          continue;
+        }
+        const key = event.value.key;
         if (
           key.name === "q" ||
           key.name === "escape" ||
@@ -943,7 +1184,14 @@ const interactiveRun = (
         ) {
           break;
         }
-        if (key.name === "up" || key.name === "k") {
+        if (key.name === "enter" || key.name === "return") {
+          const selected = model.state.selectedKey;
+          if (selected.startsWith("artifact:")) {
+            const name = selected.slice("artifact:".length);
+            const artifact = model.state.artifacts.find((item) => item.name === name);
+            if (artifact?.url !== undefined) openUrl(artifact.url);
+          }
+        } else if (key.name === "up" || key.name === "k") {
           model.moveSelection(-1);
         } else if (key.name === "down" || key.name === "j") {
           model.moveSelection(1);
@@ -975,9 +1223,17 @@ const interactiveRun = (
     }),
   );
 
+export interface RunTuiOptions extends Omit<RunScriptOptions, "observer"> {
+  readonly onLog?: (line: TuiLogHook) => void;
+  readonly bindArtifactRequests?: (
+    listener: (request: ArtifactRequestInfo) => void,
+  ) => void;
+}
+
 export const runTui = (
   scriptPath: string,
   resources: readonly ResourceDefinition<any, any>[],
   config: unknown,
+  options: RunTuiOptions = {},
 ): Effect.Effect<void, unknown, Terminal.Terminal | Path.Path> =>
-  interactiveRun(scriptPath, resources, config);
+  interactiveRun(scriptPath, resources, config, options);

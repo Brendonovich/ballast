@@ -139,7 +139,14 @@ test("plan records a twitch account declaration and config schema without connec
     "userId",
     "validateUrl",
   ]);
-  assert.deepEqual(schema.schema.required.sort(), ["auth", "clientId", "userId"]);
+  assert.deepEqual(schema.schema.required.sort(), ["auth"]);
+  const authSchema = schema.schema.properties.auth as {
+    anyOf?: Array<{ properties?: { type?: { enum?: Array<string> } } }>;
+  };
+  const authModes = (authSchema.anyOf ?? []).flatMap(
+    (branch) => branch.properties?.type?.enum ?? [],
+  );
+  assert.deepEqual(authModes, ["clientCredentials", "accessToken"]);
 });
 
 test("preflight rejects clientCredentials for EventSub WebSocket projects", async () => {
@@ -182,8 +189,6 @@ test("preflight rejects a user token missing required scopes", async () => {
         Effect.runPromise(
           runScript(helixFixture, resources, {
             broadcaster: {
-              clientId: "client-id-1",
-              userId: "141981764",
               auth: { type: "accessToken", accessToken: "token-1" },
               helixUrl: server.url,
               validateUrl: server.url + "/validate",
@@ -352,8 +357,6 @@ test("Helix requests use configured credentials, query/body encoding and decode 
     await Effect.runPromise(
       runScript(helixFixture, resources, {
         broadcaster: {
-          clientId: "client-id-1",
-          userId: "141981764",
           auth: { type: "accessToken", accessToken: "token-1" },
           helixUrl: server.url,
           validateUrl: server.url + "/validate",

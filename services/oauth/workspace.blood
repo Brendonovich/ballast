@@ -1,0 +1,2 @@
+// app/ is the relay; .artery/ is written by artery (framework copies and the Worker entry).
+Workspace { members: ["app", ".artery/artery", ".artery/artery_host", ".artery/worker"] }

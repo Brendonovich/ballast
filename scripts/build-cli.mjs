@@ -4,13 +4,16 @@
 //   dist/ballast-cli-<version>-<target>.tar.gz   macOS and Linux
 //   dist/ballast-cli-<version>-<target>.zip      Windows
 //
-// The archive contains the bundled CLI (main.mjs), the bundled Node runtime,
+// The archive contains the native Blood runner (libexec/ballast), the bundled
+// script bridge (bridge/main.mjs), the bundled CLI (main.mjs) for commands not
+// yet ported to Blood, the bundled Node runtime, OpenTUI's native library,
 // launchers and installers, the SDK packages for user scripts, and the oxlint
 // configuration used by `ballast check`.
 //
 // Usage:
 //   node scripts/build-cli.mjs [--version X.Y.Z] [--target TARGET] [--out DIR]
 //   node scripts/build-cli.mjs --no-node   (omit the bundled Node runtime)
+//   node scripts/build-cli.mjs --no-blood  (omit the native Blood runner)
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -64,6 +67,7 @@ const work = path.join(out, "stage");
 const stage = path.join(work, name);
 const archive = path.join(out, name + (windows ? ".zip" : ".tar.gz"));
 const bundleNode = !hasFlag("--no-node");
+const bundleBlood = !hasFlag("--no-blood");
 
 const run = (command, args, options = {}) => {
   const result = spawnSync(command, args, {
@@ -85,11 +89,48 @@ const requireTool = (command) => {
   }
 };
 
+const resolveBlood = () => {
+  const candidates = [
+    process.env.BLOOD_BIN,
+    path.join(repoRoot, ".toolchain", "bin", windows ? "blood.exe" : "blood"),
+    path.join(repoRoot, ".toolchain", windows ? "blood.exe" : "blood"),
+    windows ? "blood.exe" : "blood",
+  ].filter((candidate) => candidate !== undefined && candidate.length > 0);
+  for (const candidate of candidates) {
+    const result = spawnSync(candidate, ["-V"], {
+      cwd: repoRoot,
+      stdio: "ignore",
+      shell: process.platform === "win32",
+    });
+    if (result.error === undefined && result.status === 0) return candidate;
+  }
+  throw new Error(
+    "missing Blood toolchain: expected .toolchain/blood (or set BLOOD_BIN); run scripts/bootstrap-blood.sh or pass --no-blood",
+  );
+};
+
+const opentuiLibrary = (platform, arch) => {
+  if (platform === "darwin" && arch === "arm64") {
+    return path.join(repoRoot, "libs", "opentui", "libopentui.dylib");
+  }
+  if (platform === "darwin" && arch === "x64") {
+    return path.join(repoRoot, "libs", "opentui", "darwin-x64", "libopentui.dylib");
+  }
+  if (platform === "win32" && arch === "x64") {
+    return path.join(repoRoot, "libs", "opentui", "win32-x64", "opentui.dll");
+  }
+  if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
+    return path.join(repoRoot, "libs", "opentui", `linux-${arch}`, "libopentui.so");
+  }
+  throw new Error(`no bundled OpenTUI library for ${platform}-${arch}`);
+};
+
 requireTool("bun");
 if (!windows) requireTool("tar");
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(path.join(stage, "bin"), { recursive: true });
+mkdirSync(path.join(stage, "bridge"), { recursive: true });
 mkdirSync(path.join(stage, "sdk", "node_modules", "@ballast"), { recursive: true });
 mkdirSync(path.join(stage, "sdk", "node_modules", "@sceneify"), { recursive: true });
 
@@ -103,24 +144,65 @@ run("bun", [
   path.join(stage, "main.mjs"),
 ]);
 
+// 1b. Bundle the Node script bridge spawned by the Blood binary. Effect and
+//     the @ballast packages stay external so user scripts and the bridge share
+//     one module instance from sdk/node_modules via sdk-hook.mjs.
+run("bun", [
+  "build",
+  "bridge/main.ts",
+  "--target=node",
+  "--format=esm",
+  "--external",
+  "effect",
+  "--external",
+  "effect/*",
+  "--external",
+  "@ballast/core",
+  "--external",
+  "@ballast/obs",
+  "--external",
+  "@ballast/twitch",
+  "--external",
+  "@sceneify/core",
+  "--external",
+  "@sceneify/sources",
+  "--outfile",
+  path.join(stage, "bridge", "main.mjs"),
+]);
+
 // 2. Build the script-facing SDK packages as ESM and include their TS sources
 //    for type resolution. The CLI's resolver hook falls back to these copies
 //    when the user project has not installed them.
-for (const pkg of ["core", "obs", "twitch"]) {
+const sdkPackages = {
+  core: ["index"],
+  obs: ["index"],
+  twitch: ["index"],
+  artifact: ["index", "protocol", "solid", "wire"],
+};
+for (const [pkg, entries] of Object.entries(sdkPackages)) {
   const pkgDir = path.join(stage, "sdk", "node_modules", "@ballast", pkg);
   mkdirSync(pkgDir, { recursive: true });
-  run("bun", [
-    "build",
-    `packages/${pkg}/src/index.ts`,
-    "--target=node",
-    "--format=esm",
-    "--packages=external",
-    "--outfile",
-    path.join(pkgDir, "index.js"),
-  ]);
+  for (const entry of entries) {
+    run("bun", [
+      "build",
+      `packages/${pkg}/src/${entry}.ts`,
+      "--target=node",
+      "--format=esm",
+      "--packages=external",
+      "--outfile",
+      path.join(pkgDir, `${entry}.js`),
+    ]);
+  }
   cpSync(path.join(repoRoot, "packages", pkg, "src"), path.join(pkgDir, "src"), {
     recursive: true,
   });
+  const exports = {};
+  for (const entry of entries) {
+    exports[entry === "index" ? "." : `./${entry}`] = {
+      types: `./src/${entry}.ts`,
+      default: `./${entry}.js`,
+    };
+  }
   writeFileSync(
     path.join(pkgDir, "package.json"),
     JSON.stringify(
@@ -129,12 +211,7 @@ for (const pkg of ["core", "obs", "twitch"]) {
         version,
         type: "module",
         types: "./src/index.ts",
-        exports: {
-          ".": {
-            types: "./src/index.ts",
-            default: "./index.js",
-          },
-        },
+        exports,
       },
       null,
       2,
@@ -168,6 +245,8 @@ const copyPackage = (from, to) => {
   });
 };
 copyPackage("effect", "effect");
+copyPackage("solid-js", "solid-js");
+copyPackage("@solidjs/web", "@solidjs/web");
 copyPackage("@sceneify/core", "@sceneify/core");
 copyPackage("@sceneify/sources", "@sceneify/sources");
 writeFileSync(path.join(stage, "sdk", "entry.mjs"), "export {};\n");
@@ -222,6 +301,20 @@ const findPnpmPackage = (packageName) => {
 const tsgoPackage = findPnpmPackage(tsgoPlatformName);
 cpSync(tsgoPackage, path.join(toolsDir, "tsgo"), { recursive: true, dereference: true });
 
+// Rolldown's native binding is loaded at runtime by the bundled artifact
+// bundler (bridge/main.mjs and the check-fallback CLI).
+const rolldownHost =
+  process.platform === "darwin"
+    ? `darwin-${process.arch}`
+    : process.platform === "linux"
+      ? `linux-${process.arch}-gnu`
+      : `win32-${process.arch}-msvc`;
+const rolldownBindingName = `@rolldown/binding-${rolldownHost}`;
+const rolldownBinding = findPnpmPackage(rolldownBindingName);
+const rolldownOut = path.join(stage, "node_modules", "@rolldown", `binding-${rolldownHost}`);
+mkdirSync(path.dirname(rolldownOut), { recursive: true });
+cpSync(rolldownBinding, rolldownOut, { recursive: true, dereference: true });
+
 // Oxlint and its native binding for `ballast check`.
 const oxlintDir = path.join(repoRoot, "node_modules", "oxlint");
 const oxlintHost =
@@ -247,50 +340,128 @@ if (bundleNode) {
   if (!windows) chmodSync(path.join(stage, "runtime", "node"), 0o755);
 }
 
+if (bundleBlood) {
+  const blood = resolveBlood();
+  mkdirSync(path.join(stage, "libexec"), { recursive: true });
+  const nativeBinary = path.join(stage, "libexec", windows ? "ballast.exe" : "ballast");
+  run(blood, ["build", "ballast.main", "-o", nativeBinary]);
+  if (!windows) chmodSync(nativeBinary, 0o755);
+
+  const otui = opentuiLibrary(process.platform, process.arch);
+  if (!existsSync(otui)) {
+    throw new Error(`missing OpenTUI library for ${target}: ${otui}`);
+  }
+  mkdirSync(path.join(stage, "libs", "opentui"), { recursive: true });
+  cpSync(otui, path.join(stage, "libs", "opentui", path.basename(otui)));
+  cpSync(path.join(path.dirname(otui), "LICENSE"), path.join(stage, "libs", "opentui", "LICENSE"));
+}
+
 writeFileSync(
   path.join(stage, "version.json"),
   JSON.stringify({ version, target }, null, 2) + "\n",
 );
 
 // 3. Launchers.
-writeFileSync(
-  path.join(stage, "bin", "ballast"),
-  [
-    "#!/bin/sh",
-    "# Ballast CLI launcher: resolves symlinks and runs the bundled CLI.",
-    "self=$0",
-    'while [ -L "$self" ]; do',
-    '  target=$(readlink "$self")',
-    "  case $target in",
-    "    /*) self=$target ;;",
-    '    *) self=$(dirname -- "$self")/$target ;;',
-    "  esac",
-    "done",
-    'root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)',
-    'if [ -x "$root/runtime/node" ]; then node="$root/runtime/node"; else node=node; fi',
-    'export BALLAST_TOOLS_DIR="$root/tools"',
-    'export BALLAST_SDK_DIR="$root/sdk"',
-    'exec "$node" --no-warnings=ExperimentalWarning --import "$root/sdk-hook.mjs" "$root/main.mjs" "$@"',
-    "",
-  ].join("\n"),
-);
-if (!windows) chmodSync(path.join(stage, "bin", "ballast"), 0o755);
+if (bundleBlood) {
+  writeFileSync(
+    path.join(stage, "bin", "ballast"),
+    [
+      "#!/bin/sh",
+      "# Ballast launcher: resolves symlinks; uses the native Blood runner for",
+      "# its commands and the bundled Node CLI for check and other CLI commands.",
+      "self=$0",
+      'while [ -L "$self" ]; do',
+      '  target=$(readlink "$self")',
+      "  case $target in",
+      "    /*) self=$target ;;",
+      '    *) self=$(dirname -- "$self")/$target ;;',
+      "  esac",
+      "done",
+      'root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)',
+      'export BALLAST_TOOLS_DIR="$root/tools"',
+      'export BALLAST_SDK_DIR="$root/sdk"',
+      'case "${1:-}" in',
+      "  inspect|plan|preflight|schema|run|start)",
+      '    if [ -x "$root/libexec/ballast" ]; then',
+      '      exec "$root/libexec/ballast" "$@"',
+      "    fi",
+      "    ;;",
+      "esac",
+      'if [ -x "$root/runtime/node" ]; then node="$root/runtime/node"; else node=node; fi',
+      'exec "$node" --no-warnings=ExperimentalWarning --import "$root/sdk-hook.mjs" "$root/main.mjs" "$@"',
+      "",
+    ].join("\n"),
+  );
+  if (!windows) chmodSync(path.join(stage, "bin", "ballast"), 0o755);
 
-writeFileSync(
-  path.join(stage, "bin", "ballast.cmd"),
-  [
-    "@echo off",
-    "rem Ballast CLI launcher: runs the bundled CLI next to this file's parent.",
-    'set "BALLAST_TOOLS_DIR=%~dp0..\\tools"',
-    'set "BALLAST_SDK_DIR=%~dp0..\\sdk"',
-    'if exist "%~dp0..\\runtime\\node.exe" (',
-    '  "%~dp0..\\runtime\\node.exe" --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
-    ") else (",
-    '  node --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
-    ")",
-    "",
-  ].join("\r\n"),
-);
+  writeFileSync(
+    path.join(stage, "bin", "ballast.cmd"),
+    [
+      "@echo off",
+      "rem Ballast launcher: uses the native Blood runner for its commands and",
+      "rem the bundled Node CLI for check and other CLI commands.",
+      "setlocal",
+      'set "BALLAST_TOOLS_DIR=%~dp0..\\tools"',
+      'set "BALLAST_SDK_DIR=%~dp0..\\sdk"',
+      'if /I "%~1"=="inspect" goto native',
+      'if /I "%~1"=="plan" goto native',
+      'if /I "%~1"=="preflight" goto native',
+      'if /I "%~1"=="schema" goto native',
+      'if /I "%~1"=="run" goto native',
+      'if /I "%~1"=="start" goto native',
+      "goto node",
+      ":native",
+      'if not exist "%~dp0..\\libexec\\ballast.exe" goto node',
+      '"%~dp0..\\libexec\\ballast.exe" %*',
+      "exit /b %ERRORLEVEL%",
+      ":node",
+      'set "BALLAST_NODE=node"',
+      'if exist "%~dp0..\\runtime\\node.exe" set "BALLAST_NODE=%~dp0..\\runtime\\node.exe"',
+      '"%BALLAST_NODE%" --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
+      "exit /b %ERRORLEVEL%",
+      "",
+    ].join("\r\n"),
+  );
+} else {
+  writeFileSync(
+    path.join(stage, "bin", "ballast"),
+    [
+      "#!/bin/sh",
+      "# Ballast CLI launcher: resolves symlinks and runs the bundled CLI.",
+      "self=$0",
+      'while [ -L "$self" ]; do',
+      '  target=$(readlink "$self")',
+      "  case $target in",
+      "    /*) self=$target ;;",
+      '    *) self=$(dirname -- "$self")/$target ;;',
+      "  esac",
+      "done",
+      'root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)',
+      'if [ -x "$root/runtime/node" ]; then node="$root/runtime/node"; else node=node; fi',
+      'export BALLAST_TOOLS_DIR="$root/tools"',
+      'export BALLAST_SDK_DIR="$root/sdk"',
+      'exec "$node" --no-warnings=ExperimentalWarning --import "$root/sdk-hook.mjs" "$root/main.mjs" "$@"',
+      "",
+    ].join("\n"),
+  );
+  if (!windows) chmodSync(path.join(stage, "bin", "ballast"), 0o755);
+
+  writeFileSync(
+    path.join(stage, "bin", "ballast.cmd"),
+    [
+      "@echo off",
+      "rem Ballast CLI launcher: runs the bundled CLI next to this file's parent.",
+      'set "BALLAST_TOOLS_DIR=%~dp0..\\tools"',
+      'set "BALLAST_SDK_DIR=%~dp0..\\sdk"',
+      'if exist "%~dp0..\\runtime\\node.exe" (',
+      '  "%~dp0..\\runtime\\node.exe" --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
+      ") else (",
+      '  node --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
+      ")",
+      "",
+    ].join("\r\n"),
+  );
+}
 
 // 4. Installers.
 if (windows) {

@@ -72,7 +72,10 @@ bash scripts/bootstrap-blood.sh   # prepares .toolchain/blood and std/ (not comm
 ./ballast schema examples/obs/index.ts
 ./ballast run examples/obs/index.ts
 pnpm blood:build                  # optional explicit build
-pnpm test:blood                   # Blood unit tests + Node integration + TUI pty test
+pnpm test:blood                   # Blood unit tests + Node integrations + Artery OAuth tests + TUI pty test
+bash scripts/bootstrap-artery.sh  # Blood 0.0.19 toolchain for the Artery OAuth Worker
+pnpm oauth:test                   # Artery native tests for services/oauth
+pnpm oauth:build                  # build the Cloudflare Worker wasm + JS shim
 ```
 
 `./ballast` is a thin launcher: it rebuilds `.build/ballast` only when missing or
@@ -85,18 +88,22 @@ unit tests). `libs/opentui/` is the Blood↔OpenTUI FFI binding package.
 Integration tests (`test/blood-integration.mjs`, `test/blood-tui.py`) run the built
 binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 
-The project is a pnpm monorepo with four workspace packages under
+The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
-observer, script checker), `@ballast/cli` (commands and TUI), `@ballast/obs`
-(OBS connection and event subscriptions), and `@ballast/twitch` (Twitch
-account, Helix and EventSub). User scripts import the packages they need.
+observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
+local artifact gateway), `@ballast/obs` (OBS connection and event
+subscriptions), `@ballast/twitch` (Twitch account, Helix and EventSub), and
+`@ballast/artifact` (browser-side artifact client and Solid helpers). User
+scripts import the packages they need.
 
-Three working examples are included, each in its own folder with its own
+Four working examples are included, each in its own folder with its own
 `ballast.config.json` and generated `ballast.config.schema.json`:
 `examples/obs/index.ts` uses the raw OBS socket and declares a top-level OBS
 event subscription, `examples/sceneify/index.ts` uses Sceneify declarations
-with `Sceneify.layer` over `obs.layer`, and `examples/twitch/index.ts`
-declares a Twitch account, calls Helix and subscribes to EventSub topics.
+with `Sceneify.layer` over `obs.layer`, `examples/twitch/index.ts`
+declares a Twitch account, calls Helix, subscribes to EventSub topics and serves
+a chat-message artifact, and `examples/artifact/index.ts` declares a Solid
+dashboard artifact with a counter store and typed Effect RPC API.
 
 ```sh
 pnpm plan examples/obs/index.ts
@@ -118,23 +125,33 @@ declarations and a combined config JSON schema without opening a socket. Resourc
 ids are globally unique across the project and are the only keys used in the
 config file. `run` reads the config file, validates the configs, connects the
 resources, runs the startup handler, and closes the runtime scope. `preflight`
-loads the config and runs config validation plus Twitch credential/scope checks
-without connecting any resource. `schema` plans the script, writes the combined
+loads the config, authorizes referenced OAuth credentials (opening the browser
+when needed), resolves credential fields, and runs config validation plus
+Twitch credential/scope checks without connecting any declared resource. It
+prints separate `Credentials` and `Resources` sections (credential checks are
+reported by credential id and OAuth domain, independent of resources). In the
+native Blood CLI on an interactive terminal, preflight uses OpenTUI's
+split-footer scrollback mode: completed credential/resource lines are committed
+to terminal scrollback progressively, while the currently authorizing credential
+and `Press Enter...` prompt are rendered in the temporary footer. `schema` plans the script, writes the combined
 config schema next to the config file, and sets the config file's `$schema`
 metadata to reference it.
 
 When `run` is started in an interactive terminal (stdin and stdout are TTYs and
 `TERM` is not `dumb`), it opens a full-screen TUI instead of plain output. The
-left sidebar has an `stdout` item for script logs, a `RESOURCES` section with
-each resource and its connection logs/lifecycle, and a `SUBSCRIPTIONS` section
-with each event subscription and the events it has emitted. Resource lifecycle
+left sidebar has a `stdout` item for script logs, an `ARTIFACTS` section listing
+each declared artifact, a `RESOURCES` section with each resource and its
+connection logs/lifecycle, and a `SUBSCRIPTIONS` section with each event
+subscription and the events it has emitted. Selecting an artifact prints its
+stable URL pinned at the top as a clickable link; Enter opens it in the browser,
+with the artifact's API request log scrolling below it. Resource lifecycle
 entries show connecting/connected, auto-reconnect status (reconnecting then
 reconnected for OBS and the Twitch EventSub socket), disconnected when the
 runtime scope closes, and failures with their error. The right pane
 streams the selected item's output, following new lines at the bottom. Use
-Up/Down (or Tab) to select a sidebar item, PgUp/PgDn to scroll, End to return to
-following live output, and `q` or Ctrl+C to stop the run and close the runtime
-scope. When output is not a TTY (pipes, CI), `run` keeps the plain
+Up/Down (or Tab) to select a sidebar item, PgUp/PgDn or the mouse wheel over
+the right pane to scroll its content, End to return to following live output,
+and `q` or Ctrl+C to stop the run and close the runtime scope. When output is not a TTY (pipes, CI), `run` keeps the plain
 non-interactive behavior.
 
 ## Checking scripts
@@ -315,39 +332,177 @@ OAuth client-credentials grant and refreshes it on expiry or 401:
 }
 ```
 
-For user-scoped Helix calls and EventSub WebSocket subscriptions, use
-`accessToken` with a pre-obtained user token:
+For user-scoped Helix calls and EventSub WebSocket subscriptions you can
+supply a pre-obtained user token with `accessToken`, or reference a shared OAuth
+credential's fields. OAuth credentials live in the reserved top-level
+`credentials` section of the config file, keyed by user-defined credential ids.
+Each entry's required `oauth` is the site domain or domain/subpath (URLs such
+as `https://twitch.tv/bot` are normalized to the same form), which selects the
+credential provider:
 
 ```json
 {
+  "credentials": {
+    "broadcaster-twitch": { "oauth": "twitch.tv" },
+    "bot-twitch": { "oauth": "twitch.tv/bot", "userId": "1234" }
+  },
   "broadcaster": {
-    "clientId": "your-twitch-app-client-id",
-    "userId": "1337",
     "auth": {
       "type": "accessToken",
-      "accessToken": "user-access-token"
+      "accessToken": "{credential:broadcaster-twitch.accessToken}"
+    }
+  },
+  "bot": {
+    "auth": {
+      "type": "accessToken",
+      "accessToken": "{credential:bot-twitch.accessToken}"
     }
   }
 }
 ```
 
-`clientId`, `userId` and `auth` are required. `userId` is the Twitch user
-id the account represents, known upfront so granted scopes can be checked for
-that user. `helixUrl` and `eventSubUrl` override the Twitch endpoints for
-tests or mock servers, `validateUrl` overrides token validation in
-`accessToken` mode, and `auth.tokenUrl` overrides the token endpoint in
-`clientCredentials` mode (defaults are `https://api.twitch.tv/helix`,
-`wss://eventsub.wss.twitch.tv/ws`, `https://id.twitch.tv/oauth2/validate`
-and `https://id.twitch.tv/oauth2/token`). Ballast does not run a browser OAuth
-flow or store tokens yet; client credentials need no user interaction, while
-user tokens and prior authorizations must be obtained outside Ballast.
+Each credential is authorized once per run and shared by every resource
+referencing it; requested scopes are the union of all referencing resources'
+script requirements plus optional `scopes` in the credential config. Every
+referenced credential id must be declared in `credentials`. OAuth credential
+providers live in the CLI (`packages/cli/src/oauth/`) and the Cloudflare relay
+in `services/oauth`; `@ballast/twitch` has no OAuth code and simply consumes
+the resolved `accessToken` string. For `twitch.tv`, credential config fields
+are optional: `serviceUrl` (or `BALLAST_OAUTH_URL`, defaulting to the Ballast
+relay at `https://ballast-oauth.brendonovich.workers.dev`),
+`clientId`/`userId` token constraints, `validateUrl`, and extra `scopes`. In
+Twitch `accessToken` mode, top-level `clientId` and `userId` are optional:
+when omitted they are resolved from token validation, and when supplied they are
+checked against the token. Ballast opens the browser with Twitch's
+`force_verify=true` parameter so the account chooser and consent screen always
+appear, receives tokens on an ephemeral `127.0.0.1` callback server, validates
+the token with Twitch, and checks referencing resources' granted scopes. It logs
+the credential and resources being authorized and, in an interactive terminal,
+waits for Enter (Ctrl+C cancels). OAuth tokens are saved locally in
+`~/.local/share/ballast/oauth.json` (mode `0600`; override with
+`BALLAST_OAUTH_STORE`) keyed by credential `oauth` source. When a valid stored
+authorization exists and grants every scope required by the assigned resources
+(plus configured `scopes`), interactive preflight offers to reuse it and shows
+the captured account identity (login and user id); Enter uses it and `R` opens
+the browser to re-authorize. Stored tokens missing required scopes are not
+reused and force re-authorization; a newly issued token that still lacks
+required scopes fails the credential with the missing-scope error.
+Non-interactive runs reuse a valid stored authorization automatically.
+Refreshes go through the relay so the Twitch client secret never leaves the
+cloud service, and rotated refresh tokens are written back to the store. Preflight authorizes referenced credentials (opening the browser when
+needed), validates the config, token, and scopes, and does not connect any
+declared resource.
+
+Credentials expose runtime fields that config values can reference inline,
+analogous to `{env:NAME}`: `{oauth:<credential-id>.<field>}` (or
+`{credential:<credential-id>.<field>}`). For a `twitch.tv` credential the
+fields are `accessToken`, `refreshToken`, `expiresAt`, `tokenType`,
+`scopes` (space-joined), `clientId`, `userId` and `login`. For example
+`"accessToken": "{credential:broadcaster-twitch.accessToken}"` resolves from
+the credential with that id. Field references are resolved at `run` and
+`preflight` start after credentials authorize, and the resolved values are what
+resources receive; the Twitch package itself never talks to OAuth or credentials.
+`preflight` runs the same credential authorization flow as `run` but stops
+after validation and never connects resources.
+
+The relay lives in `services/oauth`, an `artery` Cloudflare Worker written in
+Blood. Its `GET /oauth/<provider>/authorize` endpoint only accepts loopback
+`http://localhost:port`, `http://127.0.0.1:port` or `http://[::1]:port`
+redirect URIs, signs its state with HMAC-SHA256, exchanges the provider
+authorization code server-side with `artery.Fetch`, and auto-POSTs the tokens
+to the localhost callback without storing them. `POST /oauth/<provider>/refresh`
+exchanges refresh tokens with the same no-storage rule, and secrets come from
+`artery.Vars`. See `services/oauth/README.md` for building, testing and
+deploying it.
+
+`auth` is required for all Twitch accounts; `clientId` and `userId` are
+required for `clientCredentials` auth and optional for `accessToken` auth (when
+supplied they must match the token). `helixUrl` and `eventSubUrl` override the Twitch
+endpoints for tests or mock servers, resource-level `validateUrl` overrides
+token validation for `accessToken` auth, and `auth.tokenUrl` overrides the
+token endpoint in `clientCredentials` mode (defaults are
+`https://api.twitch.tv/helix`, `wss://eventsub.wss.twitch.tv/ws`,
+`https://id.twitch.tv/oauth2/validate` and
+`https://id.twitch.tv/oauth2/token`). Credential config `validateUrl`
+overrides token validation while issuing a credential; resource-level
+`validateUrl` overrides Twitch account validation.
 
 Declared Helix requests and EventSub topics are recorded as account
 requirements and checked before any resource connects: user tokens are
-validated with `/oauth2/validate` against `clientId`, `userId` and required
-scopes, while `clientCredentials` accounts fail if they use user-token-only
+validated with `/oauth2/validate` against any configured `clientId`/`userId`
+and the required scopes, while `clientCredentials` accounts fail if they use user-token-only
 requests or EventSub WebSocket topics and check prior grants with
 `GET /helix/authorization/users`.
+
+## Artifacts
+
+Ballast 2 supports project artifacts: custom browser UI declared from the same
+script as the runtime, backed by typed Effect RPC, counters and a local artifact
+gateway.
+
+```ts
+import * as Ballast from "@ballast/core";
+import { Effect, Stream } from "effect";
+import { DashboardApi } from "./src/api.ts";
+
+export default Ballast.script(function* () {
+  const count = yield* Ballast.Store.counter("count", { initial: 0 });
+
+  const overlay = yield* Ballast.Artifact("overlay", {
+    title: "Alert overlay",
+    entry: "./artifacts/overlay/main.tsx",
+    transparent: true,
+  });
+
+  yield* Ballast.Api.serve(DashboardApi, {
+    Snapshot: () => Effect.map(count.get, (value) => ({ value })),
+    Reset: () => Effect.tap(count.reset, () => count.get),
+    Events: () => Stream.tick("1 second").pipe(Stream.mapEffect(() => count.get)),
+  });
+
+  yield* Ballast.run(
+    Effect.forever(Effect.zipRight(count.increment(1), Effect.sleep("1 second"))),
+  );
+});
+```
+
+- `Ballast.Artifact(name, options)` records the artifact entry and returns a
+  handle whose `.url` is a plain stable string during `run`, usable from init
+  (for example in an OBS browser-source declaration). During standalone
+  `plan` it is a marked placeholder that records an `unresolved` manifest
+  entry if read; runtime without an artifact host throws
+  `ArtifactUrlUnavailableError`.
+- `Ballast.Api.serve(group, handlers)` records the Effect RPC group in the
+  plan manifest (`manifest.api`) and serves it during `run`. Handlers run with
+  `Ballast.Runtime`, support streams, and call the same `Store.counter`
+  instances as the rest of the script.
+- `Ballast.Store.counter(name, { initial })` declares a persistent counter in
+  `manifest.stores`; values are stored under `.ballast/stores/` when run
+  through the CLI or Blood bridge.
+- `@ballast/artifact` is the browser client (`connect`, `createArtifact`,
+  `ArtifactMetadata`, plus `@ballast/artifact/solid` helpers for Solid 2).
+  Artifact entries are bundled to `.ballast/artifacts/<name>/` with Solid JSX
+  support and served at `/a/<token>/<artifact>/index.html`.
+- The artifact gateway binds `127.0.0.1` on port `47831` by default
+  (`BALLAST_ARTIFACT_PORT` overrides it; `0` picks an ephemeral port). The
+  stable token is derived from `.ballast/artifact-secret`, so copied URLs and
+  the URL visible in init survive restarts. Pages get a strict CSP,
+  `/rpc` carries the project API, and `/metadata` carries the metadata API
+  (`Project`, `Units`, `Params`, `Logs`, `Events`, `EventHistory`,
+  `Timers`, `Workflows`, `SetParam`, `CancelTimer`; params and timers are
+  not implemented in this runner yet and return explicit errors/empty lists).
+- Every artifact API and metadata request is appended as JSON Lines to
+  `.ballast/logs/artifact-requests.jsonl` (`at`, `artifact`, `channel`,
+  `procedure`, `payload`) and streamed into the selected artifact's TUI pane,
+  so you can watch requests while developing a page.
+- `ballast check` typechecks artifact sources under `artifacts/` with a
+  second DOM/Solid tsconfig and lints them with the same capability rules.
+
+```sh
+pnpm plan examples/artifact/index.ts   # prints artifacts, api procedures, stores
+pnpm check examples/artifact/index.ts
+pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
+```
 
 ## How it works
 
@@ -395,13 +550,17 @@ requests or EventSub WebSocket topics and check prior grants with
   builtins.
 - **One runner, no engine.** No Alchemy, no provider abstraction, no generic DAG
   or diff/apply engine, no generated state files.
-- **Deferred.** Cloud accounts/OAuth/relays, token refresh, extra integrations,
-  settings UI, hot reload, timers, params and sharing stay out until needed.
+- **Deferred.** Cloud accounts, extra integrations, settings UI, hot reload,
+  timers, params and sharing stay out until needed. The OAuth credential
+  provider and local token store live in the CLI and the stateless
+  relay/refresh flow lives in `services/oauth`; `@ballast/twitch` only consumes
+  access tokens.
 
 ## Publishing
 
 The workspace packages are published to JSR under the `@ballast` scope:
 
+- `@ballast/artifact`
 - `@ballast/core`
 - `@ballast/obs`
 - `@ballast/twitch`
@@ -427,12 +586,19 @@ macOS and Windows runners and attaches them to a `v<version>` release:
 - `ballast-cli-<version>-macos-arm64.tar.gz`
 - `ballast-cli-<version>-windows-x64.zip`
 
-Each archive is self-contained: bundled Node runtime, `main.mjs`, launchers
-(`bin/ballast`, `bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`,
-the bundled SDK packages (`@ballast/*`, `effect`, `@sceneify/*`), and the
-bundled `tsgo`/`oxlint` used by `ballast check`. Pushing a `v*` tag or
-dispatching the workflow with a version creates the GitHub release. Build one
-locally for the current host with:
+Each archive is self-contained: the native Blood runner
+(`libexec/ballast` or `libexec/ballast.exe`), the bundled script bridge
+(`bridge/main.mjs`), OpenTUI's native library (`libs/opentui/libopentui.dylib`,
+`opentui.dll` or `libopentui.so`), bundled Node runtime, `main.mjs` (used by
+`check` and other commands not yet ported to Blood), launchers (`bin/ballast`,
+`bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`, the bundled
+SDK packages (`@ballast/*`, `effect`, `@sceneify/*`, `solid-js`),
+Rolldown's native binding, and the bundled `tsgo`/`oxlint` used by `ballast
+check`. Pushing a `v*` tag or dispatching the workflow with a version creates
+the GitHub release. The workflow installs a Blood toolchain for the host via
+`scripts/bootstrap-blood.mjs` (override the release with a `BLOOD_VERSION`
+repository variable; an existing `.toolchain/blood` is reused locally). Build
+one locally for the current host with:
 
 ```sh
 pnpm build:cli -- --out dist

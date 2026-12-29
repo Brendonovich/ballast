@@ -137,11 +137,26 @@ const parseRequirements = (requirements: ReadonlyArray<unknown>) => {
   return { helix: [...helix], eventsub: [...eventsub] };
 };
 
+/** Scopes to request when authorizing this account interactively. */
+export const twitchRequirementScopes = (
+  requirements: ReadonlyArray<unknown>,
+): ReadonlyArray<string> => {
+  const parsed = parseRequirements(requirements);
+  const scopes = new Set<string>();
+  for (const request of parsed.helix) {
+    for (const scope of requests[request].scopes) scopes.add(scope);
+  }
+  for (const topic of parsed.eventsub) {
+    for (const scope of subscriptions[topic].scopes) scopes.add(scope);
+  }
+  return [...scopes];
+};
+
 const ValidateResponse = Schema.Struct({
   client_id: Schema.String,
   login: Schema.optional(Schema.NullOr(Schema.String)),
   user_id: Schema.optional(Schema.NullOr(Schema.String)),
-  scopes: Schema.optional(Schema.Array(Schema.String)),
+  scopes: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   expires_in: Schema.Number,
 });
 
@@ -168,18 +183,24 @@ const errorBodyMessage = (body: unknown): string | undefined => {
 const readJson = (response: { readonly json: Effect.Effect<unknown, unknown> }) =>
   response.json.pipe(Effect.catch(() => Effect.succeed(undefined)));
 
-const validateUserToken = (
-  config: TwitchConfig,
+export interface ValidatedTwitchToken {
+  readonly clientId: string;
+  readonly userId: string;
+  readonly login: string | undefined;
+  readonly scopes: ReadonlyArray<string>;
+  readonly expiresIn: number;
+}
+
+export const validateUserAccessToken = (
+  config: Pick<TwitchConfig, "clientId" | "userId" | "validateUrl">,
   http: HttpClient.HttpClient,
-) =>
+  accessToken: string,
+): Effect.Effect<ValidatedTwitchToken, Error> =>
   Effect.gen(function* () {
-    if (config.auth.type !== "accessToken") {
-      return yield* Effect.die(new Error("validateUserToken called for non-user auth"));
-    }
     const url = config.validateUrl ?? DEFAULT_VALIDATE_URL;
     const request = HttpClientRequest.get(url).pipe(
       HttpClientRequest.setHeaders({
-        Authorization: "OAuth " + config.auth.accessToken,
+        Authorization: "OAuth " + accessToken,
         Accept: "application/json",
       }),
     );
@@ -203,25 +224,85 @@ const validateUserToken = (
         (cause) => new Error("Twitch returned an invalid validate response: " + cause.message),
       ),
     );
-    if (decoded.client_id !== config.clientId) {
+    if (config.clientId !== undefined && decoded.client_id !== config.clientId) {
       return yield* Effect.fail(
         new Error(
           `Twitch accessToken belongs to client "${decoded.client_id}", not "${config.clientId}"`,
         ),
       );
     }
-    if (decoded.user_id !== config.userId) {
+    if (config.userId !== undefined && decoded.user_id !== config.userId) {
       return yield* Effect.fail(
         new Error(
           `Twitch accessToken belongs to user "${decoded.user_id ?? "(none)"}", not configured userId "${config.userId}"`,
         ),
       );
     }
-    return { scopes: decoded.scopes ?? [] };
+    if (decoded.user_id === undefined || decoded.user_id === null) {
+      return yield* Effect.fail(
+        new Error("Twitch accessToken is not associated with a user"),
+      );
+    }
+    return {
+      clientId: decoded.client_id,
+      userId: decoded.user_id,
+      login: decoded.login ?? undefined,
+      scopes: decoded.scopes ?? [],
+      expiresIn: decoded.expires_in,
+    };
+  });
+
+const validateUserToken = (
+  config: TwitchConfig,
+  http: HttpClient.HttpClient,
+) =>
+  Effect.gen(function* () {
+    if (config.auth.type !== "accessToken") {
+      return yield* Effect.die(new Error("validateUserToken called for non-user auth"));
+    }
+    return yield* validateUserAccessToken(config, http, config.auth.accessToken);
+  });
+
+export const validateGrantedScopes = (
+  userId: string,
+  grantedScopes: ReadonlyArray<string>,
+  requirements: ReadonlyArray<unknown>,
+): Effect.Effect<void, Error> =>
+  Effect.gen(function* () {
+    const parsed = parseRequirements(requirements);
+    const granted = new Set(grantedScopes);
+    const missing: Array<{ readonly source: string; readonly groups: ScopeGroups }> = [];
+
+    for (const request of parsed.helix) {
+      const groups = missingScopeGroups(granted, requestScopeGroups(request));
+      if (groups.length > 0) missing.push({ source: `helix/${request}`, groups });
+    }
+    for (const topic of parsed.eventsub) {
+      const groups = missingScopeGroups(granted, topicScopeGroups(topic));
+      if (groups.length > 0) missing.push({ source: `event/${topic}`, groups });
+    }
+
+    if (missing.length > 0) {
+      return yield* Effect.fail(
+        new Error(
+          "Twitch accessToken for user " +
+            userId +
+            " is missing scopes:" +
+            missing
+              .map((item) =>
+                item.groups
+                  .map((group) => "\n  • " + item.source + ": " + group.join(" or "))
+                  .join(""),
+              )
+              .join(""),
+        ),
+      );
+    }
   });
 
 const getUserAuthorization = (
-  config: TwitchConfig,
+  config: Pick<TwitchConfig, "helixUrl">,
+  clientId: string,
   http: HttpClient.HttpClient,
   accessToken: string,
   userId: string,
@@ -233,7 +314,7 @@ const getUserAuthorization = (
     const request = HttpClientRequest.get(url.toString()).pipe(
       HttpClientRequest.setHeaders({
         Authorization: "Bearer " + accessToken,
-        "Client-Id": config.clientId,
+        "Client-Id": clientId,
         Accept: "application/json",
       }),
     );
@@ -268,34 +349,14 @@ const validateAccessTokenAccount = (
 ) =>
   Effect.gen(function* () {
     const validated = yield* validateUserToken(config, http);
-    const granted = new Set(validated.scopes);
-    const missing: Array<{ readonly source: string; readonly groups: ScopeGroups }> = [];
-
-    for (const request of requirements.helix) {
-      const groups = missingScopeGroups(granted, requestScopeGroups(request));
-      if (groups.length > 0) missing.push({ source: `helix/${request}`, groups });
-    }
-    for (const topic of requirements.eventsub) {
-      const groups = missingScopeGroups(granted, topicScopeGroups(topic));
-      if (groups.length > 0) missing.push({ source: `event/${topic}`, groups });
-    }
-
-    if (missing.length > 0) {
-      return yield* Effect.fail(
-        new Error(
-          "Twitch accessToken for user " +
-            config.userId +
-            " is missing scopes:" +
-            missing
-              .map((item) =>
-                item.groups
-                  .map((group) => "\n  • " + item.source + ": " + group.join(" or "))
-                  .join(""),
-              )
-              .join(""),
-        ),
-      );
-    }
+    yield* validateGrantedScopes(
+      config.userId ?? validated.userId,
+      validated.scopes,
+      [
+        ...requirements.helix.map((request) => helixRequirement(request)),
+        ...requirements.eventsub.map((topic) => eventSubRequirement(topic)),
+      ],
+    );
   });
 
 const validateClientCredentialsAccount = (
@@ -323,6 +384,11 @@ const validateClientCredentialsAccount = (
     if (config.auth.type !== "clientCredentials") {
       return yield* Effect.die(new Error("validateClientCredentialsAccount called for non-app auth"));
     }
+    if (config.clientId === undefined || config.userId === undefined) {
+      return yield* Effect.fail(
+        new Error("Twitch clientCredentials auth requires clientId and userId in config"),
+      );
+    }
     const tokenProvider = yield* makeClientCredentialsTokenProvider({
       clientId: config.clientId,
       clientSecret: config.auth.clientSecret,
@@ -343,6 +409,7 @@ const validateClientCredentialsAccount = (
 
     const authorization = yield* getUserAuthorization(
       config,
+      config.clientId,
       http,
       token.accessToken,
       config.userId,
@@ -370,6 +437,14 @@ export const validateTwitchAccount = (
 ): Effect.Effect<void, unknown> =>
   Effect.scoped(
     Effect.gen(function* () {
+      if (
+        config.auth.type === "clientCredentials" &&
+        (config.clientId === undefined || config.userId === undefined)
+      ) {
+        return yield* Effect.fail(
+          new Error("Twitch " + config.auth.type + " auth requires clientId and userId in config"),
+        );
+      }
       const parsed = parseRequirements(requirements);
       const httpContext = yield* Layer.build(FetchHttpClient.layer);
       const http = Context.get(httpContext, HttpClient.HttpClient);

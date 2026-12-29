@@ -7,6 +7,13 @@ pub struct Entry {
     text: str
 }
 
+pub struct ArtifactPane {
+    name: str,
+    title: Option<str>,
+    url: Option<str>,
+    entries: Vec<Entry>
+}
+
 pub struct ResourcePane {
     id: str,
     kind: str,
@@ -26,6 +33,7 @@ pub struct SubscriptionPane {
 
 pub struct State {
     title: str,
+    artifacts: Vec<ArtifactPane>,
     stdout: Vec<Entry>,
     resources: Vec<ResourcePane>,
     subscriptions: Vec<SubscriptionPane>,
@@ -35,7 +43,7 @@ pub struct State {
     run_error: Option<str>
 }
 
-pub fn now_text() -> str needs { std.sys.Time } {
+pub fn now_text() -> str needs { std.sys.Clock } {
     let ns: i64 = std.time.wall_ns()
     let stamp: std.time.Timestamp = std.time.Timestamp { ns }
     let dt: std.time.DateTime = std.time.utc(stamp)
@@ -54,7 +62,7 @@ fn pad3(v: u64) -> str {
     if v < 10u64 { "00${v}" } else if v < 100u64 { "0${v}" } else { "${v}" }
 }
 
-pub fn make_entry(tag: str, tone: str, text: str) -> Entry needs { std.sys.Time } {
+pub fn make_entry(tag: str, tone: str, text: str) -> Entry needs { std.sys.Clock } {
     Entry { time: now_text(), tag: tag.clone(), tone: tone.clone(), text: text.clone() }
 }
 
@@ -68,6 +76,7 @@ fn push_limit(mut entries: Vec<Entry>, move entry: Entry) {
 pub fn new_state(title: str) -> State {
     State {
         title: title.clone(),
+        artifacts: Vec.new<ArtifactPane>(),
         stdout: Vec.new<Entry>(),
         resources: Vec.new<ResourcePane>(),
         subscriptions: Vec.new<SubscriptionPane>(),
@@ -79,13 +88,34 @@ pub fn new_state(title: str) -> State {
 }
 
 pub fn selectable_count(s: State) -> u64 {
-    1u64 + s.resources.len() + s.subscriptions.len()
+    1u64 + s.artifacts.len() + s.resources.len() + s.subscriptions.len()
 }
 
 fn ensure_scroll(mut s: State) {
     while s.scroll.len() < selectable_count(s) {
         s.scroll.push(0)
     }
+}
+
+pub fn declare_artifacts(mut s: State, names: Vec<str>, titles: Vec<Option<str>>, urls: Vec<Option<str>>) needs { std.sys.Clock } {
+    let added: u64 = names.len()
+    if added == 0u64 {
+        return
+    };
+    for i in 0..names.len() {
+        s.artifacts.push(ArtifactPane {
+            name: names[i].clone(),
+            title: titles[i].clone(),
+            url: urls[i].clone(),
+            entries: Vec.new<Entry>()
+        })
+    };
+    // Artifacts sit just below stdout: keep resource/subscription selections on
+    // the same item, while stdout (index 0) stays selected.
+    if s.selected > 0u64 {
+        s.selected += added
+    };
+    ensure_scroll(mut s)
 }
 
 pub fn declare_resources(mut s: State, ids: Vec<str>, kinds: Vec<str>) {
@@ -124,6 +154,15 @@ fn find_resource(mut s: State, id: str) -> Option<u64> {
     .None
 }
 
+fn find_artifact(mut s: State, name: str) -> Option<u64> {
+    for i in 0..s.artifacts.len() {
+        if s.artifacts[i].name == name {
+            return .Some(i)
+        }
+    };
+    .None
+}
+
 fn find_subscription(mut s: State, id: str) -> Option<u64> {
     for i in 0..s.subscriptions.len() {
         if s.subscriptions[i].id == id {
@@ -133,7 +172,7 @@ fn find_subscription(mut s: State, id: str) -> Option<u64> {
     .None
 }
 
-pub fn set_resource_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Time } {
+pub fn set_resource_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Clock } {
     match find_resource(mut s, id) {
         .Some(idx) => {
             let previous: str = s.resources[idx].status.clone()
@@ -156,7 +195,7 @@ pub fn set_resource_status(mut s: State, id: str, status: str, detail: Option<st
     }
 }
 
-pub fn add_resource_log(mut s: State, id: str, level: str, text: str) needs { std.sys.Time } {
+pub fn add_resource_log(mut s: State, id: str, level: str, text: str) needs { std.sys.Clock } {
     match find_resource(mut s, id) {
         .Some(idx) => {
             let entry: Entry = make_entry(level.clone(), tone_of(level), text)
@@ -166,7 +205,28 @@ pub fn add_resource_log(mut s: State, id: str, level: str, text: str) needs { st
     }
 }
 
-pub fn add_subscription_log(mut s: State, id: str, level: str, text: str) needs { std.sys.Time } {
+pub fn add_artifact_request(mut s: State, artifact: Option<str>, channel: str, procedure: str, payload: std.json.Value) needs { std.sys.Clock } {
+    let idx: Option<u64> = match artifact {
+        .Some(name) => find_artifact(mut s, name),
+        .None => if s.artifacts.len() == 1u64 { .Some(0u64) } else { .None },
+    };
+    match idx {
+        .Some(i) => {
+            let encoded: str = ballast.util.encode(payload)
+            let text: str = if payload is std.json.Value.Null {
+                procedure.clone()
+            } else {
+                "${procedure} ${encoded}"
+            };
+            let tag: str = if channel == "metadata" { "META".clone() } else { "API".clone() }
+            let entry: Entry = make_entry(tag, "info", text)
+            push_limit(mut s.artifacts[i].entries, move entry)
+        },
+        .None => (),
+    }
+}
+
+pub fn add_subscription_log(mut s: State, id: str, level: str, text: str) needs { std.sys.Clock } {
     match find_subscription(mut s, id) {
         .Some(idx) => {
             let entry: Entry = make_entry(level.clone(), tone_of(level), text)
@@ -176,12 +236,12 @@ pub fn add_subscription_log(mut s: State, id: str, level: str, text: str) needs 
     }
 }
 
-pub fn add_stdout_log(mut s: State, level: str, text: str) needs { std.sys.Time } {
+pub fn add_stdout_log(mut s: State, level: str, text: str) needs { std.sys.Clock } {
     let entry: Entry = make_entry(level.clone(), tone_of(level), text)
     push_limit(mut s.stdout, move entry)
 }
 
-pub fn set_subscription_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Time } {
+pub fn set_subscription_status(mut s: State, id: str, status: str, detail: Option<str>) needs { std.sys.Clock } {
     match find_subscription(mut s, id) {
         .Some(idx) => {
             s.subscriptions[idx].status = status.clone()
@@ -199,7 +259,7 @@ pub fn set_subscription_status(mut s: State, id: str, status: str, detail: Optio
     }
 }
 
-pub fn add_subscription_event(mut s: State, id: str, event: std.json.Value) needs { std.sys.Time } {
+pub fn add_subscription_event(mut s: State, id: str, event: std.json.Value) needs { std.sys.Clock } {
     match find_subscription(mut s, id) {
         .Some(idx) => {
             let json: str = ballast.util.encode(event)
@@ -226,6 +286,13 @@ fn tone_of(level: str) -> str {
         return "muted"
     };
     "info"
+}
+
+pub fn selected_artifact_url(s: State) -> Option<str> {
+    if s.selected >= 1u64 && s.selected <= s.artifacts.len() {
+        return s.artifacts[s.selected - 1u64].url.clone()
+    };
+    Option.None
 }
 
 pub fn set_run_status(mut s: State, status: str, error: Option<str>) {
@@ -352,7 +419,7 @@ fn transparent_color() -> opentui.Rgba {
     opentui.Rgba { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
 }
 
-fn tone_color(tone: str) -> opentui.Rgba {
+pub fn tone_color(tone: str) -> opentui.Rgba {
     if tone == "error" {
         return red_color()
     };
@@ -494,6 +561,13 @@ fn build_entry_lines(entries: [Entry], inner_width: u64) -> Vec<RenderLine> {
     out
 }
 
+fn artifact_label(a: ArtifactPane) -> str {
+    match a.title {
+        .Some(title) => if title == a.name { a.name.clone() } else { "${title} (${a.name})" },
+        .None => a.name.clone(),
+    }
+}
+
 fn build_side_rows(s: State) -> Vec<SideRow> {
     let rows: Vec<SideRow> = Vec.new<SideRow>()
     rows.push(SideRow { text: "OUTPUT".clone(), key: -1i64, dim: true, tone: "muted".clone() })
@@ -502,13 +576,31 @@ fn build_side_rows(s: State) -> Vec<SideRow> {
     let stdout_count: u64 = output_count(s.stdout)
     let stdout_suffix: str = if stdout_count > 0u64 { " (${stdout_count})" } else { "" }
     rows.push(SideRow { text: "${stdout_prefix}stdout${stdout_suffix}", key: 0i64, dim: false, tone: "info".clone() })
+    rows.push(SideRow { text: "ARTIFACTS".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    if s.artifacts.len() == 0u64 {
+        rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
+    };
+    for i in 0..s.artifacts.len() {
+        let artifact: ArtifactPane = s.artifacts[i]
+        let key: i64 = (1u64 + i).to_i64()
+        let prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
+        let count: u64 = output_count(artifact.entries)
+        let suffix: str = if count > 0u64 { " (${count})" } else { "" }
+        rows.push(SideRow {
+            text: "${prefix}● ${artifact_label(artifact)}${suffix}",
+            key,
+            dim: false,
+            tone: "status".clone()
+        })
+    };
+    let resources_base: u64 = 1u64 + s.artifacts.len()
     rows.push(SideRow { text: "RESOURCES".clone(), key: -1i64, dim: true, tone: "muted".clone() })
     if s.resources.len() == 0u64 {
         rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
     };
     for i in 0..s.resources.len() {
         let r: ResourcePane = s.resources[i]
-        let key: i64 = (1u64 + i).to_i64()
+        let key: i64 = (resources_base + i).to_i64()
         let prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
         let count: u64 = output_count(r.entries)
         let suffix: str = if count > 0u64 { " (${count})" } else { "" }
@@ -519,13 +611,14 @@ fn build_side_rows(s: State) -> Vec<SideRow> {
             tone: tone_for_status(r.status.clone())
         })
     };
+    let subscriptions_base: u64 = resources_base + s.resources.len()
     rows.push(SideRow { text: "SUBSCRIPTIONS".clone(), key: -1i64, dim: true, tone: "muted".clone() })
     if s.subscriptions.len() == 0u64 {
         rows.push(SideRow { text: "  (none)".clone(), key: -1i64, dim: true, tone: "muted".clone() })
     };
     for i in 0..s.subscriptions.len() {
         let sub: SubscriptionPane = s.subscriptions[i]
-        let key: i64 = (1u64 + s.resources.len() + i).to_i64()
+        let key: i64 = (subscriptions_base + i).to_i64()
         let prefix: str = if s.selected == key.to_u64() { "▸ " } else { "  " }
         let label: str = match sub.display {
             .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },
@@ -569,6 +662,15 @@ fn add_text(app: u64, parent: u32, text: str, fg: opentui.Rgba, attrs: u32) -> u
     node
 }
 
+fn add_link_text(app: u64, parent: u32, text: str, url: str, fg: opentui.Rgba, attrs: u32) -> u32 needs { opentui.OpenTuiSys } {
+    let node: u32 = opentui.node_new(app, opentui.SCENE_TEXT, parent)
+    if node != 0u32 {
+        opentui.set_text_options(app, node, fg, transparent_color(), attrs, opentui.WRAP_NONE, opentui.ALIGN_LEFT, false)
+        opentui.set_link_text(app, node, text, url, fg, attrs)
+    };
+    node
+}
+
 fn add_row_text(app: u64, parent: u32, text: str, fg: opentui.Rgba, attrs: u32) needs { opentui.OpenTuiSys } {
     let row: u32 = opentui.node_new(app, opentui.SCENE_BOX, parent)
     if row == 0u32 {
@@ -580,12 +682,41 @@ fn add_row_text(app: u64, parent: u32, text: str, fg: opentui.Rgba, attrs: u32) 
     let _ = add_text(app, row, text, fg, attrs)
 }
 
-pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys, std.sys.Time } {
-    let _ = s
-    let columns: u64 = if cols == 0u64 { 80u64 } else { cols }
-    let total_rows: u64 = if rows == 0u64 { 24u64 } else { rows }
-    let body_rows: u64 = if total_rows > 2u64 { total_rows - 2u64 } else { 1u64 }
+pub fn draw_preflight_footer(app: u64, cols: u64, credential_line: str, status_line: str, credential_tone: str, status_tone: str) needs { opentui.OpenTuiSys } {
+    let columns: u64 = if cols < 1u64 { 1u64 } else { cols }
+    let inner: u64 = columns
+    let root: u32 = opentui.scene_begin(app)
+    if root == 0u32 {
+        return
+    };
+    opentui.set_background(app, transparent_color())
+    opentui.flex_direction(app, root, opentui.FLEX_DIRECTION_COLUMN)
+    opentui.width_pct(app, root, 100.0f32)
+    opentui.height_pct(app, root, 100.0f32)
 
+    let row1: u32 = opentui.node_new(app, opentui.SCENE_BOX, root)
+    opentui.flex_direction(app, row1, opentui.FLEX_DIRECTION_ROW)
+    opentui.width_pct(app, row1, 100.0f32)
+    opentui.height_cells(app, row1, 1.0f32)
+    opentui.overflow(app, row1, 1u32)
+    let _ = add_text(app, row1, fit_text(credential_line.clone(), inner), tone_color(credential_tone.clone()), 0u32)
+
+    let spacer: u32 = opentui.node_new(app, opentui.SCENE_BOX, root)
+    opentui.flex_direction(app, spacer, opentui.FLEX_DIRECTION_ROW)
+    opentui.width_pct(app, spacer, 100.0f32)
+    opentui.height_cells(app, spacer, 1.0f32)
+    opentui.overflow(app, spacer, 1u32)
+
+    let row3: u32 = opentui.node_new(app, opentui.SCENE_BOX, root)
+    opentui.flex_direction(app, row3, opentui.FLEX_DIRECTION_ROW)
+    opentui.width_pct(app, row3, 100.0f32)
+    opentui.height_cells(app, row3, 1.0f32)
+    opentui.overflow(app, row3, 1u32)
+    let _ = add_text(app, row3, fit_text(status_line.clone(), inner), tone_color(status_tone.clone()), 0u32)
+    let _ = opentui.present_split(app)
+}
+
+pub fn sidebar_width(columns: u64) -> u64 {
     let desired_sidebar: u64 = if columns >= 60u64 {
         let third: u64 = (columns * 3u64) / 10u64
         if third < 22u64 { 22u64 } else if third > 34u64 { 34u64 } else { third }
@@ -597,7 +728,25 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
         if half > 1u64 { half - 1u64 } else { 1u64 }
     };
     let max_side: u64 = if columns > 4u64 { columns - 4u64 } else { 1u64 }
-    let sidebar_w: u64 = if desired_sidebar > max_side { max_side } else { desired_sidebar }
+    if desired_sidebar > max_side { max_side } else { desired_sidebar }
+}
+
+pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys, std.sys.Clock } {
+    let _ = s
+    let columns: u64 = if cols == 0u64 { 80u64 } else { cols }
+    let total_rows: u64 = if rows == 0u64 { 24u64 } else { rows }
+    let body_rows: u64 = if total_rows > 2u64 { total_rows - 2u64 } else { 1u64 }
+
+    let sidebar_w: u64 = if columns >= 60u64 {
+        let third: u64 = (columns * 3u64) / 10u64
+        if third < 22u64 { 22u64 } else if third > 34u64 { 34u64 } else { third }
+    } else if columns >= 36u64 {
+        let value: u64 = (columns * 38u64) / 100u64
+        if value < 14u64 { 14u64 } else { value }
+    } else {
+        let half: u64 = columns / 2u64
+        if half > 1u64 { half - 1u64 } else { 1u64 }
+    }
     let right_w: u64 = if columns > sidebar_w + 1u64 { columns - sidebar_w - 1u64 } else { 1u64 }
     let right_inner: u64 = if right_w > 2u64 { right_w - 2u64 } else { 1u64 }
 
@@ -697,10 +846,13 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
     opentui.overflow(app, right, 1u32)
 
     let selected: u64 = s.selected
+    let artifact_count: u64 = s.artifacts.len()
     let header: str = ""
     let header_tone: str = "info"
     let empty_text: str = ""
+    let pinned: Vec<RenderLine> = Vec.new<RenderLine>()
     let content: Vec<RenderLine> = Vec.new<RenderLine>()
+    let link_url: Option<str> = Option.None
     if selected == 0u64 {
         let count: u64 = output_count(s.stdout)
         let unit: str = if count == 1u64 { "line" } else { "lines" }
@@ -708,8 +860,32 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
         header_tone = "info"
         empty_text = if s.run_status == "running" { "(waiting for output…)" } else { "(no output)" }
         content = build_entry_lines(s.stdout.view_of(), right_inner)
-    } else if selected <= s.resources.len() {
-        let idx: u64 = selected - 1u64
+    } else if selected <= artifact_count {
+        let artifact: ArtifactPane = s.artifacts[selected - 1u64]
+        header = "${artifact_label(artifact)} · artifact"
+        header_tone = "status"
+        empty_text = "(no URL)"
+        match artifact.url {
+            .Some(url) => {
+                link_url = Option.Some(url.clone())
+                let wrapped: Vec<str> = wrap_text(url, right_inner)
+                for wi in 0..wrapped.len() {
+                    pinned.push(RenderLine {
+                        time_part: "".clone(),
+                        tag_part: "".clone(),
+                        tone: "link".clone(),
+                        text: wrapped[wi].clone()
+                    })
+                }
+            },
+            .None => (),
+        };
+        let request_lines: Vec<RenderLine> = build_entry_lines(artifact.entries.view_of(), right_inner)
+        for li in 0..request_lines.len() {
+            content.push(request_lines[li].clone())
+        }
+    } else if selected <= artifact_count + s.resources.len() {
+        let idx: u64 = selected - 1u64 - artifact_count
         let r: ResourcePane = s.resources[idx]
         let status_detail: str = match r.error {
             .Some(e) => if r.status == "failed" { " · ${r.status} · ${e}" } else { " · ${r.status}" },
@@ -720,7 +896,7 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
         empty_text = if r.status == "connected" { "(no logs)" } else { "(waiting…)" }
         content = build_entry_lines(r.entries.view_of(), right_inner)
     } else {
-        let idx: u64 = selected - 1u64 - s.resources.len()
+        let idx: u64 = selected - 1u64 - artifact_count - s.resources.len()
         let sub: SubscriptionPane = s.subscriptions[idx]
         let label: str = match sub.display {
             .Some(d) => if d == sub.id { sub.id.clone() } else { "${d} (${sub.id})" },
@@ -746,19 +922,44 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
     let _ = add_text(app, header_row, header.clone(), tone_color(header_tone.clone()), opentui.ATTR_BOLD)
 
     let content_height: u64 = if body_rows > 1u64 { body_rows - 1u64 } else { 1u64 }
-    let max_scroll: i64 = if content.len() > content_height { (content.len() - content_height).to_i64() } else { 0i64 }
+    let pinned_rows: u64 = if pinned.len() < content_height { pinned.len() } else { content_height }
+    for pin_index in 0..pinned_rows {
+        let line: RenderLine = pinned[pin_index]
+        let row: u32 = opentui.node_new(app, opentui.SCENE_BOX, right)
+        opentui.flex_direction(app, row, opentui.FLEX_DIRECTION_ROW)
+        opentui.width_pct(app, row, 100.0f32)
+        opentui.height_cells(app, row, 1.0f32)
+        opentui.overflow(app, row, 1u32)
+        match link_url {
+            .Some(url) => {
+                let _ = add_link_text(app, row, line.text.clone(), url, cyan_color(), opentui.ATTR_UNDERLINE)
+            },
+            .None => {
+                let _ = add_text(app, row, line.text.clone(), cyan_color(), opentui.ATTR_UNDERLINE)
+            },
+        }
+    };
+    let log_height: u64 = if content_height > pinned_rows { content_height - pinned_rows } else { 0u64 }
+    let max_scroll: i64 = if log_height > 0u64 && content.len() > log_height { (content.len() - log_height).to_i64() } else { 0i64 }
     let requested: i64 = if selected < s.scroll.len() { s.scroll[selected] } else { 0i64 }
     let scroll_offset: i64 = if requested < 0i64 { 0i64 } else if requested > max_scroll { max_scroll } else { requested }
     let end_index: i64 = content.len().to_i64() - scroll_offset
-    let start_index: i64 = if end_index > content_height.to_i64() { end_index - content_height.to_i64() } else { 0i64 }
+    let start_index: i64 = if log_height > 0u64 && end_index > log_height.to_i64() { end_index - log_height.to_i64() } else { 0i64 }
 
-    if content.len() == 0u64 {
+    if log_height == 0u64 {
+        if pinned.len() == 0u64 {
+            let empty_row: u32 = opentui.node_new(app, opentui.SCENE_BOX, right)
+            opentui.width_pct(app, empty_row, 100.0f32)
+            opentui.height_cells(app, empty_row, 1.0f32)
+            let _ = add_text(app, empty_row, empty_text.clone(), dim_color(), 0u32)
+        }
+    } else if content.len() == 0u64 && pinned.len() == 0u64 {
         let empty_row: u32 = opentui.node_new(app, opentui.SCENE_BOX, right)
         opentui.width_pct(app, empty_row, 100.0f32)
         opentui.height_cells(app, empty_row, 1.0f32)
         let _ = add_text(app, empty_row, empty_text.clone(), dim_color(), 0u32)
     } else {
-        for row_index in 0..content_height {
+        for row_index in 0..log_height {
             let line_index: i64 = start_index + row_index.to_i64()
             if line_index >= content.len().to_i64() {
                 break
@@ -769,11 +970,22 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
             opentui.width_pct(app, row, 100.0f32)
             opentui.height_cells(app, row, 1.0f32)
             opentui.overflow(app, row, 1u32)
-            let _ = add_text(app, row, line.time_part.clone(), dim_color(), 0u32)
-            if line.tag_part.len > 0u64 {
-                let _ = add_text(app, row, line.tag_part.clone(), tag_color(line.tone.clone()), opentui.ATTR_BOLD)
-            };
-            let _ = add_text(app, row, line.text.clone(), tone_color(line.tone.clone()), 0u32)
+            if line.tone == "link" {
+                match link_url {
+                    .Some(url) => {
+                        let _ = add_link_text(app, row, line.text.clone(), url, cyan_color(), opentui.ATTR_UNDERLINE)
+                    },
+                    .None => {
+                        let _ = add_text(app, row, line.text.clone(), cyan_color(), opentui.ATTR_UNDERLINE)
+                    },
+                }
+            } else {
+                let _ = add_text(app, row, line.time_part.clone(), dim_color(), 0u32)
+                if line.tag_part.len > 0u64 {
+                    let _ = add_text(app, row, line.tag_part.clone(), tag_color(line.tone.clone()), opentui.ATTR_BOLD)
+                };
+                let _ = add_text(app, row, line.text.clone(), tone_color(line.tone.clone()), 0u32)
+            }
         }
     };
 
@@ -786,7 +998,7 @@ pub fn draw(app: u64, s: State, cols: u64, rows: u64) needs { opentui.OpenTuiSys
     opentui.padding(app, footer, opentui.EDGE_LEFT, 1.0f32)
     opentui.padding(app, footer, opentui.EDGE_RIGHT, 1.0f32)
     opentui.set_fill(app, footer, panel_color())
-    let _ = add_text(app, footer, "↑/↓/j/k select · PgUp/PgDn scroll · End follow · q quit", muted_color(), 0u32)
+    let _ = add_text(app, footer, "↑/↓/j/k select · Enter open · PgUp/PgDn scroll · End follow · q quit", muted_color(), 0u32)
     if scroll_offset > 0i64 {
         let _ = add_text(app, footer, "↑ ${scroll_offset} lines (End to follow)", yellow_color(), 0u32)
     }

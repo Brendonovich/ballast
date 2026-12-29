@@ -84,15 +84,16 @@ test("preflight validates config without connecting any resource", async () => {
       Effect.provide(NodePath.layer),
     ),
   );
-  assert.deepEqual(results, [{ id: "main", kind: "obs.connection", ok: true }]);
+  assert.deepEqual(results.credentials, []);
+  assert.deepEqual(results.resources, [{ id: "main", kind: "obs.connection", ok: true }]);
   const failed = await Effect.runPromise(
     preflightScript(example, resources, { main: { url: 123 } }).pipe(
       Effect.provide(NodePath.layer),
     ),
   );
-  assert.equal(failed.length, 1);
-  assert.equal(failed[0]?.ok, false);
-  assert.match(failed[0]?.error ?? "", /Invalid config/);
+  assert.equal(failed.resources.length, 1);
+  assert.equal(failed.resources[0]?.ok, false);
+  assert.match(failed.resources[0]?.error ?? "", /Invalid config/);
   assert.equal(connectCalls, 0);
 });
 
@@ -142,7 +143,7 @@ test("config fields resolve {env:NAME} environment variables", async () => {
         secondary: { url: "mock://secondary" },
       }).pipe(Effect.provide(NodePath.layer)),
     );
-    assert.deepEqual(results, [
+    assert.deepEqual(results.resources, [
       { id: "main", kind: "obs.connection", ok: true },
       { id: "secondary", kind: "obs.connection", ok: true },
     ]);
@@ -161,9 +162,12 @@ test("config fields resolve {env:NAME} environment variables", async () => {
         Effect.provide(NodePath.layer),
       ),
     );
-    assert.equal(missing[0]?.ok, false);
-    assert.match(missing[0]?.error ?? "", /Environment variable "BALLAST_TEST_UNSET_VAR" is not set/);
-    assert.match(missing[0]?.error ?? "", /main\.url/);
+    assert.equal(missing.resources[0]?.ok, false);
+    assert.match(
+      missing.resources[0]?.error ?? "",
+      /Environment variable "BALLAST_TEST_UNSET_VAR" is not set/,
+    );
+    assert.match(missing.resources[0]?.error ?? "", /main\.url/);
 
     await assert.rejects(
       () =>
@@ -237,9 +241,9 @@ test("the Sceneify example runs through a Sceneify MockOBSSocket", async () => {
   const twitchMock = makeTwitchAccountResource(
     (config) =>
       Effect.succeed({
-        clientId: config.clientId,
+        clientId: config.clientId ?? "",
         helix: {} as never,
-        getUserId: Effect.succeed(config.userId),
+        getUserId: Effect.succeed(config.userId ?? ""),
         subscribe: () => Effect.never,
       }),
     () => Effect.void,

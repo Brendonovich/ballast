@@ -20,9 +20,15 @@
 		"schema": "node packages/cli/src/cli.ts schema",
 		"blood:build": ".toolchain/blood build ballast.main -o .build/ballast --dev",
 		"build:cli": "node scripts/build-cli.mjs",
-		"test:blood": "bash scripts/test-blood.sh"
+		"test:blood": "bash scripts/test-blood.sh",
+		"oauth:test": "node scripts/oauth-artery.mjs test",
+		"oauth:build": "node scripts/oauth-artery.mjs build",
+		"oauth:dev": "node scripts/oauth-artery.mjs dev",
+		"oauth:deploy": "node scripts/oauth-artery.mjs deploy"
 	},
 	"devDependencies": {
+		"@babel/core": "7.29.13",
+		"@ballast/artifact": "workspace:*",
 		"@ballast/cli": "workspace:*",
 		"@ballast/core": "workspace:*",
 		"@ballast/obs": "workspace:*",
@@ -30,11 +36,16 @@
 		"@effect/platform-node": "4.1.7",
 		"@sceneify/core": "0.1.1",
 		"@sceneify/sources": "0.1.1",
+		"@solidjs/babel-plugin": "2.0.2",
+		"@solidjs/web": "2.0.3",
+		"@types/babel__core": "7.20.5",
 		"@types/node": "24.13.3",
 		"@types/ws": "8.18.2",
 		"@typescript/native-preview": "7.0.0-dev.20260707.2",
 		"effect": "4.1.7",
 		"oxlint": "^1.98.0",
+		"rolldown": "1.2.19",
+		"solid-js": "2.0.3",
 		"typescript": "^5.9.3",
 		"ws": "8.23.3"
 	}

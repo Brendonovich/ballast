@@ -1,4 +1,11 @@
 import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import type { ApiDeclarationError, ApiStart } from "./api.ts";
+import type {
+  ApiManifest,
+  ArtifactManifest,
+  StoreManifest,
+  UnresolvedManifest,
+} from "./manifest.ts";
 import type { ResourceDeclaration } from "./resource.ts";
 import { Runtime, type RuntimeKey } from "./runtime.ts";
 
@@ -44,9 +51,16 @@ export interface EventSubscription<Event> {
 }
 
 export interface ScriptHostService {
+  /** Whether init is collecting declarations (plan/preflight) or preparing a run. */
+  readonly phase: "plan" | "runtime";
   readonly declare: (declaration: ResourceDeclaration) => Effect.Effect<void>;
   /** Record an integration-defined capability requirement for a declared resource. */
   readonly addRequirement: (resourceId: string, requirement: unknown) => Effect.Effect<void>;
+  readonly declareArtifact: (artifact: ArtifactManifest) => Effect.Effect<void>;
+  readonly declareApi: (api: ApiManifest) => Effect.Effect<void, ApiDeclarationError>;
+  readonly registerApi: (start: ApiStart) => Effect.Effect<void, ApiDeclarationError>;
+  readonly declareStore: (store: StoreManifest) => Effect.Effect<void>;
+  readonly unresolved: (entry: UnresolvedManifest) => Effect.Effect<void>;
   readonly registerRun: (handler: ScriptHandler) => Effect.Effect<void>;
   readonly registerSubscription: <Event>(
     producer: SubscriptionProducer<Event>,
@@ -61,6 +75,9 @@ export interface ScriptHostService {
 export class ScriptHost extends Context.Service<ScriptHost, ScriptHostService>()("ballast-2/ScriptHost") {}
 
 export type Script = Effect.Effect<any, any, ScriptHost>;
+
+/** The type a project entry can `satisfies` to reject runtime-only reads in init. */
+export type Project<E = never> = Effect.Effect<void, E, ScriptHost>;
 
 export function script<Eff extends Effect.Effect<any, any, ScriptHost>, A>(
   program: () => Generator<Eff, A, never>,

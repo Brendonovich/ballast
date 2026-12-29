@@ -1,6 +1,7 @@
 import net from "node:net";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { MessageChannel } from "node:worker_threads";
 import { NodePath } from "@effect/platform-node";
 import {
   Cause,
@@ -17,11 +18,23 @@ import {
   planScript,
   preflightScript,
   runScript,
+  type CredentialAuthorizationInfo,
   type ResourceDefinition,
   type RunObserver,
 } from "@ballast/core";
 import { obsPackage, obsResources } from "@ballast/obs";
 import { twitchPackage, twitchResources } from "@ballast/twitch";
+import {
+  formatTwitchAuthorization,
+  makeTwitchCredential,
+  type ExistingTwitchAuthorization,
+} from "../packages/cli/src/oauth/index.ts";
+import {
+  bundleArtifacts,
+  makeFileStoreHost,
+  startArtifactGateway,
+  type ArtifactGateway,
+} from "../packages/cli/src/artifacts/index.ts";
 
 type Command = "plan" | "preflight" | "schema" | "run" | "check" | "inspect";
 
@@ -37,6 +50,9 @@ const command = commandArg as Command;
 const interactive = interactiveArg === "1";
 
 let socket: net.Socket | undefined;
+let resolveCredentialPrompt: ((confirmed: boolean) => void) | undefined;
+let resolveExistingChoice: ((choice: "existing" | "reauth" | "cancel") => void) | undefined;
+let incoming = "";
 const outbox: string[] = [];
 const send = (message: unknown): void => {
   const line = JSON.stringify(message) + "\n";
@@ -61,8 +77,35 @@ const connect = (): Promise<net.Socket> =>
     s.on("close", () => {
       process.exit(0);
     });
-    s.on("data", () => {
-      // Commands from the host are currently advisory; closing the socket stops the worker.
+    s.on("data", (chunk: string) => {
+      incoming += chunk;
+      while (true) {
+        const newline = incoming.indexOf("\n");
+        if (newline < 0) break;
+        const line = incoming.slice(0, newline);
+        incoming = incoming.slice(newline + 1);
+        if (line.trim().length === 0) continue;
+        try {
+          const message = JSON.parse(line) as {
+            type?: string;
+            confirmed?: boolean;
+            choice?: "existing" | "reauth" | "cancel";
+          };
+          if (message.type === "credentialConfirmation") {
+            const resolve = resolveCredentialPrompt;
+            resolveCredentialPrompt = undefined;
+            resolve?.(message.confirmed !== false);
+          } else if (message.type === "credentialExistingChoice") {
+            const resolve = resolveExistingChoice;
+            resolveExistingChoice = undefined;
+            if (message.choice === "existing" || message.choice === "reauth" || message.choice === "cancel") {
+              resolve?.(message.choice);
+            }
+          }
+        } catch {
+          // Ignore malformed host messages.
+        }
+      }
     });
   });
 
@@ -103,6 +146,62 @@ const loadEnvForConfig = (configPath: string): void => {
   }
 };
 
+const confirmCredentialAuthorization = (
+  info: CredentialAuthorizationInfo,
+): Effect.Effect<void, Error> => {
+  if (socket === undefined) return Effect.void;
+  return Effect.callback((resume) => {
+    const resolver = (confirmed: boolean) => {
+      if (resolveCredentialPrompt === resolver) resolveCredentialPrompt = undefined;
+      if (confirmed) resume(Effect.void);
+      else resume(Effect.fail(new Error("Credential authorization cancelled")));
+    };
+    resolveCredentialPrompt = resolver;
+    send({
+      type: "credentialPrompt",
+      id: info.id,
+      oauth: info.oauth,
+      resources: [...info.resourceIds],
+    });
+    return Effect.sync(() => {
+      if (resolveCredentialPrompt === resolver) resolveCredentialPrompt = undefined;
+    });
+  });
+};
+
+const chooseExistingAuthorization = (
+  info: ExistingTwitchAuthorization,
+): Effect.Effect<boolean, Error> => {
+  if (!(interactive && command === "preflight")) return Effect.succeed(true);
+  if (socket === undefined) return Effect.succeed(true);
+  return Effect.callback((resume) => {
+    const resolver = (choice: "existing" | "reauth" | "cancel") => {
+      if (resolveExistingChoice === resolver) resolveExistingChoice = undefined;
+      if (choice === "existing") resume(Effect.succeed(true));
+      else if (choice === "reauth") resume(Effect.succeed(false));
+      else resume(Effect.fail(new Error("Credential authorization cancelled")));
+    };
+    resolveExistingChoice = resolver;
+    send({
+      type: "credentialExisting",
+      id: info.id,
+      oauth: info.oauth,
+      account: formatTwitchAuthorization(info),
+      login: info.login ?? null,
+      displayName: info.displayName ?? null,
+      userId: info.userId,
+      scopes: [...info.scopes],
+    });
+    return Effect.sync(() => {
+      if (resolveExistingChoice === resolver) resolveExistingChoice = undefined;
+    });
+  });
+};
+
+const oauthCredentials = [
+  makeTwitchCredential({ chooseExistingAuthorization }),
+] as const;
+
 const resolveConfigPath = (scriptPath: string, rawConfig: string): string =>
   rawConfig.length > 0
     ? resolve(rawConfig)
@@ -116,6 +215,25 @@ const readConfigJson = (configPath: string): unknown => {
 const resources = [...obsResources, ...twitchResources] as unknown as ReadonlyArray<
   ResourceDefinition<any, any>
 >;
+
+let activeGateway: ArtifactGateway | undefined;
+
+const artifactLogLevel = (
+  level: string,
+): "debug" | "info" | "warning" | "error" => {
+  switch (level) {
+    case "DEBUG":
+      return "debug";
+    case "WARN":
+    case "WARNING":
+      return "warning";
+    case "ERROR":
+    case "FATAL":
+      return "error";
+    default:
+      return "info";
+  }
+};
 
 const logger = Logger.make<unknown, void>((options) => {
   const annotations = options.fiber.getRef(References.CurrentLogAnnotations) as Record<string, unknown>;
@@ -132,6 +250,12 @@ const logger = Logger.make<unknown, void>((options) => {
     cause = Cause.pretty(options.cause);
     text = text.length > 0 ? text + "\n" + cause : cause;
   }
+  activeGateway?.recordLog({
+    level: artifactLogLevel(level),
+    message: text,
+    ...(typeof resource === "string" ? { unitName: resource } : {}),
+    ...(typeof subscription === "string" ? { unitName: subscription } : {}),
+  });
   send({
     type: "log",
     level,
@@ -142,6 +266,27 @@ const logger = Logger.make<unknown, void>((options) => {
 });
 
 const observer: RunObserver = {
+  artifactsDeclared: (declared) => {
+    send({
+      type: "artifacts",
+      artifacts: declared.map((item) => ({
+        name: item.name,
+        title: item.title ?? null,
+        description: item.description ?? null,
+        url: item.url ?? null,
+        transparent: item.transparent === true,
+      })),
+    });
+  },
+  artifactRequest: (request) => {
+    send({
+      type: "artifactRequest",
+      artifact: request.artifact ?? null,
+      channel: request.channel,
+      procedure: request.procedure,
+      payload: request.payload ?? null,
+    });
+  },
   resourcesDeclared: (declared) => {
     send({
       type: "resources",
@@ -165,6 +310,11 @@ const observer: RunObserver = {
     send({ type: "subscriptionStatus", id, status, error: error ?? null });
   },
   subscriptionEvent: (id, event) => {
+    activeGateway?.recordEvent({
+      event: id,
+      unitName: id,
+      payload: event ?? null,
+    });
     send({ type: "subscriptionEvent", id, event: event ?? null });
   },
 };
@@ -185,7 +335,9 @@ const main = async (): Promise<void> => {
 
   if (command === "plan") {
     const manifest = await Effect.runPromise(
-      planScript(scriptArg, resources).pipe(Effect.provide(NodePath.layer)),
+      planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
+        Effect.provide(NodePath.layer),
+      ),
     );
     finish({ type: "plan", manifest });
     return;
@@ -195,17 +347,43 @@ const main = async (): Promise<void> => {
     const configPath = resolveConfigPath(scriptArg, configArg);
     loadEnvForConfig(configPath);
     const parsed = readConfigJson(configPath);
-    const results = await Effect.runPromise(
-      preflightScript(scriptArg, resources, parsed).pipe(Effect.provide(NodePath.layer)),
+    const report = await Effect.runPromise(
+      preflightScript(scriptArg, resources, parsed, {
+        credentials: [...oauthCredentials],
+        confirmCredentialAuthorization,
+        onCredentialStarted: (info) =>
+          Effect.sync(() => {
+            send({ type: "credentialStarted", id: info.id, oauth: info.oauth });
+          }),
+        onCredentialResult: (result) =>
+          Effect.sync(() => {
+            send({
+              type: "credentialFinished",
+              id: result.id,
+              oauth: result.oauth,
+              ok: result.ok,
+              ...(result.error === undefined ? {} : { error: result.error }),
+            });
+          }),
+      }).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.provide(NodePath.layer),
+      ),
     );
-    finish({ type: "preflight", results });
+    finish({
+      type: "preflight",
+      credentials: report.credentials,
+      resources: report.resources,
+    });
     return;
   }
 
   if (command === "schema") {
     const configPath = resolveConfigPath(scriptArg, configArg);
     const manifest = await Effect.runPromise(
-      planScript(scriptArg, resources).pipe(Effect.provide(NodePath.layer)),
+      planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
+        Effect.provide(NodePath.layer),
+      ),
     );
     const schemaPath = join(
       dirname(configPath),
@@ -235,9 +413,41 @@ const main = async (): Promise<void> => {
     const configPath = resolveConfigPath(scriptArg, configArg);
     loadEnvForConfig(configPath);
     const parsed = readConfigJson(configPath);
+    const scriptPath = resolve(scriptArg);
+    const projectRoot = dirname(scriptPath);
+    const projectName = basename(projectRoot);
+    const entry = relative(projectRoot, scriptPath).split("\\").join("/");
+    let gateway: ArtifactGateway | undefined;
+    let channel: MessageChannel | undefined;
     try {
+      const manifest = await Effect.runPromise(
+        planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
+          Effect.provide(NodePath.layer),
+        ),
+      );
+      const artifacts = manifest.artifacts ?? [];
+      if (artifacts.length > 0) {
+        await bundleArtifacts(projectRoot, artifacts, projectRoot);
+        channel = new MessageChannel();
+        gateway = await startArtifactGateway({
+          projectRoot,
+          projectName,
+          entry,
+          manifest,
+          apiPort: channel.port1,
+          onRequest: (request) => observer.artifactRequest?.(request),
+        });
+        activeGateway = gateway;
+      }
       await Effect.runPromise(
-        runScript(scriptArg, resources, parsed, { observer }).pipe(
+        runScript(scriptArg, resources, parsed, {
+          observer,
+          credentials: [...oauthCredentials],
+          ...(gateway === undefined ? {} : { artifactHost: gateway.host }),
+          ...(channel === undefined ? {} : { artifactPort: channel.port2 }),
+          storeHost: makeFileStoreHost(projectRoot),
+          ...(interactive ? {} : { confirmCredentialAuthorization }),
+        }).pipe(
           Effect.provide(Logger.layer([logger])),
           Effect.provide(NodePath.layer),
         ),
@@ -245,6 +455,9 @@ const main = async (): Promise<void> => {
       if (interactive) {
         send({ type: "done" });
       } else {
+        await gateway?.close();
+        activeGateway = undefined;
+        gateway = undefined;
         finish({ type: "done" });
       }
     } catch (error) {
@@ -252,8 +465,15 @@ const main = async (): Promise<void> => {
       if (interactive) {
         send({ type: "error", message });
       } else {
+        await gateway?.close().catch(() => {});
+        activeGateway = undefined;
+        gateway = undefined;
         finish({ type: "error", message });
       }
+    } finally {
+      activeGateway = undefined;
+      if (gateway !== undefined) await gateway.close().catch(() => {});
+      channel?.port2.close();
     }
     return;
   }

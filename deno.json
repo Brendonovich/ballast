@@ -1,5 +1,6 @@
 {
   "workspace": [
+    "./packages/artifact",
     "./packages/core",
     "./packages/obs",
     "./packages/twitch",

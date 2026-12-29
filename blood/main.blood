@@ -4,20 +4,14 @@ fn color_stdout() -> bool needs { std.sys.Stdio, std.sys.Env } {
     if !std.sys.Stdio.is_tty(1) {
         return false
     };
-    match std.sys.Env.var("NO_COLOR") {
-        .Some(_) => false,
-        .None => true,
-    }
+    std.sys.Env.var("NO_COLOR").is_none()
 }
 
 fn color_stderr() -> bool needs { std.sys.Stdio, std.sys.Env } {
     if !std.sys.Stdio.is_tty(2) {
         return false
     };
-    match std.sys.Env.var("NO_COLOR") {
-        .Some(_) => false,
-        .None => true,
-    }
+    std.sys.Env.var("NO_COLOR").is_none()
 }
 
 fn paint(on: bool, code: str, text: str) -> str {
@@ -253,36 +247,81 @@ pub fn main() -> u8 {
             };
             let script: str = args[1]
             let config_arg: str = if args.len() >= 3u64 { args[2] } else { "" };
-            match ballast.runtime.preflight(script, config_arg) {
-                .Ok(results) => {
-                    let on: bool = color_stdout()
-                    out_line(paint(on, "1", "Resources"))
-                    let failed: bool = false
-                    for i in 0..results.len() {
-                        let result: ballast.runtime.PreflightResult = results[i]
-                        let kind_text: str = paint(on, "90", "(${result.kind})")
-                        let label: str = "${result.id} ${kind_text}"
-                        if result.ok {
-                            out_line("${paint(on, "32", "✓")} ${label}")
+            let term: str = std.sys.Env.var("TERM") ?? ""
+            let interactive: bool = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && term != "dumb"
+            if interactive {
+                match ballast.runtime.preflight_interactive(script, config_arg) {
+                    .Ok(report) => {
+                        let failed: bool = false
+                        for i in 0..report.credentials.len() {
+                            if !report.credentials[i].ok {
+                                failed = true
+                            }
+                        };
+                        for i in 0..report.resources.len() {
+                            if !report.resources[i].ok {
+                                failed = true
+                            }
+                        };
+                        if failed { 1u8 } else { 0u8 }
+                    },
+                    .Err(e) => failure(e),
+                }
+            } else {
+                match ballast.runtime.preflight(script, config_arg) {
+                    .Ok(report) => {
+                        let on: bool = color_stdout()
+                        let failed: bool = false
+                        out_line(paint(on, "1", "Credentials"))
+                        if report.credentials.len() == 0u64 {
+                            out_line(paint(on, "90", "(none)"))
                         } else {
-                            let message: str = match result.error {
-                                .Some(e) => e,
-                                .None => "failed",
-                            };
-                            let err_text: str = paint(on, "31", message.clone())
-                            let mark: str = paint(on, "31", "✗")
-                            out_line("${mark} ${label}: ${err_text}")
-                            failed = true
+                            for i in 0..report.credentials.len() {
+                                let result: ballast.runtime.PreflightCredentialResult = report.credentials[i]
+                                let oauth_text: str = paint(on, "90", "(${result.oauth})")
+                                let label: str = "${result.id} ${oauth_text}"
+                                if result.ok {
+                                    out_line("${paint(on, "32", "✓")} ${label}")
+                                } else {
+                                    let message: str = match result.error {
+                                        .Some(e) => e,
+                                        .None => "failed",
+                                    };
+                                    let err_text: str = paint(on, "31", message.clone())
+                                    let mark: str = paint(on, "31", "✗")
+                                    out_line("${mark} ${label}: ${err_text}")
+                                    failed = true
+                                }
+                            }
+                        };
+                        out_line("")
+                        out_line(paint(on, "1", "Resources"))
+                        for i in 0..report.resources.len() {
+                            let result: ballast.runtime.PreflightResult = report.resources[i]
+                            let kind_text: str = paint(on, "90", "(${result.kind})")
+                            let label: str = "${result.id} ${kind_text}"
+                            if result.ok {
+                                out_line("${paint(on, "32", "✓")} ${label}")
+                            } else {
+                                let message: str = match result.error {
+                                    .Some(e) => e,
+                                    .None => "failed",
+                                };
+                                let err_text: str = paint(on, "31", message.clone())
+                                let mark: str = paint(on, "31", "✗")
+                                out_line("${mark} ${label}: ${err_text}")
+                                failed = true
+                            }
+                        };
+                        if failed {
+                            1u8
+                        } else {
+                            out_line(paint(on, "32", "preflight passed"))
+                            0u8
                         }
-                    };
-                    if failed {
-                        1u8
-                    } else {
-                        out_line(paint(on, "32", "preflight passed"))
-                        0u8
-                    }
-                },
-                .Err(e) => failure(e),
+                    },
+                    .Err(e) => failure(e),
+                }
             }
         } else if command == "schema" {
             if args.len() < 2u64 {

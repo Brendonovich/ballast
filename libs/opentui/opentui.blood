@@ -88,12 +88,22 @@ pub struct Key {
     action: u32
 }
 
+@derive(Copy)
+pub struct Mouse {
+    code: u32,
+    action: u32,
+    x: u32,
+    y: u32
+}
+
 pub extern service OpenTuiSys {
     fn app_new(width: u32, height: u32) -> u64 = "blood_ot_app_new";
+    fn split_app_new(width: u32, height: u32, footer_height: u32) -> u64 = "blood_ot_split_app_new";
     fn app_close(app: u64) -> i32 = "blood_ot_app_close";
     fn resize(app: u64, width: u32, height: u32) -> i32 = "blood_ot_resize";
     fn io_tick(app: u64, now_ns: u64) -> i32 = "blood_ot_io_tick";
     fn next_key(app: u64, mut code: u32, mut modifiers: u32, mut action: u32) -> i32 = "blood_ot_next_key";
+    fn poll_mouse(app: u64, mut code: u32, mut action: u32, mut x: u32, mut y: u32) -> i32 = "blood_ot_next_mouse";
     fn set_background(app: u64, r: u8, g: u8, b: u8, a: u8) -> i32 = "blood_ot_set_background";
     fn scene_begin(app: u64) -> u32 = "blood_ot_scene_begin";
     fn node_new(app: u64, kind: u32, parent: u32) -> u32 = "blood_ot_node_new";
@@ -118,6 +128,17 @@ pub extern service OpenTuiSys {
         z_index: i32
     ) -> i32 = "blood_ot_set_paint";
     fn set_text(app: u64, node: u32, bytes: [u8]) -> i32 = "blood_ot_set_text";
+    fn set_link_text(
+        app: u64,
+        node: u32,
+        bytes: [u8],
+        url: [u8],
+        fg_r: u8,
+        fg_g: u8,
+        fg_b: u8,
+        fg_a: u8,
+        attributes: u32
+    ) -> i32 = "blood_ot_set_link_text";
     fn set_text_options(
         app: u64,
         node: u32,
@@ -135,10 +156,24 @@ pub extern service OpenTuiSys {
         truncate: u32
     ) -> i32 = "blood_ot_set_text_options";
     fn present(app: u64) -> i32 = "blood_ot_present";
+    fn present_split(app: u64) -> i32 = "blood_ot_present_split";
+    fn split_append_line(
+        app: u64,
+        bytes: [u8],
+        r: u8,
+        g: u8,
+        b: u8,
+        attributes: u32,
+        flags: u32
+    ) -> i32 = "blood_ot_split_append_line";
 }
 
 pub fn app_new(width: u32, height: u32) -> u64 needs { OpenTuiSys } {
     OpenTuiSys.app_new(width, height)
+}
+
+pub fn split_app_new(width: u32, height: u32, footer_height: u32) -> u64 needs { OpenTuiSys } {
+    OpenTuiSys.split_app_new(width, height, footer_height)
 }
 
 pub fn app_close(app: u64) needs { OpenTuiSys } {
@@ -160,6 +195,18 @@ pub fn next_key(app: u64) -> Option<Key> needs { OpenTuiSys } {
     let got: i32 = OpenTuiSys.next_key(app, mut code, mut modifiers, mut action)
     if got == 1 {
         return .Some(Key { code, modifiers, action })
+    };
+    .None
+}
+
+pub fn next_mouse(app: u64) -> Option<Mouse> needs { OpenTuiSys } {
+    let code: u32 = 0u32
+    let action: u32 = 0u32
+    let x: u32 = 0u32
+    let y: u32 = 0u32
+    let got: i32 = OpenTuiSys.poll_mouse(app, mut code, mut action, mut x, mut y)
+    if got == 1 {
+        return .Some(Mouse { code, action, x, y })
     };
     .None
 }
@@ -234,12 +281,31 @@ pub fn set_paint(app: u64, node: u32, background: Rgba, border: Rgba, sides: u32
 }
 
 pub fn set_text(app: u64, node: u32, text: str) needs { OpenTuiSys } {
-    let bytes: Vec<u8> = std.text.to_bytes(text)
+    let bytes: [u8] = text
     let _ = OpenTuiSys.set_text(app, node, bytes)
+}
+
+pub fn set_link_text(app: u64, node: u32, text: str, url: str, fg: Rgba, attributes: u32) needs { OpenTuiSys } {
+    let bytes: [u8] = text
+    let url_bytes: [u8] = url
+    let _ = OpenTuiSys.set_link_text(app, node, bytes, url_bytes, fg.r, fg.g, fg.b, fg.a, attributes)
 }
 
 pub fn present(app: u64) -> i32 needs { OpenTuiSys } {
     OpenTuiSys.present(app)
+}
+
+pub fn present_split(app: u64) -> i32 needs { OpenTuiSys } {
+    OpenTuiSys.present_split(app)
+}
+
+pub fn split_append_line(app: u64, text: str, fg: Rgba, attributes: u32) needs { OpenTuiSys } {
+    split_append_line_flags(app, text, fg, attributes, 3u32)
+}
+
+pub fn split_append_line_flags(app: u64, text: str, fg: Rgba, attributes: u32, flags: u32) needs { OpenTuiSys } {
+    let bytes: [u8] = text
+    let _ = OpenTuiSys.split_append_line(app, bytes, fg.r, fg.g, fg.b, attributes, flags)
 }
 
 pub fn set_text_options(app: u64, node: u32, fg: Rgba, bg: Rgba, attributes: u32, wrap_mode: u32, align: u32, truncate: bool) needs { OpenTuiSys } {

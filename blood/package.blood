@@ -1,6 +1,6 @@
 Package {
     name: "ballast"
     entry: "ballast.main"
-    deps: [Dep { name: "opentui", path: "../libs/opentui", allow_ffi: true }]
+    deps: [Dep { name: "opentui", allow_ffi: true }]
     ffi: .Some { value: Ffi {} }
 }

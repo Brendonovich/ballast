@@ -16,7 +16,7 @@ import {
   EventSubSubscriptionError,
   makeSocket,
 } from "./eventsub/index.ts";
-import { validateTwitchAccount } from "./authorization.ts";
+import { validateTwitchAccount, validateUserAccessToken } from "./authorization.ts";
 import { make as makeHelix, type HelixClientService } from "./helix/client.ts";
 import {
   makeClientCredentialsTokenProvider,
@@ -30,9 +30,9 @@ export const DEFAULT_HELIX_URL = "https://api.twitch.tv/helix";
 
 /**
  * Authentication mode, discriminated by `type`. Client credentials use the
- * app's client secret to obtain an app access token; accessToken uses a
- * pre-obtained user token with the scopes the script uses (required for
- * user-scoped Helix calls and EventSub WebSocket subscriptions).
+ * app's client secret to obtain an app access token; accessToken uses whatever
+ * user access token config supplies (directly or resolved from a credential
+ * field reference such as `{credential:my-twitch.accessToken}`).
  */
 export const TwitchAuthSchema = Schema.Union([
   Schema.Struct({
@@ -50,10 +50,10 @@ export const TwitchAuthSchema = Schema.Union([
 export type TwitchAuthConfig = Schema.Schema.Type<typeof TwitchAuthSchema>;
 
 export const TwitchConfigSchema = Schema.Struct({
-  /** Twitch application client id. */
-  clientId: Schema.String,
-  /** Twitch user id this account represents; used to check granted scopes. */
-  userId: Schema.String,
+  /** Twitch application client id; required for clientCredentials, optional with accessToken (resolved from the token if omitted). */
+  clientId: Schema.optional(Schema.String),
+  /** Twitch user id this account represents; required for clientCredentials, optional with accessToken (resolved from the token if omitted). */
+  userId: Schema.optional(Schema.String),
   auth: TwitchAuthSchema,
   /** Overridable for a mock server; defaults to https://api.twitch.tv/helix. */
   helixUrl: Schema.optional(Schema.String),
@@ -80,30 +80,66 @@ export interface TwitchAccountCapability {
   ) => Effect.Effect<void, any, Runtime>;
 }
 
-const connect = (
+const requireConfigString = (
+  value: string | undefined,
+  field: string,
+  mode: string,
+): Effect.Effect<string, Error> =>
+  value === undefined
+    ? Effect.fail(new Error(`Twitch ${mode} auth requires ${field} in config`))
+    : Effect.succeed(value);
+
+export const connectTwitchAccount = (
   config: TwitchConfig,
   context: ResourceConnectContext,
-): Effect.Effect<TwitchAccountCapability, never, Scope.Scope> =>
+): Effect.Effect<TwitchAccountCapability, unknown, Scope.Scope> =>
   Effect.gen(function* () {
     const resourceScope = yield* Scope.Scope;
 
     const httpContext = yield* Layer.build(FetchHttpClient.layer);
     const httpClient = Context.get(httpContext, HttpClient.HttpClient);
     const auth = config.auth;
-    const tokenProvider: TokenProviderService =
-      auth.type === "clientCredentials"
-        ? yield* makeClientCredentialsTokenProvider({
-            clientId: config.clientId,
-            clientSecret: auth.clientSecret,
-            ...(auth.tokenUrl === undefined ? {} : { tokenUrl: auth.tokenUrl }),
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient))
-        : {
-            getToken: Effect.succeed({
-              accessToken: auth.accessToken,
-              clientId: config.clientId,
-            }),
-            refresh: undefined,
-          };
+    let clientId: string;
+    let userId: string;
+    let tokenProvider: TokenProviderService;
+
+    if (auth.type === "clientCredentials") {
+      clientId = yield* requireConfigString(config.clientId, "clientId", auth.type);
+      userId = yield* requireConfigString(config.userId, "userId", auth.type);
+      tokenProvider = yield* makeClientCredentialsTokenProvider({
+        clientId,
+        clientSecret: auth.clientSecret,
+        ...(auth.tokenUrl === undefined ? {} : { tokenUrl: auth.tokenUrl }),
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+    } else {
+      // The Twitch package only consumes the access token config supplies; any
+      // OAuth flow or credential refresh happens above/outside this package.
+      let resolvedClientId = config.clientId;
+      let resolvedUserId = config.userId;
+      if (resolvedClientId === undefined || resolvedUserId === undefined) {
+        const validated = yield* validateUserAccessToken(
+          config,
+          httpClient,
+          auth.accessToken,
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new Error(`Twitch authorization failed for "${context.id}": ${cause.message}`),
+          ),
+        );
+        resolvedClientId ??= validated.clientId;
+        resolvedUserId ??= validated.userId;
+      }
+      clientId = resolvedClientId;
+      userId = resolvedUserId;
+      tokenProvider = {
+        getToken: Effect.succeed({
+          accessToken: auth.accessToken,
+          clientId,
+        }),
+        refresh: undefined,
+      };
+    }
     const helix = yield* makeHelix({
       baseUrl: config.helixUrl ?? DEFAULT_HELIX_URL,
     }).pipe(
@@ -146,10 +182,10 @@ const connect = (
       ),
     );
 
-    const getUserId = Effect.succeed(config.userId);
+    const getUserId = Effect.succeed(userId);
 
     return {
-      clientId: config.clientId,
+      clientId,
       helix,
       getUserId,
       subscribe: (request, handler) =>
@@ -159,6 +195,12 @@ const connect = (
         }),
     };
   });
+
+const connect = (
+  config: TwitchConfig,
+  context: ResourceConnectContext,
+): Effect.Effect<TwitchAccountCapability, unknown, Scope.Scope> =>
+  connectTwitchAccount(config, context);
 
 export const makeTwitchAccountResource = (
   connectAccount: (

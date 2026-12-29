@@ -7,10 +7,17 @@
 		"ballast": "./src/cli.ts"
 	},
 	"dependencies": {
+		"@babel/core": "7.29.13",
+		"@ballast/artifact": "workspace:*",
 		"@ballast/core": "workspace:*",
 		"@ballast/obs": "workspace:*",
 		"@ballast/twitch": "workspace:*",
 		"@effect/platform-node": "4.1.7",
-		"effect": "4.1.7"
+		"@solidjs/babel-plugin": "2.0.2",
+		"@solidjs/web": "2.0.3",
+		"effect": "4.1.7",
+		"rolldown": "1.2.19",
+		"solid-js": "2.0.3",
+		"ws": "8.23.3"
 	}
 }

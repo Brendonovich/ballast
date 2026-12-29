@@ -43,7 +43,7 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const version = process.env.VERSION;
-            for (const pkg of ["core", "obs", "twitch", "cli"]) {
+            for (const pkg of ["artifact", "core", "obs", "twitch", "cli"]) {
               const path = "packages/" + pkg + "/deno.json";
               const config = JSON.parse(fs.readFileSync(path, "utf8"));
               config.version = version;

@@ -1,19 +1,47 @@
+import { MessageChannel } from "node:worker_threads";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Path, Runtime, Schema } from "effect";
+import {
+  Cause,
+  Console,
+  Effect,
+  FileSystem,
+  Formatter,
+  Logger,
+  Option,
+  Path,
+  References,
+  Runtime,
+  Schema,
+  Terminal,
+} from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
+  ballastResourceAnnotation,
+  ballastSubscriptionAnnotation,
   checkScript,
   corePackage,
   filterPackages,
   planScript,
   preflightScript,
   runScript,
+  type CredentialAuthorizationInfo,
   type PackageInfo,
   type PackageResourceField,
 } from "@ballast/core";
 import { obsPackage, obsResources } from "@ballast/obs";
 import { twitchPackage, twitchResources } from "@ballast/twitch";
+import {
+  formatTwitchAuthorization,
+  makeTwitchCredential,
+  type ExistingTwitchAuthorization,
+} from "./oauth/index.ts";
 import { runTui } from "./tui.ts";
+import {
+  bundleArtifacts,
+  makeFileStoreHost,
+  startArtifactGateway,
+  type ArtifactGateway,
+} from "./artifacts/index.ts";
 
 class ReportedFailure extends Error {
   override readonly [Runtime.errorReported] = false;
@@ -24,6 +52,58 @@ const interactiveTerminal = () =>
   process.stdin.isTTY === true &&
   process.stdout.isTTY === true &&
   process.env.TERM !== "dumb";
+
+type ConfirmCredentialAuthorization = (
+  info: CredentialAuthorizationInfo,
+) => Effect.Effect<void, unknown>;
+
+/** Pause before launching the browser so the user sees which credential is being authorized. */
+const makeCredentialAuthorizationPrompt: Effect.Effect<
+  ConfirmCredentialAuthorization,
+  unknown,
+  Terminal.Terminal
+> = Effect.gen(function* () {
+  if (!interactiveTerminal()) {
+    return () => Effect.void;
+  }
+  const terminal = yield* Terminal.Terminal;
+  return (_info: CredentialAuthorizationInfo): Effect.Effect<void, unknown> =>
+    Effect.gen(function* () {
+      yield* terminal.display(
+        "Press Enter to open the authorization page in your browser (Ctrl+C cancels): ",
+      );
+      yield* terminal.readLine.pipe(
+        Effect.mapError(() => new Error("Credential authorization cancelled")),
+      );
+    });
+});
+type ChooseExistingAuthorization = (
+  existing: ExistingTwitchAuthorization,
+) => Effect.Effect<boolean, unknown>;
+
+/** Offer a previously stored OAuth authorization before opening the browser. */
+const makeExistingAuthorizationPrompt: Effect.Effect<
+  ChooseExistingAuthorization,
+  unknown,
+  Terminal.Terminal
+> = Effect.gen(function* () {
+  if (!interactiveTerminal()) {
+    return () => Effect.succeed(true);
+  }
+  const terminal = yield* Terminal.Terminal;
+  return (existing: ExistingTwitchAuthorization): Effect.Effect<boolean, unknown> =>
+    Effect.gen(function* () {
+      yield* terminal.display(
+        `Existing authorization: ${formatTwitchAuthorization(existing)}. Use it? [Y/n] `,
+      );
+      const line = yield* terminal.readLine.pipe(
+        Effect.mapError(() => new Error("Credential authorization cancelled")),
+      );
+      const answer = line.trim().toLowerCase();
+      return !(answer === "n" || answer === "no" || answer === "r" || answer === "reauth");
+    });
+});
+
 const color = (code: number, text: string): string =>
   colorEnabled ? `\x1b[${code}m${text}\x1b[0m` : text;
 const red = (text: string) => color(31, text);
@@ -91,7 +171,9 @@ const planCommand = Command.make(
   },
   Effect.fn(function* ({ script }) {
     const manifest = yield* reportFailure(
-      planScript(script, [...obsResources, ...twitchResources]),
+      planScript(script, [...obsResources, ...twitchResources], {
+        credentials: [makeTwitchCredential()],
+      }),
     );
     yield* Console.log(JSON.stringify(manifest));
   }),
@@ -121,10 +203,34 @@ const preflightCommand = Command.make(
         const parsed = yield* Schema.decodeUnknownEffect(
           Schema.fromJsonString(Schema.Unknown),
         )(text);
-        const results = yield* preflightScript(script, [...obsResources, ...twitchResources], parsed);
-        yield* Console.log(bold("Resources"));
+        const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
+        const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
+        const report = yield* preflightScript(
+          script,
+          [...obsResources, ...twitchResources],
+          parsed,
+          {
+            credentials: [makeTwitchCredential({ chooseExistingAuthorization })],
+            confirmCredentialAuthorization,
+          },
+        );
+        yield* Console.log(bold("Credentials"));
         let failed = false;
-        for (const result of results) {
+        if (report.credentials.length === 0) {
+          yield* Console.log(gray("(none)"));
+        }
+        for (const result of report.credentials) {
+          const label = `${result.id} ${gray("(" + result.oauth + ")")}`;
+          if (result.ok) {
+            yield* Console.log(`${green("✓")} ${label}`);
+          } else {
+            failed = true;
+            yield* Console.log(`${red("✗")} ${label}: ${red(result.error ?? "failed")}`);
+          }
+        }
+        yield* Console.log("");
+        yield* Console.log(bold("Resources"));
+        for (const result of report.resources) {
           const label = `${result.id} ${gray("(" + result.kind + ")")}`;
           if (result.ok) {
             yield* Console.log(`${green("✓")} ${label}`);
@@ -161,7 +267,9 @@ const schemaCommand = Command.make(
             path.join(path.dirname(path.resolve(script)), "ballast.config.json"),
           ),
         );
-        const manifest = yield* planScript(script, [...obsResources, ...twitchResources]);
+        const manifest = yield* planScript(script, [...obsResources, ...twitchResources], {
+          credentials: [makeTwitchCredential()],
+        });
         const schemaPath = path.join(
           path.dirname(configPath),
           path.basename(configPath, path.extname(configPath)) + ".schema.json",
@@ -223,11 +331,120 @@ const runCommand = Command.make(
           Schema.fromJsonString(Schema.Unknown),
         )(text);
         const resources = [...obsResources, ...twitchResources];
-        if (interactive) {
-          yield* runTui(script, resources, parsed);
-        } else {
-          yield* runScript(script, resources, parsed);
-        }
+        let gateway: ArtifactGateway | undefined;
+        let channel: MessageChannel | undefined;
+        const run = Effect.gen(function* () {
+          const manifest = yield* planScript(script, resources, {
+            credentials: [makeTwitchCredential()],
+          });
+          const artifacts = manifest.artifacts ?? [];
+          if (artifacts.length > 0) {
+            const scriptPath = path.resolve(script);
+            const projectRoot = path.dirname(scriptPath);
+            yield* Effect.tryPromise({
+              try: () => bundleArtifacts(projectRoot, artifacts, projectRoot),
+              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+            });
+            const apiChannel = new MessageChannel();
+            channel = apiChannel;
+            gateway = yield* Effect.tryPromise({
+              try: () =>
+                startArtifactGateway({
+                  projectRoot,
+                  projectName: path.basename(projectRoot),
+                  entry: path.relative(projectRoot, scriptPath).split("\\").join("/"),
+                  manifest,
+                  apiPort: apiChannel.port1,
+                }),
+              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+            });
+          }
+          const artifactOptions =
+            gateway === undefined || channel === undefined
+              ? { storeHost: makeFileStoreHost(path.dirname(path.resolve(script))) }
+              : {
+                  artifactHost: gateway.host,
+                  artifactPort: channel.port2,
+                  storeHost: makeFileStoreHost(path.dirname(path.resolve(script))),
+                };
+          if (interactive) {
+            const tuiGateway = gateway;
+            yield* runTui(script, resources, parsed, {
+              credentials: [makeTwitchCredential()],
+              ...artifactOptions,
+              ...(tuiGateway === undefined
+                ? {}
+                : {
+                    onLog: (line: Parameters<ArtifactGateway["recordLog"]>[0]) =>
+                      tuiGateway.recordLog(line),
+                    bindArtifactRequests: (listener) =>
+                      tuiGateway.setRequestListener(listener),
+                  }),
+            });
+          } else {
+            const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
+            const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
+            const run = runScript(script, resources, parsed, {
+              credentials: [makeTwitchCredential({ chooseExistingAuthorization })],
+              confirmCredentialAuthorization,
+              ...artifactOptions,
+            });
+            if (gateway === undefined) {
+              yield* run;
+            } else {
+              const sink = gateway;
+              const logger = Logger.make<unknown, void>((options) => {
+                const annotations = options.fiber.getRef(References.CurrentLogAnnotations) as Record<
+                  string,
+                  unknown
+                >;
+                const resource = annotations[ballastResourceAnnotation];
+                const subscription = annotations[ballastSubscriptionAnnotation];
+                const level = String(options.logLevel).toUpperCase();
+                const messages = Array.isArray(options.message)
+                  ? options.message
+                  : [options.message];
+                const parts = messages.map((message) =>
+                  typeof message === "string"
+                    ? message
+                    : Formatter.format(message, { space: 2 }),
+                );
+                let text = parts.join(" ");
+                if (options.cause.reasons.length > 0) {
+                  const cause = Cause.pretty(options.cause);
+                  text = text.length > 0 ? text + "\n" + cause : cause;
+                }
+                const mapped =
+                  level === "DEBUG"
+                    ? "debug"
+                    : level === "WARN" || level === "WARNING"
+                      ? "warning"
+                      : level === "ERROR" || level === "FATAL"
+                        ? "error"
+                        : "info";
+                sink.recordLog({
+                  level: mapped,
+                  message: text,
+                  ...(typeof resource === "string"
+                    ? { unitName: resource }
+                    : typeof subscription === "string"
+                      ? { unitName: subscription }
+                      : {}),
+                });
+                Logger.defaultLogger.log(options);
+              });
+              yield* Effect.provide(run, Logger.layer([logger]));
+            }
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.promise(async () => {
+              await gateway?.close().catch(() => {});
+              channel?.port2.close();
+            }),
+          ),
+        );
+        yield* run;
       }),
     );
     if (!interactive) {
@@ -264,6 +481,18 @@ const formatFields = (
 const formatPackage = (pkg: PackageInfo): ReadonlyArray<string> => {
   const lines = [`${bold(pkg.name)} ${gray("— " + pkg.description)}`];
   if (pkg.exports.length > 0) lines.push(`  exports: ${pkg.exports.join(", ")}`);
+  if (pkg.credentials.length > 0) {
+    lines.push(`  credentials (${pkg.credentials.length})`);
+    for (const credential of pkg.credentials) {
+      lines.push(`    ${credential.domain}`);
+      if (credential.fields.length === 0) {
+        lines.push("      config: (none)");
+      } else {
+        lines.push("      config:");
+        lines.push(...formatFields(credential.fields, "        "));
+      }
+    }
+  }
   lines.push(`  resources (${pkg.resources.length})`);
   for (const resource of pkg.resources) {
     lines.push(`    ${resource.kind}`);
@@ -342,7 +571,7 @@ const cli = Command.make("ballast").pipe(
 );
 
 cli.pipe(
-  Command.run({ version: "0.1.0" }),
+  Command.run({ version: "0.1.1" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 );

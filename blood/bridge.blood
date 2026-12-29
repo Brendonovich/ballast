@@ -39,8 +39,8 @@ fn write_raw(raw: i32, bytes: [u8]) -> Result<(), str> needs { std.sys.Net } {
 
 fn wait_readable(raw: i32, timeout_ns: u64) -> bool needs { std.sys.Poll } {
     let result: Result<bool, std.sys.IoError> = try {
-        let mut poll: std.sys.Poller = std.sys.Poll.open()?
-        std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: 1u64 }, std.sys.interest(std.sys.READABLE))?
+        let poll: std.sys.Poller = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: 1u64 }, std.sys.Interest.of(.Readable))?
         let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
         let count: u64 = std.sys.Poll.wait(mut poll, mut ready, .Some(timeout_ns))?
         let _ = try { std.sys.Poll.close(mut poll)? } catch { _ => () }
@@ -48,16 +48,14 @@ fn wait_readable(raw: i32, timeout_ns: u64) -> bool needs { std.sys.Poll } {
     } catch {
         e => .Err(e),
     };
-    match result {
-        .Ok(v) => v,
-        .Err(_) => false,
-    }
+    result.unwrap_or(false)
 }
 
 fn path_dirname(path: str) -> str {
     let idx: i64 = -1
     for i in 0..path.len {
-        if path.byte(i) == '/' {
+        let byte: u8 = path.byte(i)
+        if byte == 47u8 || byte == 92u8 {
             idx = i.to_i64()
         }
     };
@@ -65,9 +63,67 @@ fn path_dirname(path: str) -> str {
         return "."
     };
     if idx == 0 {
-        return "/"
+        return path[0..1u64].clone()
+    };
+    if idx == 2 && path.byte(1) == 58u8 {
+        return path[0..3u64].clone()
     };
     path[0..idx.to_u64()].clone()
+}
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs, std.sys.FsSys } {
+    let found: bool = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        _ => false,
+    };
+    found
+}
+
+fn self_dir() -> Option<str> needs { std.sys.Process } {
+    try {
+        .Some(std.sys.Process.self_path()?)
+    } catch {
+        _ => .None,
+    }
+}
+
+fn bridge_hook() -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.FsSys } {
+    match self_dir() {
+        .Some(sp) => {
+            let dir: str = path_dirname(sp)
+            let base: str = path_dirname(dir)
+            let hook: str = "${base}/sdk-hook.mjs"
+            if path_exists(hook.clone()) {
+                return .Some(hook)
+            };
+            .None
+        },
+        .None => .None,
+    }
+}
+
+fn node_binary() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.FsSys } {
+    match std.sys.Env.var("BALLAST_NODE") {
+        .Some(path) => if path.len > 0u64 { return path.clone() },
+        .None => (),
+    };
+    match self_dir() {
+        .Some(sp) => {
+            let dir: str = path_dirname(sp)
+            let base: str = path_dirname(dir)
+            let windows_node: str = "${base}/runtime/node.exe"
+            if path_exists(windows_node.clone()) {
+                return windows_node
+            };
+            let unix_node: str = "${base}/runtime/node"
+            if path_exists(unix_node.clone()) {
+                return unix_node
+            };
+            "node"
+        },
+        .None => "node",
+    }
 }
 
 fn path_resolve(path: str) -> str needs { std.sys.FsSys } {
@@ -90,42 +146,40 @@ fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
         .Some(path) => if path.len > 0u64 { return path.clone() },
         .None => (),
     };
-    let self_path: Option<str> = try {
-        .Some(std.sys.Process.self_path()?)
-    } catch {
-        _ => .None,
-    };
-    match self_path {
+    match self_dir() {
         .Some(sp) => {
             let dir: str = path_dirname(sp)
             let parent: str = path_dirname(dir)
-            let candidate: str = "${parent}/bridge/main.ts"
-            let exists: bool = try {
-                std.sys.Fs.exists(candidate.clone())?
-            } catch {
-                _ => false,
+            let bundled: str = "${parent}/bridge/main.mjs"
+            if path_exists(bundled.clone()) {
+                return bundled
             };
-            if exists {
-                return candidate
+            let source: str = "${parent}/bridge/main.ts"
+            if path_exists(source.clone()) {
+                return source
             };
-            let cwd_candidate: str = path_resolve("bridge/main.ts")
-            let cwd_exists: bool = try {
-                std.sys.Fs.exists(cwd_candidate.clone())?
-            } catch {
-                _ => false,
+            let cwd_bundled: str = path_resolve("bridge/main.mjs")
+            if path_exists(cwd_bundled.clone()) {
+                return cwd_bundled
             };
-            if cwd_exists {
-                return cwd_candidate
+            let cwd_source: str = path_resolve("bridge/main.ts")
+            if path_exists(cwd_source.clone()) {
+                return cwd_source
             };
-            return candidate
+            return source
         },
-        .None => path_resolve("bridge/main.ts"),
-    }
+        .None => (),
+    };
+    let cwd_bundled: str = path_resolve("bridge/main.mjs")
+    if path_exists(cwd_bundled.clone()) {
+        return cwd_bundled
+    };
+    path_resolve("bridge/main.ts")
 }
 
 pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool) -> Result<Bridge, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
     let listen_result: Result<std.os.Fd, std.sys.IoError> = try {
-        .Ok(std.sys.Net.listen(2130706433u32, 0u16, 1)?)
+        .Ok(std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 1 })?)
     } catch {
         e => .Err(e),
     };
@@ -148,7 +202,16 @@ pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool
         },
     };
     let entry: str = bridge_entry()
-    let cmd: std.sys.Command = std.sys.command("node")
+    let node: str = node_binary()
+    let cmd: std.sys.Command = std.sys.command(node)
+    match bridge_hook() {
+        .Some(hook) => {
+            std.sys.arg(mut cmd, "--no-warnings=ExperimentalWarning")
+            std.sys.arg(mut cmd, "--import")
+            std.sys.arg(mut cmd, hook)
+        },
+        .None => (),
+    };
     std.sys.arg(mut cmd, entry)
     std.sys.arg(mut cmd, "${port}")
     std.sys.arg(mut cmd, command)
@@ -191,6 +254,9 @@ pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool
         },
     };
     let client_raw: i32 = std.os.into_raw(move client_fd)
+    let client_for_mode: std.os.Fd = std.os.from_raw(client_raw)
+    let _ = try { std.sys.Net.set_nonblocking(client_for_mode, true)? } catch { _ => () }
+    let _ = std.os.into_raw(move client_for_mode)
     .Ok(Bridge {
         fd: client_raw,
         child: Option.Some(child),
@@ -205,17 +271,15 @@ pub fn send(mut b: Bridge, value: std.json.Value) -> Result<(), str> needs { std
     };
     let text: str = ballast.util.encode(value)
     let line: str = "${text}\n"
-    write_raw(b.fd, std.text.to_bytes(line))
+    let line_bytes: [u8] = line
+    write_raw(b.fd, line_bytes)
 }
 
 fn parse_line(line: str) -> Option<std.json.Value> {
     if line.len == 0u64 {
         return .None
     };
-    match ballast.util.parse(line) {
-        .Ok(v) => .Some(v),
-        .Err(_) => .None,
-    }
+    ballast.util.parse(line).ok()
 }
 
 pub fn read_message(mut b: Bridge, timeout_ns: u64) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll } {
@@ -275,6 +339,28 @@ pub fn fill(mut b: Bridge) -> bool needs { std.sys.Net } {
             b.open = false
             false
         },
+    }
+}
+
+pub fn poll_fill(mut b: Bridge) -> bool needs { std.sys.Net } {
+    if !b.open {
+        return false
+    };
+    let fd: std.os.Fd = std.os.from_raw(b.fd)
+    let outcome: Result<u64, std.sys.IoError> = try {
+        .Ok(std.sys.Net.recv_upto(fd, mut b.inbox, 8192)?)
+    } catch {
+        e => .Err(e),
+    };
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(n) => if n == 0u64 {
+            b.open = false
+            false
+        } else {
+            true
+        },
+        .Err(_) => true,
     }
 }
 

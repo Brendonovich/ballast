@@ -8,19 +8,44 @@ export {
   preflightScript,
   runScript,
   loadScript,
+  type CredentialAuthorizationInfo,
   type Manifest,
   type ManifestDeclaration,
+  type PlanScriptOptions,
+  type PreflightCredentialResult,
   type PreflightReport,
   type PreflightResourceResult,
+  type PreflightScriptOptions,
   type RunScriptOptions,
 } from "./runner.ts";
+export {
+  collectCredentialFieldReferences,
+  credentialDomainOf,
+  findCredentialDefinition,
+  normalizeCredentialReference,
+  normalizeCredentialSource,
+  parseCredentialFieldReference,
+  resolveConfigCredentialFields,
+  type CredentialCapability,
+  type CredentialConnectContext,
+  type CredentialDefinition,
+  type CredentialFieldReference,
+  type CredentialFieldValue,
+  type CredentialFields,
+  type CredentialResourceUsage,
+  type CredentialService,
+  type CredentialTarget,
+} from "./credential.ts";
 export {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
   errorMessage,
+  artifactPaneKey,
   resourcePaneKey,
   stdoutPaneKey,
   subscriptionPaneKey,
+  type ArtifactDeclarationInfo,
+  type ArtifactRequestInfo,
   type ResourceDeclarationInfo,
   type ResourceStatus,
   type RunObserver,
@@ -34,6 +59,7 @@ export {
   makeSubscription,
   ScriptHost,
   type EventSubscription,
+  type Project,
   type Script,
   type ScriptHandler,
   type ScriptHostService,
@@ -44,6 +70,7 @@ export { Runtime, runtimeKey, makeRuntime, type RuntimeKey, type RuntimeService 
 export {
   describePackage,
   filterPackages,
+  type PackageCredentialInfo,
   type PackageDescriptor,
   type PackageInfo,
   type PackageRequestInfo,
@@ -53,14 +80,66 @@ export {
   type PackageSubscriptionInfo,
 } from "./inspect.ts";
 export { corePackage } from "./catalog.ts";
+export { captureSource, type DeclarationSource } from "./source.ts";
+export {
+  ManifestSchema,
+  SourceLocationSchema,
+  ArtifactManifestSchema,
+  ApiProcedureManifestSchema,
+  ApiManifestSchema,
+  StoreKindSchema,
+  StoreManifestSchema,
+  UnresolvedManifestSchema,
+  artifactManifestKey,
+  storeManifestKey,
+  type SourceLocation,
+  type ArtifactManifest,
+  type ApiProcedureManifest,
+  type ApiManifest,
+  type StoreKind,
+  type StoreManifest,
+  type UnresolvedManifest,
+} from "./manifest.ts";
+export {
+  Artifact,
+  ArtifactDeclarationError,
+  ArtifactUrlUnavailableError,
+  artifactPageUrl,
+  unresolvedArtifactUrl,
+  type ArtifactHandle,
+  type ArtifactHost,
+  type ArtifactOptions,
+} from "./artifact.ts";
+export * as Api from "./api.ts";
+export { ApiDeclarationError, toApiManifest, toApiProcedureManifest, type ApiStart } from "./api.ts";
+export * as Store from "./store.ts";
+export {
+  StoreHost,
+  StoreHostMemory,
+  makeStoreHostMemory,
+  type Counter,
+  type CounterOptions,
+  type StoreHostService,
+  type StoreLoadSpec,
+} from "./store.ts";
+export {
+  serveArtifactRpc,
+  makeArtifactRpcClient,
+  isArtifactHostMessage,
+  isArtifactWorkerMessage,
+  type ArtifactHostMessage,
+  type ArtifactWorkerMessage,
+} from "./artifact-rpc.ts";
 export {
   configFileSchema,
   configSchemaMetadata,
+  credentialConfigSchemaMetadata,
   resolveConfigEnv,
   resourceId,
   resourceRuntimeKey,
   type ConfigSchemaDocument,
   type ResourceConnectContext,
+  type ResourceCredentialFieldReference,
   type ResourceDeclaration,
   type ResourceDefinition,
 } from "./resource.ts";
