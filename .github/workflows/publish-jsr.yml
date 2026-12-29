@@ -52,6 +52,29 @@ jobs:
           '
       - name: Install dependencies
         run: deno install
+      - name: Ensure JSR packages exist
+        env:
+          JSR_TOKEN: ${{ secrets.JSR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${JSR_TOKEN:-}" ]; then
+            echo "JSR_TOKEN secret is required to create missing JSR packages" >&2
+            exit 1
+          fi
+          for pkg in artifact core obs twitch cli; do
+            status=$(curl -s -o /dev/null -w "%{http_code}" "https://api.jsr.io/scopes/ballast/packages/$pkg")
+            if [ "$status" = "404" ]; then
+              echo "creating @ballast/$pkg on JSR"
+              curl -fsS -X POST "https://api.jsr.io/scopes/ballast/packages" \
+                -H "Authorization: Bearer $JSR_TOKEN" \
+                -H "Content-Type: application/json" \
+                -d "{\"package\":\"$pkg\"}"
+              echo
+            elif [ "$status" != "200" ]; then
+              echo "unexpected status $status checking @ballast/$pkg" >&2
+              exit 1
+            fi
+          done
       - name: Publish to JSR
         run: |
           if [ -n "${JSR_TOKEN:-}" ]; then
