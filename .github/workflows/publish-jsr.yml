@@ -58,7 +58,7 @@ jobs:
               process.stdin.on("data", (chunk) => (input += chunk));
               process.stdin.on("end", () => {
                 const meta = JSON.parse(input);
-                process.exit((meta.versions ?? []).includes(process.argv[1]) ? 0 : 1);
+                process.exit(Object.hasOwn(meta.versions ?? {}, process.argv[1]) ? 0 : 1);
               });
             ' "$version"; then
               echo "skipping $name@$version (already published)"
