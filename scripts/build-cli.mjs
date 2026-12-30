@@ -159,6 +159,8 @@ run("bun", [
   "--external",
   "@ballast/core",
   "--external",
+  "@ballast/lifx",
+  "--external",
   "@ballast/obs",
   "--external",
   "@ballast/twitch",
@@ -177,6 +179,7 @@ run("bun", [
 //    when the user project has not installed them.
 const sdkPackages = {
   core: ["index"],
+  lifx: ["index"],
   obs: ["index"],
   twitch: ["index"],
   websocket: ["index"],

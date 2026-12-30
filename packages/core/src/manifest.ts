@@ -61,6 +61,7 @@ export const ManifestSchema = Schema.Struct({
       kind: Schema.String,
       configSchema: Schema.Unknown,
       requirements: Schema.Array(Schema.Unknown),
+      configOptional: Schema.optional(Schema.Boolean),
     }),
   ),
   configSchema: Schema.Unknown,

@@ -22,6 +22,7 @@ import {
   type ResourceDefinition,
   type RunObserver,
 } from "@ballast/core";
+import { lifxResources } from "@ballast/lifx";
 import { obsPackage, obsResources } from "@ballast/obs";
 import { twitchPackage, twitchResources } from "@ballast/twitch";
 import { websocketPackage, webSocketResources } from "@ballast/websocket";
@@ -214,7 +215,12 @@ const readConfigJson = (configPath: string): unknown => {
   return JSON.parse(text);
 };
 
-const resources = [...webSocketResources, ...obsResources, ...twitchResources] as unknown as ReadonlyArray<
+const resources = [
+  ...webSocketResources,
+  ...obsResources,
+  ...twitchResources,
+  ...lifxResources,
+] as unknown as ReadonlyArray<
   ResourceDefinition<any, any>
 >;
 

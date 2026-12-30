@@ -1,0 +1,9 @@
+{
+  "$schema": "./ballast.config.schema.json",
+  "bedroom": {
+    "host": "192.168.0.59"
+  },
+  "enderman": {
+    "host": "192.168.0.141"
+  }
+}

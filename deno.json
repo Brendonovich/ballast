@@ -4,6 +4,7 @@
     "./packages/core",
     "./packages/obs",
     "./packages/twitch",
+    "./packages/lifx",
     "./packages/websocket",
     "./packages/cli"
   ],

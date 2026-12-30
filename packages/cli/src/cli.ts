@@ -29,12 +29,18 @@ import {
   type PackageInfo,
   type PackageResourceField,
 } from "@ballast/core";
+import { lifxPackage, lifxResources } from "@ballast/lifx";
 import { obsPackage, obsResources } from "@ballast/obs";
 import { twitchPackage, twitchResources } from "@ballast/twitch";
 import { websocketPackage, webSocketResources } from "@ballast/websocket";
 
-const allResources = [...webSocketResources, ...obsResources, ...twitchResources];
-const packages = [corePackage, websocketPackage, obsPackage, twitchPackage];
+const allResources = [
+  ...webSocketResources,
+  ...obsResources,
+  ...twitchResources,
+  ...lifxResources,
+];
+const packages = [corePackage, websocketPackage, obsPackage, twitchPackage, lifxPackage];
 import {
   formatTwitchAuthorization,
   makeTwitchCredential,
