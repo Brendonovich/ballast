@@ -41,8 +41,9 @@ connections. Program or producer failure interrupts the other branch and fails
 the run. A subscription declaration alone does not keep the run alive: include
 its `.forEach(...)` Effect in the returned program, or return `Effect.never`
 for an API-only service. The runner supplies `Runtime`,
-`Socket.WebSocketConstructor` and `StoreHost`; all other required services must
-be provided by the program.
+`Socket.WebSocketConstructor`, `StoreHost` and `HttpClient.HttpClient`
+(backed by `FetchHttpClient`); all other required services must be provided by
+the program.
 
 ## Blood runtime (current vertical slice)
 
@@ -197,8 +198,9 @@ preview). A WebSocket server resource's pane under `RESOURCES` also shows its
 bound address, active client count, client connect/disconnect lines (with
 remote address and request path when available), and per-client message
 metadata. Runtime provides an observed
-`Socket.WebSocketConstructor` to handlers, subscriptions, resource connects
-and layers provided around the returned program, and an observed `SocketServer.SocketServer` when a
+`Socket.WebSocketConstructor` and `HttpClient.HttpClient` to handlers,
+subscriptions, resource connects and layers provided around the returned
+program, and an observed `SocketServer.SocketServer` when a
 server resource is declared at the top level with
 `import * as WebSocket from "@ballast/websocket"` and
 `const echo = yield* WebSocket.WebSocketServer("echo")`; its `host`/`port`
@@ -249,8 +251,10 @@ the script or connect to anything:
     only to script files and local helpers, not `node_modules` dependencies.
   - `fetch`, `XMLHttpRequest`, `EventSource`, `navigator`, `http`/`https`
     imports, and all `node:*` imports → Effect's HTTP client
-    (`HttpClient.HttpClient` with `FetchHttpClient.layer` from `effect/http`) or
-    socket APIs as appropriate.
+    (`HttpClient.HttpClient` from `effect/http`, provided by the Ballast runtime)
+    or socket APIs as appropriate. Importing `FetchHttpClient` or providing a
+    `Socket.layerWebSocketConstructorGlobal` layer is rejected because those
+    platform layers are supplied at runtime.
   - `console`, `globalThis.console`, imported console modules, and Node
     logging/process paths such as `process.stdout.write` → `Effect.log` (or
     `Effect.logInfo`, `Effect.logWarning`, `Effect.logError`).

@@ -1,4 +1,5 @@
 import { Effect, Layer } from "effect";
+import { HttpClient } from "effect/http";
 import { Sceneify } from "@sceneify/core";
 import * as Ballast from "@ballast/core";
 import { OBS } from "@ballast/obs";
@@ -22,3 +23,6 @@ export const effectInitializer = Ballast.script(Effect.succeed(Effect.void));
 export const invalidEffectInitializer = Ballast.script(Effect.void);
 // @ts-expect-error ScriptHost is not supplied at runtime
 export const runtimeDeclaration = Ballast.script(Effect.succeed(Effect.asVoid(Ballast.ScriptHost)));
+export const runtimeHttpClient = Ballast.script(
+  Effect.succeed(Effect.asVoid(HttpClient.HttpClient)),
+) satisfies Ballast.Project;

@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import type { HttpClient } from "effect/http";
 import type { Scope } from "effect/Scope";
 import {
   normalizeCredentialSource,
@@ -102,7 +103,7 @@ export interface ResourceDefinition<Config, Capability> {
   readonly connect: (
     config: Config,
     context: ResourceConnectContext,
-  ) => Effect.Effect<Capability, unknown, Scope>;
+  ) => Effect.Effect<Capability, unknown, Scope | HttpClient.HttpClient>;
   /**
    * Optionally discover credential references from this resource's env-resolved
    * raw config before validation, so referenced credentials can be authorized
