@@ -187,8 +187,9 @@ events it has emitted. Selecting an artifact prints its stable URL pinned at the
 top as a clickable link; Enter opens it in the browser, with the artifact's API
 request log scrolling below it. Resource lifecycle entries show
 connecting/connected, auto-reconnect status (reconnecting then reconnected for
-OBS and the Twitch EventSub socket), disconnected when the runtime scope
-closes, and failures with their error. WebSocket panes show connection status
+OBS and the Twitch EventSub socket), startup connection failures that report
+the error and keep retrying while the rest of the script starts, disconnected
+when the runtime scope closes, and failures with their error. WebSocket panes show connection status
 and inbound/outbound message metadata (direction, text/binary, bytes, text
 preview). A WebSocket server resource's pane under `RESOURCES` also shows its
 bound address, active client count, client connect/disconnect lines (with
@@ -208,6 +209,14 @@ Up/Down (or Tab) to select a sidebar item, PgUp/PgDn or the mouse wheel over
 the right pane to scroll its content, End to return to following live output,
 and `q` or Ctrl+C to stop the run and close the runtime scope. When output is not a TTY (pipes, CI), `run` keeps the plain
 non-interactive behavior.
+
+By default, a resource that fails to connect during startup does not abort the
+run: Ballast logs the failure, marks the resource as reconnecting, retries the
+connection with the configured delay (one second by default), and lets the
+rest of the script start. Resource-dependent operations wait for their resource
+to connect. Pass `--fail-fast` to `ballast run` to exit immediately on the
+first startup connection failure and mark the resource failed, as previous
+versions always did.
 
 ## Checking scripts
 

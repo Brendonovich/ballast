@@ -70,7 +70,7 @@ export {
   type SubscriptionOptions,
   type SubscriptionProducer,
 } from "./script.ts";
-export { Runtime, runtimeKey, makeRuntime, type RuntimeKey, type RuntimeService } from "./runtime.ts";
+export { Runtime, runtimeKey, type RuntimeKey, type RuntimeService } from "./runtime.ts";
 export {
   describePackage,
   filterPackages,
@@ -83,7 +83,6 @@ export {
   type PackageResourceVariant,
   type PackageSubscriptionInfo,
 } from "./inspect.ts";
-export { ballastPackage, corePackage } from "./catalog.ts";
 export { captureSource, type DeclarationSource } from "./source.ts";
 export {
   ManifestSchema,

@@ -10,7 +10,7 @@ import { Deferred, Effect, Fiber, Layer, Logger, Ref, Stream } from "effect";
 import { Socket } from "effect/socket";
 
 import { planScript, runScript } from "@ballast/core";
-import { twitchAccountResource } from "@ballast/twitch";
+import { twitchAccountResource } from "../packages/twitch/src/resource.ts";
 import { layerFromFunction } from "../packages/twitch/src/eventsub/registrar.ts";
 import { make as makeSocket } from "../packages/twitch/src/eventsub/socket.ts";
 import { subscriptionRequest } from "../packages/twitch/src/eventsub/subscriptions.ts";
