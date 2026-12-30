@@ -10,5 +10,6 @@
 	"dependencies": {
 		"@ballast/core": "workspace:*",
 		"effect": "4.1.7"
-	}
+	},
+	"ballast": "./src/catalog.ts"
 }

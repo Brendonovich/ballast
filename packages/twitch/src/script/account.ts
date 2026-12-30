@@ -11,6 +11,7 @@ import type { TokenProviderError } from "../protocol/token.ts";
 import { INTEGRATION } from "../protocol/topic.ts";
 import {
   twitchAccountKind,
+  twitchAccountResource,
   type TwitchAccountCapability,
 } from "../resource.ts";
 
@@ -71,7 +72,7 @@ export type TwitchConnection = TwitchAccount;
 export const Account = (slot: string): Effect.Effect<TwitchAccount, never, ScriptHost> =>
   Effect.gen(function* () {
     const host = yield* ScriptHost;
-    yield* host.declare({ kind: twitchAccountKind, id: slot });
+    yield* host.declare({ kind: twitchAccountKind, id: slot }, twitchAccountResource);
 
     const key = resourceRuntimeKey<TwitchAccountCapability>(slot);
     const client = Runtime.pipe(

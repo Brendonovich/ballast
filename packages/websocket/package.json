@@ -11,5 +11,6 @@
 		"@ballast/core": "workspace:*",
 		"@effect/platform-node": "4.1.7",
 		"effect": "4.1.7"
-	}
+	},
+	"ballast": "./src/index.ts"
 }

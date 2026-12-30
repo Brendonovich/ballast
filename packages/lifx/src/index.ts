@@ -2,7 +2,12 @@ import { resourceDependencyRequirement, resourceRuntimeKey, Runtime, ScriptHost 
 import { Effect } from "effect";
 import type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
 import type { LifxError, SetOutcome } from "./errors.ts";
-import { lifxBulbKind, lifxSocketKind } from "./resource.ts";
+import {
+  lifxBulbKind,
+  lifxBulbResource,
+  lifxSocketKind,
+  lifxSocketResource,
+} from "./resource.ts";
 
 export { Color } from "./color.ts";
 export type { ColorInput, Hsbk } from "./color.ts";
@@ -55,7 +60,7 @@ const declareSocket = (
 ): Effect.Effect<LifxSocketHandle, never, ScriptHost> =>
   Effect.gen(function* () {
     const host = yield* ScriptHost;
-    yield* host.declare({ kind: lifxSocketKind, id });
+    yield* host.declare({ kind: lifxSocketKind, id }, lifxSocketResource);
     return { id, kind: lifxSocketKind } as LifxSocketHandle;
   });
 
@@ -65,7 +70,7 @@ const declareBulb = (
 ): Effect.Effect<LifxBulbHandle, never, ScriptHost> =>
   Effect.gen(function* () {
     const host = yield* ScriptHost;
-    yield* host.declare({ kind: lifxBulbKind, id });
+    yield* host.declare({ kind: lifxBulbKind, id }, lifxBulbResource);
     yield* host.addRequirement(
       id,
       resourceDependencyRequirement({

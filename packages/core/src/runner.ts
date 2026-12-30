@@ -175,6 +175,22 @@ const initializeScript = (script: Script): Effect.Effect<ScriptProgram, unknown,
 const definitionsByKind = (resources: readonly ResourceDefinition<any, any>[]) =>
   new Map(resources.map((definition) => [definition.kind, definition]));
 
+const declareWithDefinition = (
+  declarations: ResourceDeclaration[],
+  definitions: Map<string, ResourceDefinition<any, any>>,
+  declaration: ResourceDeclaration,
+  definition: ResourceDefinition<any, any> | undefined,
+): Effect.Effect<void> =>
+  declareResource(declarations, declaration).pipe(
+    Effect.tap(
+      definition === undefined || definitions.has(declaration.kind)
+        ? Effect.void
+        : Effect.sync(() => {
+            definitions.set(declaration.kind, definition);
+          }),
+    ),
+  );
+
 interface DependencyOrderItem {
   readonly id: string;
   readonly kind: string;
@@ -288,7 +304,8 @@ export const planScript = (
     let subscriptionCount = 0;
     const host = Layer.succeed(ScriptHost, {
       phase: "plan",
-      declare: (declaration) => declareResource(declarations, declaration),
+      declare: (declaration, definition) =>
+        declareWithDefinition(declarations, definitions, declaration, definition),
       addRequirement: (id, requirement) =>
         Effect.sync(() => {
           const list = requirements.get(id) ?? [];
@@ -711,7 +728,8 @@ export const runScript = (
 
       const host = Layer.succeed(ScriptHost, {
         phase: "runtime",
-        declare: (declaration) => declareResource(declarations, declaration),
+        declare: (declaration, definition) =>
+        declareWithDefinition(declarations, definitions, declaration, definition),
         addRequirement: (id, requirement) =>
           Effect.sync(() => {
             const list = requirements.get(id) ?? [];
@@ -1047,7 +1065,8 @@ export const preflightScript = (
       let api: ApiManifest | undefined;
       const host = Layer.succeed(ScriptHost, {
         phase: "plan",
-        declare: (declaration) => declareResource(declarations, declaration),
+        declare: (declaration, definition) =>
+        declareWithDefinition(declarations, definitions, declaration, definition),
         addRequirement: (id, requirement) =>
           Effect.sync(() => {
             const list = requirements.get(id) ?? [];

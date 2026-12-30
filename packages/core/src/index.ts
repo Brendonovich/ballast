@@ -83,7 +83,7 @@ export {
   type PackageResourceVariant,
   type PackageSubscriptionInfo,
 } from "./inspect.ts";
-export { corePackage } from "./catalog.ts";
+export { ballastPackage, corePackage } from "./catalog.ts";
 export { captureSource, type DeclarationSource } from "./source.ts";
 export {
   ManifestSchema,

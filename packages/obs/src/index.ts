@@ -2,7 +2,12 @@ import { OBSSocket } from "@sceneify/core";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { connectReconnectingOBS, type ReconnectingOBSConnectionOptions } from "./socket.ts";
 import { obsEventNames, obsRequestNames } from "./catalog.ts";
-import { describePackage, resourceRuntimeKey, type ResourceDefinition } from "@ballast/core";
+import {
+  describePackage,
+  resourceRuntimeKey,
+  type PackageDescriptor,
+  type ResourceDefinition,
+} from "@ballast/core";
 import { Runtime } from "@ballast/core";
 import {
   makeSubscription,
@@ -47,14 +52,16 @@ export const obsConnectionResource = makeOBSConnectionResource();
 
 export const obsResources = [obsConnectionResource] as const;
 
-export const obsPackage = describePackage({
+export const ballastPackage: PackageDescriptor = {
   name: "@ballast/obs",
   description: "OBS WebSocket connection resource plus OBS event and request names.",
   resources: obsResources,
   subscriptions: obsEventNames.map((name) => ({ name, type: name, scopes: [] })),
   requests: obsRequestNames.map((name) => ({ name, scopes: [] })),
   exports: ["OBS"],
-});
+};
+
+export const obsPackage = describePackage(ballastPackage);
 
 export interface OBSEvent<Type extends keyof OBSSocket.OBSEventTypes> {
   readonly type: Type;
@@ -90,7 +97,7 @@ const base = {
   connection: (id: string): Effect.Effect<OBSConnection, never, ScriptHost> =>
     Effect.gen(function* () {
       const host = yield* ScriptHost;
-      yield* host.declare({ kind: obsConnectionKind, id });
+      yield* host.declare({ kind: obsConnectionKind, id }, obsConnectionResource);
       const key = resourceRuntimeKey<OBSSocket.OBSSocket>(id);
       const client = Runtime.pipe(Effect.flatMap((runtime) => runtime.get(key)));
       return {
