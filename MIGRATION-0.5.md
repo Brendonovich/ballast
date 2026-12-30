@@ -7,7 +7,7 @@
 Upgrade the CLI and run install in each project:
 
 ```sh
-ballast upgrade --version 0.8.0
+ballast upgrade --version 0.9.0
 ballast install
 ```
 
