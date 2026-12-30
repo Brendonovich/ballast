@@ -95,7 +95,7 @@ const agentsBase = [
   "3. Run `ballast install` to install project dependencies and refresh generated",
   "   project files.",
   "4. Keep resource config in `ballast.config.json` next to the script and point",
-  "   `$schema` at the generated config schema.",
+  "   `$schema` at the generated config schema under `.ballast/`.",
   "",
   "## Rules",
   "",

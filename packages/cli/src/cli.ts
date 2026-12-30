@@ -290,8 +290,10 @@ const schemaCommand = Command.make(
         });
         const schemaPath = path.join(
           path.dirname(configPath),
+          ".ballast",
           path.basename(configPath, path.extname(configPath)) + ".schema.json",
         );
+        yield* fs.makeDirectory(path.dirname(schemaPath), { recursive: true });
         yield* fs.writeFileString(
           schemaPath,
           JSON.stringify(manifest.configSchema, null, 2) + "\n",
@@ -310,7 +312,10 @@ const schemaCommand = Command.make(
           current = parsed as Record<string, unknown>;
         }
         const relative = path.relative(path.dirname(configPath), schemaPath);
-        const schemaRef = relative.startsWith(".") ? relative : "./" + relative;
+        const schemaRef =
+          relative === "." || relative.startsWith("./") || relative.startsWith("../")
+            ? relative
+            : "./" + relative;
         const next = Object.fromEntries([
           ["$schema", schemaRef],
           ...Object.entries(current).filter(([key]) => key !== "$schema"),

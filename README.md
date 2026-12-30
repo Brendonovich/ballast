@@ -115,7 +115,7 @@ subscriptions), `@ballast/twitch` (Twitch account, Helix and EventSub),
 scripts import the packages they need.
 
 Five working examples are included, each in its own folder with its own
-`ballast.config.json` and generated `ballast.config.schema.json`:
+`ballast.config.json` and generated `.ballast/ballast.config.schema.json`:
 `examples/obs/index.ts` uses the raw OBS socket and declares a top-level OBS
 event subscription, `examples/sceneify/index.ts` uses Sceneify declarations
 with `Sceneify.layer` over `obs.layer`, `examples/twitch/index.ts`
@@ -174,8 +174,8 @@ native Blood CLI on an interactive terminal, preflight uses OpenTUI's
 split-footer scrollback mode: completed credential/resource lines are committed
 to terminal scrollback progressively, while the currently authorizing credential
 and `Press Enter...` prompt are rendered in the temporary footer. `schema` plans the script, writes the combined
-config schema next to the config file, and sets the config file's `$schema`
-metadata to reference it.
+config schema under `.ballast/` next to the config file, and sets the config
+file's `$schema` metadata to reference it.
 
 When `run` is started in an interactive terminal (stdin and stdout are TTYs and
 `TERM` is not `dumb`), it opens a full-screen TUI instead of plain output. The
@@ -286,7 +286,7 @@ object keyed by globally unique resource id (the id passed to
 
 ```json
 {
-  "$schema": "./ballast.config.schema.json",
+  "$schema": "./.ballast/ballast.config.schema.json",
   "main": {
     "url": "ws://localhost:4455",
     "password": "change-me"
