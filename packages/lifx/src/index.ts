@@ -12,7 +12,7 @@ import {
 export { Color } from "./color.ts";
 export type { ColorInput, Hsbk } from "./color.ts";
 export type { BulbState, BulbTarget, SetOptions } from "./driver.ts";
-export { ballastPackage, lifxPackage } from "./catalog.ts";
+export { ballastPackage } from "./catalog.ts";
 export {
   LifxUnreachable,
   LifxInvalidRequest,
@@ -22,18 +22,6 @@ export {
   type LifxError,
   type SetOutcome,
 } from "./errors.ts";
-export {
-  lifxBulbKind,
-  lifxBulbResource,
-  lifxResources,
-  lifxSocketKind,
-  lifxSocketResource,
-  LifxBulbConfigSchema,
-  LifxSocketConfigSchema,
-  makeLifxSocketResource,
-  type LifxBulbConfig,
-  type LifxSocketConfig,
-} from "./resource.ts";
 
 declare const lifxSocketHandleBrand: unique symbol;
 

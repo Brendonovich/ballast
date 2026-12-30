@@ -88,7 +88,7 @@ test("run observer marks a failed resource and keeps its logs", async () => {
           fixture,
           [failingResource],
           { probe: "hello" },
-          { observer: makeTuiObserver(model) },
+          { observer: makeTuiObserver(model), failFast: true },
         ).pipe(
           Effect.provide(Logger.layer([makeTuiLogger(model)])),
           Effect.provide(NodePath.layer),

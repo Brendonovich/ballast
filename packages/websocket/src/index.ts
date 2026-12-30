@@ -1,39 +1,8 @@
-import { NodeSocketServer } from "@effect/platform-node";
-import {
-  describePackage,
-  resourceRuntimeKey,
-  Runtime,
-  ScriptHost,
-  type PackageDescriptor,
-  type PackageInfo,
-  type ResourceDefinition,
-} from "@ballast/core";
-import { Effect, Schema } from "effect";
-import { Socket, SocketServer } from "effect/socket";
-
-export const webSocketServerKind = "websocket.server";
-
-export const WebSocketServerConfigSchema: Schema.Struct<{ readonly host: Schema.optional<Schema.String>; readonly port: Schema.Number; }> = Schema.Struct({
-  host: Schema.optional(Schema.String),
-  port: Schema.Number,
-});
-
-export type WebSocketServerConfig = Schema.Schema.Type<typeof WebSocketServerConfigSchema>;
-
-export const webSocketServerResource: ResourceDefinition<
-  WebSocketServerConfig,
-  SocketServer.SocketServer["Service"]
-> = {
-  kind: webSocketServerKind,
-  config: WebSocketServerConfigSchema,
-  connect: (config) =>
-    NodeSocketServer.makeWebSocket({
-      ...(config.host === undefined ? {} : { host: config.host }),
-      port: config.port,
-    }),
-};
-
-export const webSocketResources = [webSocketServerResource] as const;
+import { resourceRuntimeKey, Runtime, ScriptHost } from "@ballast/core";
+import { Effect } from "effect";
+import type { Socket, SocketServer } from "effect/socket";
+import { webSocketServerKind, webSocketServerResource } from "./resource.ts";
+export { ballastPackage } from "./catalog.ts";
 
 export interface WebSocketServerHandle {
   readonly id: string;
@@ -68,11 +37,3 @@ export const WebSocketServer = (
     };
   });
 
-export const ballastPackage: PackageDescriptor = {
-  name: "@ballast/websocket",
-  description: "WebSocket server resource plus top-level server declaration helper.",
-  resources: webSocketResources,
-  exports: ["WebSocketServer"],
-};
-
-export const websocketPackage: PackageInfo = describePackage(ballastPackage);

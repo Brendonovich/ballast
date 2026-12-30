@@ -10,7 +10,7 @@ import { NodePath } from "@effect/platform-node";
 import { Effect, Logger } from "effect";
 
 import { preflightScript, runScript } from "@ballast/core";
-import { twitchAccountResource } from "@ballast/twitch";
+import { twitchAccountResource } from "../packages/twitch/src/resource.ts";
 import {
   formatTwitchAuthorization,
   makeTwitchCredential,

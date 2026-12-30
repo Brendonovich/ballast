@@ -1,5 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
-import { Cause, Context, Effect, Exit, Layer, Path, PubSub, Ref, Schema } from "effect";
+import { Cause, Context, Deferred, Duration, Effect, Exit, Layer, Path, PubSub, Ref, Schema, Scope } from "effect";
 import { Socket } from "effect/socket";
 import {
   collectCredentialFieldReferences,
@@ -116,6 +116,14 @@ export interface RunScriptOptions {
   readonly artifactPort?: MessagePort;
   /** Counter persistence host; defaults to in-memory. */
   readonly storeHost?: StoreHostService;
+  /**
+   * Abort the run on the first resource connection failure during startup.
+   * Defaults to false: failed resources report the failure and retry in the
+   * background while the rest of the script starts.
+   */
+  readonly failFast?: boolean;
+  /** Delay between startup connection attempts. Defaults to one second. */
+  readonly reconnectDelay?: Duration.Input;
 }
 
 const provideArtifactHost = <A, E, R>(
@@ -909,21 +917,13 @@ export const runScript = (
       );
       const credentials = makeCredentialService(preparedCredentials);
       const capabilities = new Map<string, unknown>();
+      const pendingCapabilities = new Map<string, Deferred.Deferred<unknown, never>>();
       const connectionOrder = yield* orderResourceDependencies(validated);
-      for (const item of connectionOrder) {
-        observer?.resourceChanged?.(item.id, "connecting");
-        let connected = false;
-        // Registered before connect so its finalizer runs after the resource's
-        // own scoped cleanup closes the connection.
-        if (observer !== undefined) {
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              if (connected) observer.resourceChanged?.(item.id, "disconnected");
-            }),
-          );
-        }
+      const connectContextFor = (
+        item: (typeof connectionOrder)[number],
+      ): ResourceConnectContext => {
         const credentialFields = usage.fieldReferencesByResource.get(item.id);
-        const connectContext: ResourceConnectContext = {
+        return {
           id: item.id,
           requirements: item.requirements,
           credentials,
@@ -938,24 +938,129 @@ export const runScript = (
             else observer?.resourceChanged?.(item.id, status, detail);
           },
         };
-        const capability = yield* item.definition.connect(item.value, connectContext).pipe(
-          Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
-          Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
+      };
+
+      if (options.failFast === true) {
+        for (const item of connectionOrder) {
+          observer?.resourceChanged?.(item.id, "connecting");
+          let connected = false;
+          // Registered before connect so its finalizer runs after the resource's
+          // own scoped cleanup closes the connection.
+          if (observer !== undefined) {
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                if (connected) observer.resourceChanged?.(item.id, "disconnected");
+              }),
+            );
+          }
+          const capability = yield* item.definition
+            .connect(item.value, connectContextFor(item))
+            .pipe(
+              Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+              Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  if (Exit.isSuccess(exit)) {
+                    connected = true;
+                    observer?.resourceChanged?.(item.id, "connected");
+                  } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+                    observer?.resourceChanged?.(item.id, "failed", causeMessage(exit.cause));
+                  }
+                }),
+              ),
+            );
+          capabilities.set(
+            item.id,
+            observeSocketServerCapability(capability, observer, item.id),
+          );
+        }
+      } else {
+        const retryDelay = options.reconnectDelay ?? "1 second";
+        const retryMillis = Math.max(1, Math.round(Duration.toMillis(retryDelay)));
+        const retryLabel =
+          retryMillis >= 1000
+            ? (retryMillis % 1000 === 0
+                ? String(retryMillis / 1000)
+                : (retryMillis / 1000).toFixed(1)) + "s"
+            : retryMillis + "ms";
+
+        for (const item of connectionOrder) {
+          yield* Deferred.make<unknown, never>().pipe(
+            Effect.tap((pending) =>
+              Effect.sync(() => {
+                pendingCapabilities.set(item.id, pending);
+              }),
+            ),
+          );
+        }
+
+        for (const item of connectionOrder) {
+          const pending = pendingCapabilities.get(item.id)!;
+          const connectContext = connectContextFor(item);
+          const dependencyIds = item.requirements.flatMap((requirement) =>
+            isResourceDependencyRequirement(requirement) ? [requirement.id] : [],
+          );
+          const supervisor = Effect.gen(function* () {
+            for (const dependencyId of dependencyIds) {
+              const dependency = pendingCapabilities.get(dependencyId);
+              if (dependency !== undefined) yield* Deferred.await(dependency);
+            }
+            observer?.resourceChanged?.(item.id, "connecting");
+            let attempt = 0;
+            while (true) {
+              attempt += 1;
+              const attemptScope = yield* Scope.make();
+              const exit = yield* item.definition
+                .connect(item.value, connectContext)
+                .pipe(
+                  Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+                  Scope.provide(attemptScope),
+                  Effect.onExit((result) =>
+                    Exit.isSuccess(result)
+                      ? Effect.void
+                      : Scope.close(attemptScope, result),
+                  ),
+                  Effect.exit,
+                );
               if (Exit.isSuccess(exit)) {
-                connected = true;
+                const capability = observeSocketServerCapability(
+                  exit.value,
+                  observer,
+                  item.id,
+                );
+                yield* Effect.addFinalizer(() =>
+                  Scope.close(attemptScope, Exit.void).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        if (observer !== undefined) {
+                          observer.resourceChanged?.(item.id, "disconnected");
+                        }
+                      }),
+                    ),
+                  ),
+                );
+                capabilities.set(item.id, capability);
                 observer?.resourceChanged?.(item.id, "connected");
-              } else if (!Cause.hasInterruptsOnly(exit.cause)) {
-                observer?.resourceChanged?.(item.id, "failed", causeMessage(exit.cause));
+                yield* Deferred.succeed(pending, capability);
+                return;
               }
-            }),
-          ),
-        );
-        capabilities.set(
-          item.id,
-          observeSocketServerCapability(capability, observer, item.id),
-        );
+              if (Cause.hasInterrupts(exit.cause)) return;
+              const detail = causeMessage(exit.cause);
+              yield* Effect.logWarning(
+                `Connection failed (attempt ${attempt}): ${detail}; retrying in ${retryLabel}`,
+              );
+              observer?.resourceChanged?.(
+                item.id,
+                "reconnecting",
+                `connection failed: ${detail}; retrying in ${retryLabel}`,
+              );
+              yield* Effect.sleep(retryDelay);
+            }
+          }).pipe(
+            Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
+          );
+          yield* Effect.forkScoped(supervisor, { startImmediately: true });
+        }
       }
 
       const subscriptionRunners: Array<Effect.Effect<void, any, ScriptRuntimeServices>> = [];
@@ -999,7 +1104,7 @@ export const runScript = (
         );
       }
 
-      const runtime = makeRuntime(capabilities);
+      const runtime = makeRuntime(capabilities, pendingCapabilities);
       if (options.artifactPort !== undefined && apiStart !== undefined) {
         yield* Effect.forkScoped(apiStart(options.artifactPort, runtime));
       }
