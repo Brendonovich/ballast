@@ -41,9 +41,11 @@ connections. Program or producer failure interrupts the other branch and fails
 the run. A subscription declaration alone does not keep the run alive: include
 its `.forEach(...)` Effect in the returned program, or return `Effect.never`
 for an API-only service. The runner supplies `Runtime`,
-`Socket.WebSocketConstructor`, `StoreHost` and `HttpClient.HttpClient`
-(backed by `FetchHttpClient`); all other required services must be provided by
-the program.
+`Socket.WebSocketConstructor`, `StoreHost`, `HttpClient.HttpClient`
+(backed by `FetchHttpClient`) and `ChildProcessSpawner.ChildProcessSpawner`
+(backed by the Node child process spawner, with `windowsHide: true` forced on
+every command so Windows never opens a console window); all other required
+services must be provided by the program.
 
 ## Blood runtime (current vertical slice)
 
@@ -200,9 +202,10 @@ preview). A WebSocket server resource's pane under `RESOURCES` also shows its
 bound address, active client count, client connect/disconnect lines (with
 remote address and request path when available), and per-client message
 metadata. Runtime provides an observed
-`Socket.WebSocketConstructor` and `HttpClient.HttpClient` to handlers,
-subscriptions, resource connects and layers provided around the returned
-program, and an observed `SocketServer.SocketServer` when a
+`Socket.WebSocketConstructor`, `HttpClient.HttpClient` and
+`ChildProcessSpawner.ChildProcessSpawner` to handlers, subscriptions,
+resource connects and layers provided around the returned program, and an
+observed `SocketServer.SocketServer` when a
 server resource is declared at the top level with
 `import * as WebSocket from "@ballast/websocket"` and
 `const echo = yield* WebSocket.WebSocketServer("echo")`; its `host`/`port`
@@ -254,18 +257,20 @@ the script or connect to anything:
   - `fetch`, `XMLHttpRequest`, `EventSource`, `navigator`, `http`/`https`
     imports, and all `node:*` imports → Effect's HTTP client
     (`HttpClient.HttpClient` from `effect/http`, provided by the Ballast runtime)
-    or socket APIs as appropriate. Importing `FetchHttpClient` or providing a
-    `Socket.layerWebSocketConstructorGlobal` layer is rejected because those
-    platform layers are supplied at runtime.
+    or socket APIs as appropriate. Shell commands use Effect's `ChildProcess`
+    API from `effect/process`, backed by the runtime-provided
+    `ChildProcessSpawner.ChildProcessSpawner`. Importing `FetchHttpClient` or
+    providing a `Socket.layerWebSocketConstructorGlobal` layer is rejected
+    because those platform layers are supplied at runtime.
   - `console`, `globalThis.console`, imported console modules, and Node
     logging/process paths such as `process.stdout.write` → `Effect.log` (or
     `Effect.logInfo`, `Effect.logWarning`, `Effect.logError`).
   - `setTimeout`/`setInterval`/`setImmediate`/clearing functions and timer
     imports → Effect scheduling APIs (`Effect.sleep`, `Effect.timeout`,
     `Schedule`); `process`/`Buffer`/`require`/`module`/`exports`/`__dirname`/
-    `__filename`/`global` and Node modules such as `fs`, `child_process`,
-    `worker_threads` → the corresponding Effect/Ballast service or resource
-    config guidance.
+    `__filename`/`global` and Node modules such as `fs`, `worker_threads`
+    → the corresponding Effect/Ballast service or resource config guidance.
+    `child_process` and `node:child_process` map to `effect/process`.
 - Capability diagnostics report both bare globals and accesses through
   `globalThis`/`self`/`window`/`global` (including literal computed access and
   destructuring), plus imports. Static linting cannot see `eval`,

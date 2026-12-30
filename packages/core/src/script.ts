@@ -1,5 +1,6 @@
 import { Context, Effect, PubSub, Ref, Stream } from "effect";
 import type { HttpClient } from "effect/http";
+import type { ChildProcessSpawner } from "effect/process";
 import { Socket } from "effect/socket";
 import type { ApiDeclarationError, ApiStart } from "./api.ts";
 import type {
@@ -17,7 +18,8 @@ export type ScriptRuntimeServices =
   | Runtime
   | Socket.WebSocketConstructor
   | StoreHost
-  | HttpClient.HttpClient;
+  | HttpClient.HttpClient
+  | ChildProcessSpawner.ChildProcessSpawner;
 
 /** The single Effect whose completion determines the runtime lifetime. */
 export type ScriptProgram = Effect.Effect<unknown, any, ScriptRuntimeServices>;
