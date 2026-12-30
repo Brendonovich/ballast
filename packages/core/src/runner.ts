@@ -1,5 +1,6 @@
 import type { MessagePort } from "node:worker_threads";
 import { Cause, Context, Deferred, Duration, Effect, Exit, Layer, Path, PubSub, Ref, Schema, Scope } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { Socket } from "effect/socket";
 import {
   collectCredentialFieldReferences,
@@ -915,6 +916,8 @@ export const runScript = (
         webSocketConstructorContext,
         Socket.WebSocketConstructor,
       );
+      const httpClientContext = yield* Layer.build(FetchHttpClient.layer);
+      const httpClient = Context.get(httpClientContext, HttpClient.HttpClient);
       const credentials = makeCredentialService(preparedCredentials);
       const capabilities = new Map<string, unknown>();
       const pendingCapabilities = new Map<string, Deferred.Deferred<unknown, never>>();
@@ -957,6 +960,7 @@ export const runScript = (
             .connect(item.value, connectContextFor(item))
             .pipe(
               Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+              Effect.provideService(HttpClient.HttpClient, httpClient),
               Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
               Effect.onExit((exit) =>
                 Effect.sync(() => {
@@ -1014,6 +1018,7 @@ export const runScript = (
                 .connect(item.value, connectContext)
                 .pipe(
                   Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
                   Scope.provide(attemptScope),
                   Effect.onExit((result) =>
                     Exit.isSuccess(result)
@@ -1106,7 +1111,11 @@ export const runScript = (
 
       const runtime = makeRuntime(capabilities, pendingCapabilities);
       if (options.artifactPort !== undefined && apiStart !== undefined) {
-        yield* Effect.forkScoped(apiStart(options.artifactPort, runtime));
+        yield* Effect.forkScoped(
+          apiStart(options.artifactPort, runtime).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          ),
+        );
       }
 
       // Producer success never ends a runtime. The returned program owns its
@@ -1120,6 +1129,7 @@ export const runScript = (
         Effect.provideService(Runtime, runtime),
         Effect.provideService(StoreHost, storeHost),
         Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
       );
     }),
   );

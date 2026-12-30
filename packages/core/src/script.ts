@@ -1,4 +1,5 @@
 import { Context, Effect, PubSub, Ref, Stream } from "effect";
+import type { HttpClient } from "effect/http";
 import { Socket } from "effect/socket";
 import type { ApiDeclarationError, ApiStart } from "./api.ts";
 import type {
@@ -12,7 +13,11 @@ import { Runtime, type RuntimeKey } from "./runtime.ts";
 import type { StoreHost } from "./store.ts";
 
 /** Services supplied to the returned runtime program and subscription producers. */
-export type ScriptRuntimeServices = Runtime | Socket.WebSocketConstructor | StoreHost;
+export type ScriptRuntimeServices =
+  | Runtime
+  | Socket.WebSocketConstructor
+  | StoreHost
+  | HttpClient.HttpClient;
 
 /** The single Effect whose completion determines the runtime lifetime. */
 export type ScriptProgram = Effect.Effect<unknown, any, ScriptRuntimeServices>;
