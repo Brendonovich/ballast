@@ -9,6 +9,7 @@ import {
   type EventSubscription,
   type SubscriptionOptions,
 } from "@ballast/core";
+export * from "@ballast/effect-obs";
 export { ballastPackage } from "./catalog.ts";
 
 export interface OBSConnection {

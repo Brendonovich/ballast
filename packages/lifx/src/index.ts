@@ -1,7 +1,13 @@
 import { resourceDependencyRequirement, resourceRuntimeKey, Runtime, ScriptHost } from "@ballast/core";
 import { Effect } from "effect";
-import type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
-import type { LifxError, SetOutcome } from "./errors.ts";
+import type {
+  BulbState,
+  BulbTarget,
+  LifxBulbDriver,
+  LifxError,
+  SetOptions,
+  SetOutcome,
+} from "@ballast/effect-lifx";
 import {
   lifxBulbKind,
   lifxBulbResource,
@@ -9,19 +15,8 @@ import {
   lifxSocketResource,
 } from "./resource.ts";
 
-export { Color } from "./color.ts";
-export type { ColorInput, Hsbk } from "./color.ts";
-export type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
+export * from "@ballast/effect-lifx";
 export { ballastPackage } from "./catalog.ts";
-export {
-  LifxUnreachable,
-  LifxInvalidRequest,
-  LifxProtocolError,
-  LifxUnavailable,
-  LifxUnknownBulb,
-  type LifxError,
-  type SetOutcome,
-} from "./errors.ts";
 
 declare const lifxSocketHandleBrand: unique symbol;
 

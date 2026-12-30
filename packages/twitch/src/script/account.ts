@@ -3,60 +3,67 @@ import { Effect, Schema } from "effect";
 import { resourceRuntimeKey } from "@ballast/core";
 import { Runtime } from "@ballast/core";
 import { ScriptHost } from "@ballast/core";
-import { helixRequirement } from "../authorization.ts";
-import type { HelixError } from "../helix/errors.ts";
-import { helixRequests } from "../helix/executor.ts";
-import { requests, isRequestName, type RequestName } from "../helix/requests.ts";
-import type { TokenProviderError } from "../protocol/token.ts";
-import { INTEGRATION } from "../protocol/topic.ts";
 import {
-  twitchAccountKind,
-  twitchAccountResource,
+  Authorization,
+  Helix,
+  Protocol,
   type TwitchAccountCapability,
-} from "../resource.ts";
+} from "@ballast/effect-twitch";
+import { twitchAccountKind, twitchAccountResource } from "../resource.ts";
 
-export type HelixInput<Name extends RequestName> = Schema.Schema.Type<
-  (typeof requests)[Name]["input"]
+export type HelixInput<Name extends Helix.RequestName> = Schema.Schema.Type<
+  (typeof Helix.requests)[Name]["input"]
 >;
 
-export type HelixOutput<Name extends RequestName> = Schema.Schema.Type<
-  (typeof requests)[Name]["output"]
+export type HelixOutput<Name extends Helix.RequestName> = Schema.Schema.Type<
+  (typeof Helix.requests)[Name]["output"]
 >;
 
 /** A plain typed Helix call with no Ballast requirement. */
-export type TwitchHelixExecute<Name extends RequestName> = (
+export type TwitchHelixExecute<Name extends Helix.RequestName> = (
   input: HelixInput<Name>,
-) => Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError>;
+) => Effect.Effect<
+  HelixOutput<Name>,
+  Helix.HelixError | Protocol.TokenProviderError
+>;
 
 /**
  * A declared Helix request: callable directly with Runtime, or resolve its
  * Runtime-free callable via `.handle`. The declaration call in init records
  * the required scopes/grants.
  */
-export interface TwitchHelixClient<Name extends RequestName> {
+export interface TwitchHelixClient<Name extends Helix.RequestName> {
   (
     input: HelixInput<Name>,
-  ): Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError, Runtime>;
+  ): Effect.Effect<
+    HelixOutput<Name>,
+    Helix.HelixError | Protocol.TokenProviderError,
+    Runtime
+  >;
   readonly handle: Effect.Effect<TwitchHelixExecute<Name>, never, Runtime>;
 }
 
 export const HELIX_REQUEST_PREFIX = "helix/";
 
 /** Manifest request name: `helix/sendChatMessage`. */
-export const helixRequestName = (name: RequestName): `helix/${RequestName}` =>
+export const helixRequestName = (
+  name: Helix.RequestName,
+): `helix/${Helix.RequestName}` =>
   `${HELIX_REQUEST_PREFIX}${name}`;
 
 export const isHelixRequestName = (
   value: string,
-): value is `helix/${RequestName}` =>
+): value is `helix/${Helix.RequestName}` =>
   value.startsWith(HELIX_REQUEST_PREFIX) &&
-  isRequestName(value.slice(HELIX_REQUEST_PREFIX.length));
+  Helix.isRequestName(value.slice(HELIX_REQUEST_PREFIX.length));
 
 /** Parse a manifest request name back to its Helix request. */
-export const parseHelixRequestName = (value: string): RequestName | undefined => {
+export const parseHelixRequestName = (
+  value: string,
+): Helix.RequestName | undefined => {
   if (!value.startsWith(HELIX_REQUEST_PREFIX)) return undefined;
   const name = value.slice(HELIX_REQUEST_PREFIX.length);
-  return isRequestName(name) ? name : undefined;
+  return Helix.isRequestName(name) ? name : undefined;
 };
 
 /** Plain account information with no Ballast requirement. */
@@ -71,9 +78,9 @@ export interface TwitchAccountApi {
  * `const streamOnline = yield* Twitch.StreamOnline.subscribe(broadcaster, { id })`.
  */
 export interface TwitchAccount {
-  readonly integration: typeof INTEGRATION;
+  readonly integration: typeof Protocol.INTEGRATION;
   readonly slot: string;
-  readonly helix: <Name extends RequestName>(
+  readonly helix: <Name extends Helix.RequestName>(
     request: Name,
   ) => Effect.Effect<TwitchHelixClient<Name>, never, ScriptHost>;
   /** Runtime-only effect that resolves the plain account information. */
@@ -109,36 +116,40 @@ export const Account = (slot: string): Effect.Effect<TwitchAccount, never, Scrip
     );
     const userId = handle.pipe(Effect.map((account) => account.userId));
 
-    const helix = <Name extends RequestName>(
+    const helix = <Name extends Helix.RequestName>(
       request: Name,
     ): Effect.Effect<TwitchHelixClient<Name>, never, ScriptHost> =>
       Effect.gen(function* () {
         const host = yield* ScriptHost;
-        yield* host.addRequirement(slot, helixRequirement(request));
+        yield* host.addRequirement(slot, Authorization.helixRequirement(request));
         const execute = (
           input: HelixInput<Name>,
-        ): Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError, Runtime> =>
+        ): Effect.Effect<
+          HelixOutput<Name>,
+          Helix.HelixError | Protocol.TokenProviderError,
+          Runtime
+        > =>
           capability.pipe(
             Effect.flatMap((account) =>
-              helixRequests[request].execute(account.helix, input),
+              Helix.helixRequests[request].execute(account.helix, input),
             ),
           ) as Effect.Effect<
             HelixOutput<Name>,
-            HelixError | TokenProviderError,
+            Helix.HelixError | Protocol.TokenProviderError,
             Runtime
           >;
         const resolved = capability.pipe(
           Effect.map(
             (account): TwitchHelixExecute<Name> =>
               ((input) =>
-                helixRequests[request].execute(account.helix, input)) as TwitchHelixExecute<Name>,
+                Helix.helixRequests[request].execute(account.helix, input)) as TwitchHelixExecute<Name>,
           ),
         );
         return Object.assign(execute, { handle: resolved });
       });
 
     return {
-      integration: INTEGRATION,
+      integration: Protocol.INTEGRATION,
       slot,
       helix,
       handle,

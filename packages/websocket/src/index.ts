@@ -1,18 +1,13 @@
 import { resourceRuntimeKey, Runtime, ScriptHost } from "@ballast/core";
 import { Effect } from "effect";
 import type { Socket, SocketServer } from "effect/socket";
+import {
+  webSocketServerApi,
+  type WebSocketServerApi,
+} from "@ballast/effect-websocket";
 import { webSocketServerKind, webSocketServerResource } from "./resource.ts";
+export * from "@ballast/effect-websocket";
 export { ballastPackage } from "./catalog.ts";
-
-/** Plain WebSocket server API with no Ballast requirement. */
-export interface WebSocketServerApi {
-  readonly server: SocketServer.SocketServer["Service"];
-  readonly address: SocketServer.SocketServer["Service"]["address"];
-  /** Run a handler for every client accepted by this server. */
-  readonly run: <A, E, R>(
-    handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>,
-  ) => Effect.Effect<never, E | SocketServer.SocketServerError, R>;
-}
 
 export interface WebSocketServerHandle {
   readonly id: string;
@@ -43,11 +38,7 @@ export const WebSocketServer = (
     const server = Runtime.pipe(Effect.flatMap((runtime) => runtime.get(key)));
     const handle: Effect.Effect<WebSocketServerApi, never, Runtime> = Effect.map(
       server,
-      (service) => ({
-        server: service,
-        address: service.address,
-        run: (handler) => service.run(handler),
-      }),
+      webSocketServerApi,
     );
     return {
       id,

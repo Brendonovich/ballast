@@ -9,6 +9,7 @@
 	},
 	"dependencies": {
 		"@ballast/core": "workspace:*",
+		"@ballast/effect-twitch": "workspace:*",
 		"effect": "4.1.7"
 	},
 	"ballast": "./src/catalog.ts"

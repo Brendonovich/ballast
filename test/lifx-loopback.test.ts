@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import test from "node:test";
 import { Effect } from "effect";
-import { connectLifxSocket } from "../packages/lifx/src/connection.ts";
-import { makeBulbDriver } from "../packages/lifx/src/driver.ts";
+import { connectLifxSocket } from "../packages/effect-lifx/src/connection.ts";
+import { makeBulbDriver } from "../packages/effect-lifx/src/driver.ts";
 import {
   decodePacket,
   encodeLightStatePayload,
@@ -13,7 +13,7 @@ import {
   packetType,
   type DecodedPacket,
   type PacketHeader,
-} from "../packages/lifx/src/protocol.ts";
+} from "../packages/effect-lifx/src/protocol.ts";
 
 interface MockBulb {
   readonly port: number;

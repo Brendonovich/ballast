@@ -3,7 +3,7 @@ import test from "node:test";
 import { MockOBSSocket, OBSSocket } from "@sceneify/core";
 import { Deferred, Effect, Fiber, Queue, Stream, type Cause } from "effect";
 import { WebSocketServer, type WebSocket } from "ws";
-import { connectReconnectingOBS } from "../packages/obs/src/socket.ts";
+import { connectReconnectingOBS } from "../packages/effect-obs/src/socket.ts";
 
 interface FakeOBS {
   readonly service: OBSSocket.OBSSocket;

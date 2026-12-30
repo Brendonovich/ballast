@@ -9,6 +9,7 @@
 	},
 	"dependencies": {
 		"@ballast/core": "workspace:*",
+		"@ballast/effect-obs": "workspace:*",
 		"@sceneify/core": "0.1.1",
 		"effect": "4.1.7"
 	},

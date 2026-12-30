@@ -9,7 +9,7 @@
 	},
 	"dependencies": {
 		"@ballast/core": "workspace:*",
-		"@effect/platform-node": "4.1.7",
+		"@ballast/effect-lifx": "workspace:*",
 		"effect": "4.1.7"
 	},
 	"ballast": "./src/catalog.ts"

@@ -197,6 +197,18 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:packages/core
+      '@ballast/effect-lifx':
+        specifier: workspace:*
+        version: link:packages/effect-lifx
+      '@ballast/effect-obs':
+        specifier: workspace:*
+        version: link:packages/effect-obs
+      '@ballast/effect-twitch':
+        specifier: workspace:*
+        version: link:packages/effect-twitch
+      '@ballast/effect-websocket':
+        specifier: workspace:*
+        version: link:packages/effect-websocket
       '@ballast/lifx':
         specifier: workspace:*
         version: link:packages/lifx
@@ -337,14 +349,47 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
+  packages/effect-lifx:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/effect-obs:
+    dependencies:
+      '@sceneify/core':
+        specifier: 0.1.1
+        version: 0.1.1(effect@4.1.7)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/effect-twitch:
+    dependencies:
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/effect-websocket:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
   packages/lifx:
     dependencies:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
-      '@effect/platform-node':
-        specifier: 4.1.7
-        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      '@ballast/effect-lifx':
+        specifier: workspace:*
+        version: link:../effect-lifx
       effect:
         specifier: 4.1.7
         version: 4.1.7
@@ -354,6 +399,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
+      '@ballast/effect-obs':
+        specifier: workspace:*
+        version: link:../effect-obs
       '@sceneify/core':
         specifier: 0.1.1
         version: 0.1.1(effect@4.1.7)
@@ -366,6 +414,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
+      '@ballast/effect-twitch':
+        specifier: workspace:*
+        version: link:../effect-twitch
       effect:
         specifier: 4.1.7
         version: 4.1.7
@@ -375,9 +426,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
-      '@effect/platform-node':
-        specifier: 4.1.7
-        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      '@ballast/effect-websocket':
+        specifier: workspace:*
+        version: link:../effect-websocket
       effect:
         specifier: 4.1.7
         version: 4.1.7
