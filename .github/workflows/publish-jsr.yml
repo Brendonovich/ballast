@@ -72,8 +72,9 @@ jobs:
             version=$(node -p "require('./$config').version")
             scope=$(node -p "require('./$config').name.split('/')[0].slice(1)")
             pkg=$(node -p "require('./$config').name.split('/')[1]")
+            package_api="https://api.jsr.io/scopes/$scope/packages/$pkg"
             meta="https://jsr.io/@$scope/$pkg/meta.json"
-            status=$(curl -s -o /dev/null -w "%{http_code}" "$meta")
+            status=$(curl -s -o /dev/null -w "%{http_code}" "$package_api")
             if [ "$status" = "404" ]; then
               echo "creating @$scope/$pkg on JSR"
               curl -fsS -X POST "https://api.jsr.io/scopes/$scope/packages" \
