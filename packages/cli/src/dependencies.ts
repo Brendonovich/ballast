@@ -1,8 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-const isServiceOwned = (name: string): boolean => name.startsWith("@ballast/");
-
 /** Walk up from a script path to the nearest directory containing package.json. */
 export const findPackageRoot = (scriptPath: string): string | undefined => {
   let current = dirname(resolve(scriptPath));
@@ -33,9 +31,9 @@ export const missingProjectDependencies = (scriptPath: string): readonly string[
   if (root === undefined) return [];
   const manifest = readManifest(root);
   if (manifest?.dependencies === undefined) return [];
-  return Object.keys(manifest.dependencies)
-    .filter((name) => !isServiceOwned(name))
-    .filter((name) => !existsSync(join(root, "node_modules", ...name.split("/"), "package.json")));
+  return Object.keys(manifest.dependencies).filter(
+    (name) => !existsSync(join(root, "node_modules", ...name.split("/"), "package.json")),
+  );
 };
 
 export const checkProjectDependencies = (scriptPath: string): void => {

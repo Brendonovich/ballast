@@ -35,7 +35,7 @@ import {
 } from "./oauth/index.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
 import { discoverPackages } from "./packages.ts";
-import { ensureProjectSetup } from "./project-setup.ts";
+import { baseProjectPackagesToAdd, ensureProjectSetup } from "./project-setup.ts";
 import { runTui } from "./tui.ts";
 import {
   bundleArtifacts,
@@ -606,7 +606,7 @@ const findProjectDirectory = (
 const resolvePnpm = (
   path: Path.Path,
 ): Effect.Effect<
-  { readonly command: string; readonly args: readonly string[] },
+  { readonly command: string; readonly prefix: readonly string[] },
   Error,
   FileSystem.FileSystem
 > =>
@@ -618,18 +618,18 @@ const resolvePnpm = (
       if (!(yield* fs.exists(override))) {
         return yield* Effect.fail(new Error(`BALLAST_PNPM points to a missing file: ${override}`));
       }
-      return { command: override, args: ["install"] };
+      return { command: override, prefix: [] };
     }
     const toolsDir = process.env.BALLAST_TOOLS_DIR;
     if (toolsDir !== undefined && toolsDir.length > 0) {
       const bundled = path.join(toolsDir, "pnpm", windows ? "pnpm.exe" : "pnpm");
       if (yield* fs.exists(bundled)) {
-        return { command: bundled, args: ["install"] };
+        return { command: bundled, prefix: [] };
       }
     }
     return windows
-      ? { command: "cmd.exe", args: ["/c", "pnpm", "install"] }
-      : { command: "pnpm", args: ["install"] };
+      ? { command: "cmd.exe", prefix: ["/c", "pnpm"] }
+      : { command: "pnpm", prefix: [] };
   });
 
 const installCommand = Command.make(
@@ -648,9 +648,14 @@ const installCommand = Command.make(
         const path = yield* Path.Path;
         const projectRoot = yield* findProjectDirectory(Option.getOrUndefined(directory));
         const pnpm = yield* resolvePnpm(path);
+        const basePackages = yield* Effect.try({
+          try: () => baseProjectPackagesToAdd(projectRoot),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        });
+        const pnpmArgs = basePackages.length > 0 ? ["add", ...basePackages] : ["install"];
         const exitCode = yield* Effect.scoped(
           Effect.gen(function* () {
-            const handle = yield* ChildProcess.make(pnpm.command, pnpm.args, {
+            const handle = yield* ChildProcess.make(pnpm.command, [...pnpm.prefix, ...pnpmArgs], {
               cwd: projectRoot,
               stdin: "inherit",
               stdout: "inherit",

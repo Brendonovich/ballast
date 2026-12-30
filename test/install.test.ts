@@ -64,8 +64,10 @@ test(
       assert.match(output, /installed dependencies/);
       assert.equal(
         spawnSync("cat", [marker], { encoding: "utf8" }).stdout.trim(),
-        `${realpathSync(directory)}|install`,
+        `${realpathSync(directory)}|add jsr:@ballast/core effect@4.1.7`,
       );
+      const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+      assert.equal(manifest.type, "module");
 
       const rootTsconfig = JSON.parse(readFileSync(join(directory, "tsconfig.json"), "utf8"));
       assert.equal(rootTsconfig.extends, "./.ballast/tsconfig.generated.json");
@@ -81,6 +83,41 @@ test(
       assert.match(
         readFileSync(join(directory, "AGENTS.md"), "utf8"),
         /\.ballast\/AGENTS\.md/,
+      );
+    });
+  },
+);
+
+test(
+  "install only runs pnpm install when base packages are already declared",
+  { skip: process.platform === "win32" },
+  () => {
+    withTempProject((directory) => {
+      writeFileSync(
+        join(directory, "package.json"),
+        JSON.stringify({
+          name: "fixture",
+          private: true,
+          type: "module",
+          dependencies: { "@ballast/core": "jsr:^0.4.0", effect: "4.1.7" },
+        }),
+      );
+      const marker = join(directory, "marker.txt");
+      const fakePnpm = join(directory, "fake-pnpm.sh");
+      writeFileSync(
+        fakePnpm,
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" > \"$INSTALL_MARKER\"\n",
+      );
+      chmodSync(fakePnpm, 0o755);
+      const result = runCli(["install"], {
+        cwd: directory,
+        env: { ...process.env, BALLAST_PNPM: fakePnpm, INSTALL_MARKER: marker },
+      });
+      const output = `${result.stdout}${result.stderr}`;
+      assert.equal(result.status, 0, output);
+      assert.equal(
+        spawnSync("cat", [marker], { encoding: "utf8" }).stdout.trim(),
+        `${realpathSync(directory)}|install`,
       );
     });
   },
@@ -150,7 +187,7 @@ test("plan reports missing package.json dependencies and suggests ballast instal
   });
 });
 
-test("ballast-owned package imports do not require project install", () => {
+test("ballast packages are ordinary project dependencies", () => {
   withTempProject((directory) => {
     writeFileSync(
       join(directory, "package.json"),
@@ -159,6 +196,6 @@ test("ballast-owned package imports do not require project install", () => {
     writeFileSync(join(directory, "index.ts"), "export default null;\n");
     const result = runCli(["plan", join(directory, "index.ts")]);
     const output = `${result.stdout}${result.stderr}`;
-    assert.doesNotMatch(output, /Missing project dependencies/);
+    assert.match(output, /Missing project dependencies: @ballast\/core/);
   });
 });

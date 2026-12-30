@@ -52,7 +52,7 @@ export const ballastPackage = {
   assert.ok(custom);
   assert.equal(custom.info.resources[0]?.kind, "example.resource");
   assert.ok(discovered.resources.some((resource) => resource.kind === "example.resource"));
-  assert.ok(discovered.packages.some((pkg) => pkg.name === "@ballast/core"));
+  assert.ok(!discovered.packages.some((pkg) => pkg.name === "@ballast/core"));
 });
 
 test("planScript collects resource definitions supplied by declarations", async () => {

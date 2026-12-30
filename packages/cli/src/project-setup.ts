@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const generatedTsconfigPath = (projectRoot: string): string =>
@@ -21,78 +21,9 @@ const readJson = (file: string): Record<string, unknown> | undefined => {
   }
 };
 
-const exportTypesTarget = (value: unknown): string | undefined => {
-  if (typeof value === "string") return value;
-  if (typeof value !== "object" || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  if (typeof record["types"] === "string") return record["types"];
-  if (typeof record["import"] === "string") return record["import"];
-  return undefined;
-};
-
-const addScopedTypePaths = (
-  modules: string,
-  scope: string,
-  paths: Record<string, ReadonlyArray<string>>,
-): void => {
-  const scopeDir = join(modules, scope);
-  if (!existsSync(scopeDir)) return;
-  for (const entry of readdirSync(scopeDir)) {
-    const packageDir = join(scopeDir, entry);
-    const manifest = readJson(join(packageDir, "package.json"));
-    if (manifest === undefined) continue;
-    const name =
-      typeof manifest["name"] === "string" && manifest["name"].length > 0
-        ? manifest["name"]
-        : `${scope}/${entry}`;
-    const exportsValue = manifest["exports"];
-    const entries: ReadonlyArray<readonly [string, unknown]> =
-      typeof exportsValue === "object" && exportsValue !== null && !Array.isArray(exportsValue)
-        ? Object.entries(exportsValue as Record<string, unknown>)
-        : [["." , manifest["types"] ?? manifest["main"]]];
-    for (const [subpath, value] of entries) {
-      const target = exportTypesTarget(value);
-      if (target === undefined) continue;
-      const resolved = join(packageDir, target);
-      if (!existsSync(resolved)) continue;
-      const specifier = subpath === "." ? name : `${name}/${subpath.replace(/^\.\//, "")}`;
-      paths[specifier] = [resolved];
-    }
-  }
-};
-
-const sdkTypeRoot = (projectRoot: string): {
-  readonly paths?: Record<string, ReadonlyArray<string>>;
-  readonly typeRoots?: ReadonlyArray<string>;
-} => {
-  const sdkDir = process.env.BALLAST_SDK_DIR;
-  if (sdkDir === undefined || sdkDir.length === 0) return {};
-  const modules = join(sdkDir, "node_modules");
-  if (!existsSync(modules)) return {};
-  const paths: Record<string, ReadonlyArray<string>> = {};
-  addScopedTypePaths(modules, "@ballast", paths);
-  addScopedTypePaths(modules, "@sceneify", paths);
-  const effectTarget = join(modules, "effect", "dist", "index.d.ts");
-  if (existsSync(effectTarget)) paths["effect"] = [effectTarget];
-  const effectDist = join(modules, "effect", "dist");
-  if (existsSync(effectDist)) {
-    paths["effect/*"] = [
-      join(effectDist, "*.d.ts"),
-      join(effectDist, "*", "index.d.ts"),
-    ];
-  }
-  const typeRoots = [
-    join(projectRoot, "node_modules", "@types"),
-    join(modules, "@types"),
-  ].filter((candidate) => existsSync(candidate));
-  return {
-    ...(Object.keys(paths).length === 0 ? {} : { paths }),
-    ...(typeRoots.length === 0 ? {} : { typeRoots }),
-  };
-};
-
 const generatedTsconfig = (projectRoot: string): Record<string, unknown> => {
-  const sdk = sdkTypeRoot(projectRoot);
+  const typeRoots = join(projectRoot, "node_modules", "@types");
+  const hasTypeRoots = existsSync(typeRoots);
   return {
     compilerOptions: {
       target: "ES2024",
@@ -108,10 +39,7 @@ const generatedTsconfig = (projectRoot: string): Record<string, unknown> => {
       skipLibCheck: true,
       noEmit: true,
       allowImportingTsExtensions: true,
-      ...(sdk.paths === undefined ? {} : { paths: sdk.paths }),
-      ...(sdk.typeRoots === undefined
-        ? {}
-        : { typeRoots: sdk.typeRoots, types: ["node"] }),
+      ...(hasTypeRoots ? { typeRoots: [typeRoots], types: ["node"] } : {}),
     },
     include: ["../**/*.ts"],
     exclude: ["../node_modules", "../dist", "../.ballast", "../artifacts"],
@@ -181,11 +109,12 @@ const agentsBase = [
   "  counters) over direct platform APIs.",
   "- Subscriptions are declared in init and handled with `handle.forEach(...)`",
   "  inside the returned runtime Effect. `.list()` is runtime-only.",
-  "- Scripts import only `effect`, `@ballast/*` and `@sceneify/*`.",
-  "  Direct Node/browser/global capabilities are rejected by lint: use Effect",
-  "  APIs for HTTP (`effect/http`), sockets (`effect/socket`), logging",
-  "  (`Effect.log`), scheduling (`Effect.sleep` / `Schedule`) and schemas.",
-  "  `@effect/platform*` and `ws` are runtime-provided/internal.",
+  "- Scripts import packages installed in this project. Direct Node/browser/global",
+  "  capabilities are rejected by lint: use Effect APIs for HTTP",
+  "  (`effect/http`), sockets (`effect/socket`), logging (`Effect.log`),",
+  "  scheduling (`Effect.sleep` / `Schedule`) and schemas. Ballast does not",
+  "  provide packages at runtime; add any integration package you import with",
+  "  pnpm and run `ballast install`.",
   "- Do not edit `.ballast/tsconfig.generated.json` or `.ballast/AGENTS.md`;",
   "  they are generated. Keep the project root `tsconfig.json` extending the",
   "  generated config.",
@@ -222,6 +151,43 @@ const ensureAgents = (projectRoot: string): void => {
       separator +
       "## Ballast\n\nSee [.ballast/AGENTS.md](.ballast/AGENTS.md) for Ballast project instructions.\n",
   );
+};
+
+const BASE_EFFECT_VERSION = "4.1.7";
+
+/**
+ * Prepare a regular Node project manifest before installing dependencies.
+ * Ballast projects use ESM and always depend directly on the base runtime
+ * packages. Missing base JSR/npm packages are returned as pnpm add specifiers
+ * so the package manager resolves and records their versions.
+ */
+export const baseProjectPackagesToAdd = (
+  projectRoot: string,
+): ReadonlyArray<string> => {
+  const file = join(projectRoot, "package.json");
+  const manifest = readJson(file);
+  if (manifest === undefined) {
+    throw new Error(`Invalid project package.json: ${file}`);
+  }
+  let changed = false;
+  if (manifest["type"] === undefined) {
+    manifest["type"] = "module";
+    changed = true;
+  }
+  if (changed) {
+    writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+  }
+  const sections = ["dependencies", "devDependencies", "optionalDependencies"];
+  const declared = new Set<string>();
+  for (const section of sections) {
+    const value = manifest[section];
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+    for (const name of Object.keys(value as Record<string, unknown>)) declared.add(name);
+  }
+  const missing: Array<string> = [];
+  if (!declared.has("@ballast/core")) missing.push("jsr:@ballast/core");
+  if (!declared.has("effect")) missing.push(`effect@${BASE_EFFECT_VERSION}`);
+  return missing;
 };
 
 /** Write/refresh Ballast-managed project config files at the project root. */
