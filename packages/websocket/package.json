@@ -9,7 +9,7 @@
 	},
 	"dependencies": {
 		"@ballast/core": "workspace:*",
-		"@ballast/effect-websocket": "workspace:*",
+		"@effect/platform-node": "4.1.7",
 		"effect": "4.1.7"
 	},
 	"ballast": "./src/catalog.ts"

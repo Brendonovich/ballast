@@ -203,9 +203,6 @@ importers:
       '@ballast/effect-twitch':
         specifier: workspace:*
         version: link:packages/effect-twitch
-      '@ballast/effect-websocket':
-        specifier: workspace:*
-        version: link:packages/effect-websocket
       '@ballast/lifx':
         specifier: workspace:*
         version: link:packages/lifx
@@ -361,15 +358,6 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
-  packages/effect-websocket:
-    dependencies:
-      '@effect/platform-node':
-        specifier: 4.1.7
-        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
-      effect:
-        specifier: 4.1.7
-        version: 4.1.7
-
   packages/lifx:
     dependencies:
       '@ballast/core':
@@ -411,9 +399,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
-      '@ballast/effect-websocket':
-        specifier: workspace:*
-        version: link:../effect-websocket
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
       effect:
         specifier: 4.1.7
         version: 4.1.7

@@ -4,7 +4,6 @@
     "./packages/core",
     "./packages/effect-lifx",
     "./packages/effect-twitch",
-    "./packages/effect-websocket",
     "./packages/obs",
     "./packages/twitch",
     "./packages/lifx",

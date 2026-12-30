@@ -6,7 +6,8 @@
     ".": "./src/index.ts"
   },
   "imports": {
-    "effect": "npm:effect@4.1.7"
+    "effect": "npm:effect@4.1.7",
+    "@effect/platform-node": "npm:@effect/platform-node@4.1.7"
   },
   "publish": {
     "include": [

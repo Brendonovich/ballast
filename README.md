@@ -108,9 +108,9 @@ binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
-local artifact gateway), `@ballast/effect-lifx`, `@ballast/effect-twitch` and
-`@ballast/effect-websocket` (Ballast-free Effect logic), `@ballast/obs` (OBS
-connection and event subscriptions),
+local artifact gateway), `@ballast/effect-lifx` and `@ballast/effect-twitch`
+(Ballast-free Effect logic), `@ballast/obs` (OBS connection and event
+subscriptions),
 `@ballast/twitch` (Twitch account, Helix and EventSub), `@ballast/lifx` (LIFX
 socket and bulb resources), `@ballast/websocket` (top-level WebSocket server
 resource), and `@ballast/artifact` (browser-side artifact client and Solid
@@ -637,7 +637,6 @@ The workspace packages are published to JSR under the `@ballast` scope:
 - `@ballast/core`
 - `@ballast/effect-lifx`
 - `@ballast/effect-twitch`
-- `@ballast/effect-websocket`
 - `@ballast/lifx`
 - `@ballast/obs`
 - `@ballast/twitch`

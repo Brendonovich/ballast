@@ -1,12 +1,16 @@
+import { NodeSocketServer } from "@effect/platform-node";
 import type { ResourceDefinition } from "@ballast/core";
+import { Schema } from "effect";
 import type { SocketServer } from "effect/socket";
-import {
-  makeWebSocketServer,
-  WebSocketServerConfigSchema,
-  type WebSocketServerConfig,
-} from "@ballast/effect-websocket";
 
 export const webSocketServerKind = "websocket.server";
+
+export const WebSocketServerConfigSchema: Schema.Struct<{ readonly host: Schema.optional<Schema.String>; readonly port: Schema.Number; }> = Schema.Struct({
+  host: Schema.optional(Schema.String),
+  port: Schema.Number,
+});
+
+export type WebSocketServerConfig = Schema.Schema.Type<typeof WebSocketServerConfigSchema>;
 
 export const webSocketServerResource: ResourceDefinition<
   WebSocketServerConfig,
@@ -14,7 +18,11 @@ export const webSocketServerResource: ResourceDefinition<
 > = {
   kind: webSocketServerKind,
   config: WebSocketServerConfigSchema,
-  connect: (config) => makeWebSocketServer(config),
+  connect: (config) =>
+    NodeSocketServer.makeWebSocket({
+      ...(config.host === undefined ? {} : { host: config.host }),
+      port: config.port,
+    }),
 };
 
 export const webSocketResources = [webSocketServerResource] as const;
