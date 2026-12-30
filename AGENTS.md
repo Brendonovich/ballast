@@ -78,9 +78,10 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
 
 ## Current packages
 
-- **Effect logic:** `@ballast/effect-lifx`, `@ballast/effect-obs`,
-  `@ballast/effect-twitch`, `@ballast/effect-websocket` hold the Ballast-free
-  logic used by the integration packages below.
+- **Effect logic:** `@ballast/effect-lifx`, `@ballast/effect-twitch`, and
+  `@ballast/effect-websocket` hold the Ballast-free logic used by the integration
+  packages below. OBS uses Sceneify's `OBSSocket` directly; its reconnect helper
+  remains private inside `@ballast/obs`.
 - **OBS (reference):** `OBS.connection(id)` exposes `handle` (`client` is an
   alias) and `layer`, yielding Sceneify's raw `OBSSocket` with no Ballast
   dependency. `OBS.<Event>.subscribe` is Ballast-specific and stays on the

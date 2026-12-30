@@ -39,7 +39,6 @@
 		"@ballast/cli": "workspace:*",
 		"@ballast/core": "workspace:*",
 		"@ballast/effect-lifx": "workspace:*",
-		"@ballast/effect-obs": "workspace:*",
 		"@ballast/effect-twitch": "workspace:*",
 		"@ballast/effect-websocket": "workspace:*",
 		"@ballast/lifx": "workspace:*",

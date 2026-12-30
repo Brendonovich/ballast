@@ -3,7 +3,6 @@
     "./packages/artifact",
     "./packages/core",
     "./packages/effect-lifx",
-    "./packages/effect-obs",
     "./packages/effect-twitch",
     "./packages/effect-websocket",
     "./packages/obs",

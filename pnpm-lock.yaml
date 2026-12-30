@@ -200,9 +200,6 @@ importers:
       '@ballast/effect-lifx':
         specifier: workspace:*
         version: link:packages/effect-lifx
-      '@ballast/effect-obs':
-        specifier: workspace:*
-        version: link:packages/effect-obs
       '@ballast/effect-twitch':
         specifier: workspace:*
         version: link:packages/effect-twitch
@@ -358,15 +355,6 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
-  packages/effect-obs:
-    dependencies:
-      '@sceneify/core':
-        specifier: 0.1.1
-        version: 0.1.1(effect@4.1.7)
-      effect:
-        specifier: 4.1.7
-        version: 4.1.7
-
   packages/effect-twitch:
     dependencies:
       effect:
@@ -399,9 +387,6 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
-      '@ballast/effect-obs':
-        specifier: workspace:*
-        version: link:../effect-obs
       '@sceneify/core':
         specifier: 0.1.1
         version: 0.1.1(effect@4.1.7)

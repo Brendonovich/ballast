@@ -1,7 +1,7 @@
 import type { OBSSocket } from "@sceneify/core";
 import { Schema } from "effect";
 import type { ResourceDefinition } from "@ballast/core";
-import { connectReconnectingOBS, type ReconnectingOBSConnectionOptions } from "@ballast/effect-obs";
+import { connectReconnectingOBS, type ReconnectingOBSConnectionOptions } from "./socket.ts";
 
 export const obsConnectionKind = "obs.connection";
 
