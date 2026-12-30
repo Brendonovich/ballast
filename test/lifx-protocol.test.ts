@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Effect } from "effect";
-import { Color, resolveColor } from "../packages/lifx/src/color.ts";
+import { Color, resolveColor } from "../packages/effect-lifx/src/color.ts";
 import {
   decodePacket,
   encodePacket,
@@ -13,7 +13,7 @@ import {
   packetType,
   targetMac,
   zeroTarget,
-} from "../packages/lifx/src/protocol.ts";
+} from "../packages/effect-lifx/src/protocol.ts";
 
 test("LIFX SetColor header and payload match the protocol reference layout", () => {
   const payload = encodeSetColorPayload(

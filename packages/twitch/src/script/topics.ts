@@ -8,15 +8,10 @@ import {
   type SubscriptionOptions,
 } from "@ballast/core";
 import {
-  subscriptionRequest,
-  subscriptions,
-  type ConditionOf,
-  type PayloadOf,
-  type SubscriptionRequest,
-  type SubscriptionType,
-} from "../eventsub/subscriptions.ts";
-import { eventSubRequirement } from "../authorization.ts";
-import { topicKey } from "../protocol/topic.ts";
+  Authorization,
+  EventSub,
+  Protocol,
+} from "@ballast/effect-twitch";
 import { twitchAccountResourceKey } from "../resource.ts";
 import type { TwitchAccount } from "./account.ts";
 
@@ -65,13 +60,13 @@ export interface TwitchTopicOptionsMap {
   "channel.raid": RaidOptions;
 }
 
-export type TwitchEventOptions<Type extends SubscriptionType> = SubscriptionOptions &
+export type TwitchEventOptions<Type extends EventSub.SubscriptionType> = SubscriptionOptions &
   (Type extends keyof TwitchTopicOptionsMap ? TwitchTopicOptionsMap[Type] : {});
 
-export interface TwitchEvent<Type extends SubscriptionType> {
+export interface TwitchEvent<Type extends EventSub.SubscriptionType> {
   readonly type: Type;
   /** Ballast topic key: `twitch/<subscription type>`. */
-  readonly topic: `twitch/${SubscriptionType}`;
+  readonly topic: `twitch/${EventSub.SubscriptionType}`;
   readonly scopes: ReadonlyArray<string>;
   /**
    * Declare a top-level EventSub subscription. Runtime connects it through
@@ -80,10 +75,10 @@ export interface TwitchEvent<Type extends SubscriptionType> {
   readonly subscribe: (
     connection: TwitchAccount,
     options: TwitchEventOptions<Type>,
-  ) => Effect.Effect<EventSubscription<PayloadOf<Type>>, never, ScriptHost>;
+  ) => Effect.Effect<EventSubscription<EventSub.PayloadOf<Type>>, never, ScriptHost>;
 }
 
-export const conditionFor = <Type extends SubscriptionType>(
+export const conditionFor = <Type extends EventSub.SubscriptionType>(
   type: Type,
   connection: TwitchAccount,
   options: TwitchEventOptions<Type>,
@@ -147,30 +142,30 @@ const resolveCondition = (
     return Object.fromEntries(entries);
   });
 
-const subscribeToTopic = <Type extends SubscriptionType>(
+const subscribeToTopic = <Type extends EventSub.SubscriptionType>(
   connection: TwitchAccount,
   type: Type,
   options: TwitchEventOptions<Type>,
-): Effect.Effect<EventSubscription<PayloadOf<Type>>, never, ScriptHost> => {
+): Effect.Effect<EventSubscription<EventSub.PayloadOf<Type>>, never, ScriptHost> => {
   const conditionTemplate = conditionFor(type, connection, options);
   return Effect.gen(function* () {
     const host = yield* ScriptHost;
-    yield* host.addRequirement(connection.slot, eventSubRequirement(type));
-    return yield* makeSubscription<PayloadOf<Type>>(
+    yield* host.addRequirement(connection.slot, Authorization.eventSubRequirement(type));
+    return yield* makeSubscription<EventSub.PayloadOf<Type>>(
       options,
       (publish) =>
         Effect.gen(function* () {
           const runtime = yield* Runtime;
           const resolved = yield* resolveCondition(runtime, conditionTemplate);
-          const request: SubscriptionRequest = subscriptionRequest(
+          const request: EventSub.SubscriptionRequest = EventSub.subscriptionRequest(
             type,
-            resolved as ConditionOf<Type>,
+            resolved as EventSub.ConditionOf<Type>,
           );
           const capability = yield* runtime.get(
             twitchAccountResourceKey(connection.slot),
           );
           yield* capability.subscribe(request, (notification) =>
-            publish(notification.payload as PayloadOf<Type>),
+            publish(notification.payload as EventSub.PayloadOf<Type>),
           );
         }),
       { "ballast.event.type": type, "ballast.integration": "twitch" },
@@ -178,13 +173,13 @@ const subscribeToTopic = <Type extends SubscriptionType>(
   });
 };
 
-const defineEvent = <Type extends SubscriptionType>(
+const defineEvent = <Type extends EventSub.SubscriptionType>(
   type: Type,
 ): TwitchEvent<Type> => {
-  const definition = subscriptions[type];
+  const definition = EventSub.subscriptions[type];
   return {
     type,
-    topic: topicKey(type) as `twitch/${SubscriptionType}`,
+    topic: Protocol.topicKey(type) as `twitch/${EventSub.SubscriptionType}`,
     scopes: definition.scopes,
     subscribe: (connection, options) =>
       subscribeToTopic(connection, type, options),

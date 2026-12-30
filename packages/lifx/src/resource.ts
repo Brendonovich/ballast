@@ -4,11 +4,14 @@ import {
   requireResourceCapability,
 } from "@ballast/core";
 import { Effect, Schema } from "effect";
-import { connectLifxSocket } from "./connection.ts";
-import { makeBulbDriver, type LifxBulbDriver } from "./driver.ts";
-import { LifxUnavailable } from "./errors.ts";
-import type { LifxSocketCapability } from "./socket.ts";
-import type { LifxBindOptions } from "./transport.ts";
+import {
+  connectLifxSocket,
+  makeBulbDriver,
+  LifxUnavailable,
+  type LifxBindOptions,
+  type LifxBulbDriver,
+  type LifxSocketCapability,
+} from "@ballast/effect-lifx";
 
 export const lifxSocketKind = "lifx.socket";
 export const lifxBulbKind = "lifx.bulb";

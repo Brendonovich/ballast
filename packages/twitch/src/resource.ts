@@ -7,15 +7,15 @@ import {
   type ResourceConnectContext,
   type ResourceDefinition,
 } from "@ballast/core";
-import { validateTwitchAccount } from "./authorization.ts";
 import {
+  Authorization,
   connectTwitchAccount,
   TwitchConfigSchema,
   type TwitchAccountCapability,
   type TwitchConfig,
-} from "./connection.ts";
+} from "@ballast/effect-twitch";
 
-export * from "./connection.ts";
+export * from "@ballast/effect-twitch";
 
 export const twitchAccountKind = "twitch.account";
 
@@ -37,7 +37,7 @@ export const makeTwitchAccountResource = (
   validateAccount: (
     config: TwitchConfig,
     requirements: ReadonlyArray<unknown>,
-  ) => Effect.Effect<void, unknown> = validateTwitchAccount,
+  ) => Effect.Effect<void, unknown> = Authorization.validateTwitchAccount,
 ): ResourceDefinition<TwitchConfig, TwitchAccountCapability> => ({
   kind: twitchAccountKind,
   config: TwitchConfigSchema,

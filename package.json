@@ -38,6 +38,8 @@
 		"@ballast/artifact": "workspace:*",
 		"@ballast/cli": "workspace:*",
 		"@ballast/core": "workspace:*",
+		"@ballast/effect-lifx": "workspace:*",
+		"@ballast/effect-twitch": "workspace:*",
 		"@ballast/lifx": "workspace:*",
 		"@ballast/obs": "workspace:*",
 		"@ballast/twitch": "workspace:*",

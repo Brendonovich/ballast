@@ -10,14 +10,15 @@ owns resource declaration, config validation, and runtime wiring.
 
 1. **Logic layer — plain Effect.** Types, functions, and Effect services that
    implement the integration. Their requirements are domain services only and
-   their errors are domain errors. They must not import `Runtime` or
-   `ScriptHost` from `@ballast/core`, and should be publishable as a separate
-   Effect-only package. Provider-neutral services and layers are how general
-   app logic avoids depending on a specific backend or prop-drilling bound
-   functions.
+   their errors are domain errors. They live in separate `@ballast/effect-<name>`
+   packages, must not import `Runtime` or `ScriptHost` from `@ballast/core`, and
+   are usable from any Effect app. Provider-neutral services and layers are how
+   general app logic avoids depending on a specific backend or prop-drilling
+   bound functions.
 2. **Ballast binding — the edge.** Resource definitions, config schemas,
    declaration helpers, and subscription helpers. This is the only layer that
-   mentions `ScriptHost` and `Runtime`.
+   mentions `ScriptHost` and `Runtime`. Ballast packages depend on and re-export
+   their `@ballast/effect-<name>` logic package.
 
 ## Dual surface on handles
 
@@ -77,6 +78,11 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
 
 ## Current packages
 
+- **Effect logic:** `@ballast/effect-lifx` and `@ballast/effect-twitch` hold
+  the Ballast-free logic used by the integration packages below. OBS uses
+  Sceneify's `OBSSocket` directly; WebSocket uses Effect's `SocketServer`
+  directly. Their reconnect/setup helpers remain private inside `@ballast/obs`
+  and `@ballast/websocket`.
 - **OBS (reference):** `OBS.connection(id)` exposes `handle` (`client` is an
   alias) and `layer`, yielding Sceneify's raw `OBSSocket` with no Ballast
   dependency. `OBS.<Event>.subscribe` is Ballast-specific and stays on the
