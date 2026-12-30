@@ -153,6 +153,43 @@ const ensureAgents = (projectRoot: string): void => {
   );
 };
 
+const BASE_EFFECT_VERSION = "4.1.7";
+
+/**
+ * Prepare a regular Node project manifest before installing dependencies.
+ * Ballast projects use ESM and always depend directly on the base runtime
+ * packages. Missing base JSR/npm packages are returned as pnpm add specifiers
+ * so the package manager resolves and records their versions.
+ */
+export const baseProjectPackagesToAdd = (
+  projectRoot: string,
+): ReadonlyArray<string> => {
+  const file = join(projectRoot, "package.json");
+  const manifest = readJson(file);
+  if (manifest === undefined) {
+    throw new Error(`Invalid project package.json: ${file}`);
+  }
+  let changed = false;
+  if (manifest["type"] === undefined) {
+    manifest["type"] = "module";
+    changed = true;
+  }
+  if (changed) {
+    writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+  }
+  const sections = ["dependencies", "devDependencies", "optionalDependencies"];
+  const declared = new Set<string>();
+  for (const section of sections) {
+    const value = manifest[section];
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+    for (const name of Object.keys(value as Record<string, unknown>)) declared.add(name);
+  }
+  const missing: Array<string> = [];
+  if (!declared.has("@ballast/core")) missing.push("jsr:@ballast/core");
+  if (!declared.has("effect")) missing.push(`effect@${BASE_EFFECT_VERSION}`);
+  return missing;
+};
+
 /** Write/refresh Ballast-managed project config files at the project root. */
 export const ensureProjectSetup = (projectRoot: string): void => {
   mkdirSync(join(projectRoot, ".ballast"), { recursive: true });

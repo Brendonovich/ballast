@@ -141,9 +141,9 @@ Every script command takes an explicit script path resolved from the current
 working directory; there is no default entrypoint filename. `install
 [directory]` runs the bundled pnpm in the nearest project `package.json`
 directory (from the current directory walking up, or an explicit directory).
-Add packages to a project with `pnpm add` in that directory, including Ballast
-packages from JSR (`pnpm add jsr:@ballast/core jsr:@ballast/lifx effect`).
-Ballast never edits `package.json` dependencies itself. `ballast install` writes and
+`ballast install` adds the base Ballast runtime dependencies automatically.
+Add integrations to a project with `pnpm add` in that directory, for example
+`pnpm add jsr:@ballast/lifx`. Ballast does not manage integration dependencies. `ballast install` writes and
 uses the project's `pnpm-lock.yaml` and `node_modules`, like a normal pnpm
 project, and refreshes the project files: `.ballast/tsconfig.generated.json`
 with the root `tsconfig.json` extending it, plus `.ballast/AGENTS.md` with
