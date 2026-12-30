@@ -8,10 +8,12 @@ export default Ballast.script(function* () {
   const getUsers = yield* broadcaster.helix("getUsers");
 
   return Effect.gen(function* () {
+    const account = yield* broadcaster.handle;
+    const plainSendChat = yield* sendChat.handle;
     const users = yield* getUsers({ login: "twitchdev" });
-    const sent = yield* sendChat({
-      broadcaster_id: users.data[0]!.id,
-      sender_id: users.data[0]!.id,
+    const sent = yield* plainSendChat({
+      broadcaster_id: account.userId,
+      sender_id: account.userId,
       message: "hello from ballast-2",
     });
     yield* Effect.log(`sent:${sent.data[0]?.message_id}:${users.data[0]?.login}`);

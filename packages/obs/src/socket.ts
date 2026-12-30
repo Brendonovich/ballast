@@ -3,10 +3,11 @@ import * as OBSWebSocket from "@sceneify/core/obs-websocket";
 import { Deferred, Duration, Effect, Exit, Fiber, Queue, Ref, Stream, type Cause } from "effect";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
-import type { ResourceConnectContext } from "@ballast/core";
 
 export interface ReconnectingOBSConnectionOptions {
   readonly reconnectDelay?: Duration.Input;
+  /** Report connection lifecycle changes without depending on Ballast types. */
+  readonly onStatus?: (status: "connected" | "reconnecting", detail?: string) => void;
   /** Override opening one connection's OBSSocket for tests or alternate transports. */
   readonly createSocket?: (
     config: OBSWebSocket.OBSSocketConfig,
@@ -62,12 +63,12 @@ const createDefaultSocket = (
  */
 export const connectReconnectingOBS = (
   config: OBSWebSocket.OBSSocketConfig,
-  context: ResourceConnectContext,
   options: ReconnectingOBSConnectionOptions = {},
 ): Effect.Effect<OBSSocket.OBSSocket, unknown, Scope.Scope> =>
   Effect.gen(function* () {
     const createSocket = options.createSocket ?? createDefaultSocket;
     const reconnectDelay = options.reconnectDelay ?? defaultReconnectDelay;
+    const reportStatus = options.onStatus ?? (() => {});
 
     const subscribers = new Set<EventSubscriber>();
     let activeConnection: ActiveConnection | undefined;
@@ -150,7 +151,7 @@ export const connectReconnectingOBS = (
         yield* Scope.close(connection.scope, Exit.void);
         const pending = yield* Deferred.make<OBSSocket.OBSSocket, never>();
         yield* Ref.set(connectedRef, pending);
-        context.reportStatus("reconnecting", "connection closed");
+        reportStatus("reconnecting", "connection closed");
 
         while (true) {
           if (stopping) return;
@@ -169,10 +170,10 @@ export const connectReconnectingOBS = (
           if (attempt.ok) {
             connection = attempt.connection;
             yield* Deferred.succeed(pending, connection.socket);
-            context.reportStatus("connected");
+            reportStatus("connected");
             break;
           }
-          context.reportStatus("reconnecting", attempt.error);
+          reportStatus("reconnecting", attempt.error);
         }
       }
     });

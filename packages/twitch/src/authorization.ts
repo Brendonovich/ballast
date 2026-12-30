@@ -7,7 +7,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { subscriptions, type SubscriptionType } from "./eventsub/subscriptions.ts";
 import { isRequestName, requests, type RequestName } from "./helix/requests.ts";
 import { makeClientCredentialsTokenProvider } from "./protocol/token.ts";
-import type { TwitchConfig } from "./resource.ts";
+import type { TwitchConfig } from "./connection.ts";
 
 export const DEFAULT_VALIDATE_URL = "https://id.twitch.tv/oauth2/validate";
 
