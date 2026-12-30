@@ -41,6 +41,7 @@ import {
   type ExistingTwitchAuthorization,
 } from "./oauth/index.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
+import { ensureProjectSetup } from "./project-setup.ts";
 import { runTui } from "./tui.ts";
 import {
   bundleArtifacts,
@@ -659,6 +660,7 @@ const installCommand = Command.make(
         if (Number(exitCode) !== 0) {
           return yield* Effect.fail(new Error(`pnpm install exited with code ${exitCode}`));
         }
+        yield* Effect.sync(() => ensureProjectSetup(projectRoot));
         yield* Console.log(`installed dependencies in ${projectRoot}`);
       }),
     );

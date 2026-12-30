@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -57,6 +66,58 @@ test(
         spawnSync("cat", [marker], { encoding: "utf8" }).stdout.trim(),
         `${realpathSync(directory)}|install`,
       );
+
+      const rootTsconfig = JSON.parse(readFileSync(join(directory, "tsconfig.json"), "utf8"));
+      assert.equal(rootTsconfig.extends, "./.ballast/tsconfig.generated.json");
+      const generated = JSON.parse(
+        readFileSync(join(directory, ".ballast", "tsconfig.generated.json"), "utf8"),
+      );
+      assert.equal(generated.compilerOptions.strict, true);
+      assert.ok(existsSync(join(directory, ".ballast", "AGENTS.md")));
+      assert.match(
+        readFileSync(join(directory, ".ballast", "AGENTS.md"), "utf8"),
+        /Ballast\.script/,
+      );
+      assert.match(
+        readFileSync(join(directory, "AGENTS.md"), "utf8"),
+        /\.ballast\/AGENTS\.md/,
+      );
+    });
+  },
+);
+
+test(
+  "install preserves existing root AGENTS.md and merges root tsconfig extends",
+  { skip: process.platform === "win32" },
+  () => {
+    withTempProject((directory) => {
+      writeFileSync(
+        join(directory, "package.json"),
+        JSON.stringify({ name: "existing", private: true }),
+      );
+      writeFileSync(join(directory, "AGENTS.md"), "# Existing project rules\n");
+      writeFileSync(
+        join(directory, "tsconfig.json"),
+        JSON.stringify({ extends: "./base.json", compilerOptions: { noEmit: true } }),
+      );
+      const fakePnpm = join(directory, "fake-pnpm.sh");
+      writeFileSync(fakePnpm, "#!/bin/sh\nexit 0\n");
+      chmodSync(fakePnpm, 0o755);
+      const result = runCli(["install"], {
+        cwd: directory,
+        env: { ...process.env, BALLAST_PNPM: fakePnpm },
+      });
+      const output = `${result.stdout}${result.stderr}`;
+      assert.equal(result.status, 0, output);
+      const rootAgents = readFileSync(join(directory, "AGENTS.md"), "utf8");
+      assert.match(rootAgents, /^# Existing project rules/);
+      assert.match(rootAgents, /\.ballast\/AGENTS\.md/);
+      const rootTsconfig = JSON.parse(readFileSync(join(directory, "tsconfig.json"), "utf8"));
+      assert.deepEqual(rootTsconfig.extends, [
+        "./.ballast/tsconfig.generated.json",
+        "./base.json",
+      ]);
+      assert.equal(rootTsconfig.compilerOptions.noEmit, true);
     });
   },
 );

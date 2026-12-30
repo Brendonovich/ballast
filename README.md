@@ -144,7 +144,11 @@ directory (from the current directory walking up, or an explicit directory).
 Add third-party packages to a project with `pnpm add` in that directory; Ballast
 never edits `package.json` dependencies itself. `ballast install` writes and
 uses the project's `pnpm-lock.yaml` and `node_modules`, like a normal pnpm
-project. In a source checkout without a bundled pnpm it falls back to `pnpm` on
+project, and refreshes the project files: `.ballast/tsconfig.generated.json`
+with the root `tsconfig.json` extending it, plus `.ballast/AGENTS.md` with
+the root `AGENTS.md` referencing it. Existing project-level `AGENTS.md` content
+is preserved (only the reference is appended), and generated files are safe to
+regenerate. In a source checkout without a bundled pnpm it falls back to `pnpm` on
 `PATH`; `BALLAST_PNPM` overrides the binary. Commands that load a script fail
 before running if its nearest `package.json` declares third-party dependencies
 that are not installed, with a hint to run `ballast install` (`@ballast/*`
