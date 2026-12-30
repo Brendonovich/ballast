@@ -109,21 +109,23 @@ binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
-local artifact gateway), `@ballast/effect-lifx` and `@ballast/effect-twitch`
-(Ballast-free Effect logic), `@ballast/obs` (OBS connection and event
-subscriptions),
+local artifact gateway), `@ballast/effect-lifx`, `@ballast/effect-twitch` and
+`@ballast/effect-elgato-keylight` (Ballast-free Effect logic), `@ballast/obs`
+(OBS connection and event subscriptions),
 `@ballast/twitch` (Twitch account, Helix and EventSub), `@ballast/lifx` (LIFX
-socket and bulb resources), `@ballast/websocket` (top-level WebSocket server
-resource), and `@ballast/artifact` (browser-side artifact client and Solid
-helpers). User scripts import the packages they need.
+socket and bulb resources), `@ballast/elgato-keylight` (Elgato Key Light local
+HTTP resource), `@ballast/websocket` (top-level WebSocket server resource), and
+`@ballast/artifact` (browser-side artifact client and Solid helpers). User
+scripts import the packages they need.
 
-Five working examples are included, each in its own folder with its own
+Seven working examples are included, each in its own folder with its own
 `ballast.config.json` and generated `.ballast/ballast.config.schema.json`:
 `examples/obs/index.ts` uses the raw OBS socket and declares a top-level OBS
 event subscription, `examples/sceneify/index.ts` uses Sceneify declarations
 with `Sceneify.layer` over `obs.layer`, `examples/twitch/index.ts`
 declares a Twitch account, calls Helix, subscribes to EventSub topics and serves
-a chat-message artifact, `examples/artifact/index.ts` declares a Solid
+a chat-message artifact, `examples/keylight/index.ts` controls an Elgato Key
+Light over local HTTP, `examples/artifact/index.ts` declares a Solid
 dashboard artifact with a counter store and typed Effect RPC API, and
 `examples/websocket/index.ts` declares a top-level
 `WebSocket.WebSocketServer("echo")` resource from `@ballast/websocket` and runs a
@@ -641,7 +643,9 @@ The workspace packages are published to JSR under the `@ballast` scope:
 - `@ballast/core`
 - `@ballast/effect-lifx`
 - `@ballast/effect-twitch`
+- `@ballast/effect-elgato-keylight`
 - `@ballast/lifx`
+- `@ballast/elgato-keylight`
 - `@ballast/obs`
 - `@ballast/twitch`
 - `@ballast/websocket`

@@ -78,8 +78,9 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
 
 ## Current packages
 
-- **Effect logic:** `@ballast/effect-lifx` and `@ballast/effect-twitch` hold
-  the Ballast-free logic used by the integration packages below. OBS uses
+- **Effect logic:** `@ballast/effect-lifx`, `@ballast/effect-twitch` and
+  `@ballast/effect-elgato-keylight` hold the Ballast-free logic used by the
+  integration packages below. OBS uses
   Sceneify's `OBSSocket` directly; WebSocket uses Effect's `SocketServer`
   directly. Their reconnect/setup helpers remain private inside `@ballast/obs`
   and `@ballast/websocket`.
@@ -89,6 +90,12 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
   declaration surface.
 - **LIFX:** plain driver already exists; expose it via `.handle` on
   `LifxBulbHandle` while keeping direct `get`/`set` convenience methods.
+- **Key Light:** plain HTTP driver in native percent/mireds units lives in
+  `@ballast/effect-elgato-keylight`; `@ballast/elgato-keylight` exposes it via
+  `.handle` on `KeyLightHandle` with direct `get`/`set`. Config adds
+  `fallbackHost` for Windows `.local` resolution flakiness; the initial probe
+  reports `disconnected` without failing connect. Transitions and
+  provider-neutral light abstractions stay outside both packages.
 - **WebSocket:** expose a plain resolved server API (address/run) via
   `.handle`, keeping direct convenience methods.
 - **Twitch:** `helix(request)` stays bind-and-use with Runtime for permission
