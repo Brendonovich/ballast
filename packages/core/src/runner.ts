@@ -1,7 +1,10 @@
 import type { MessagePort } from "node:worker_threads";
+import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Cause, Context, Deferred, Duration, Effect, Exit, Layer, Path, PubSub, Ref, Schema, Scope } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
 import { Socket } from "effect/socket";
+import { withWindowsConsoleHidden } from "./child-process.ts";
 import {
   collectCredentialFieldReferences,
   findCredentialDefinition,
@@ -918,6 +921,14 @@ export const runScript = (
       );
       const httpClientContext = yield* Layer.build(FetchHttpClient.layer);
       const httpClient = Context.get(httpClientContext, HttpClient.HttpClient);
+      const childProcessContext = yield* Layer.build(
+        NodeChildProcessSpawner.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+        ),
+      );
+      const childProcessSpawner = withWindowsConsoleHidden(
+        Context.get(childProcessContext, ChildProcessSpawner.ChildProcessSpawner),
+      );
       const credentials = makeCredentialService(preparedCredentials);
       const capabilities = new Map<string, unknown>();
       const pendingCapabilities = new Map<string, Deferred.Deferred<unknown, never>>();
@@ -961,6 +972,7 @@ export const runScript = (
             .pipe(
               Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
               Effect.provideService(HttpClient.HttpClient, httpClient),
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
               Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
               Effect.onExit((exit) =>
                 Effect.sync(() => {
@@ -1019,6 +1031,7 @@ export const runScript = (
                 .pipe(
                   Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
                   Scope.provide(attemptScope),
                   Effect.onExit((result) =>
                     Exit.isSuccess(result)
@@ -1114,6 +1127,7 @@ export const runScript = (
         yield* Effect.forkScoped(
           apiStart(options.artifactPort, runtime).pipe(
             Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
           ),
         );
       }
@@ -1130,6 +1144,7 @@ export const runScript = (
         Effect.provideService(StoreHost, storeHost),
         Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
         Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       );
     }),
   );

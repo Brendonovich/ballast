@@ -578,7 +578,7 @@
           },
           {
             "name": "child_process",
-            "message": "Scripts should not spawn processes directly; use Effect/Ballast services instead of child_process."
+            "message": "Use Effect's ChildProcess API from \"effect/process\" instead of child_process (the Ballast runtime provides ChildProcessSpawner)."
           },
           {
             "name": "fs",
@@ -625,7 +625,7 @@
           },
           {
             "regex": "^node:",
-            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") for HTTP, Effect's Socket and SocketServer APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
+            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") for HTTP, Effect's ChildProcess API from \"effect/process\" for shell commands (the Ballast runtime provides ChildProcessSpawner), Effect's Socket and SocketServer APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
           },
           {
             "regex": "^ws/",
