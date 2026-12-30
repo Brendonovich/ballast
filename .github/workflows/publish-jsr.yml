@@ -31,7 +31,41 @@ jobs:
             echo "JSR_TOKEN secret is required to create missing JSR packages" >&2
             exit 1
           fi
-          for dir in packages/*; do
+          node - <<'NODE' > package-order.txt
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const packages = fs.readdirSync("packages")
+            .map((entry) => {
+              const dir = path.join("packages", entry);
+              const denoPath = path.join(dir, "deno.json");
+              const packagePath = path.join(dir, "package.json");
+              if (!fs.existsSync(denoPath) || !fs.existsSync(packagePath)) return undefined;
+              const deno = JSON.parse(fs.readFileSync(denoPath, "utf8"));
+              const manifest = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+              return {
+                dir,
+                name: deno.name,
+                deps: Object.keys(manifest.dependencies ?? {}).filter((name) => name.startsWith("@ballast/")),
+              };
+            })
+            .filter(Boolean)
+            .sort((a, b) => a.name.localeCompare(b.name));
+          const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
+          const seen = new Set();
+          const ordered = [];
+          const visit = (pkg) => {
+            if (seen.has(pkg.name)) return;
+            seen.add(pkg.name);
+            for (const dep of pkg.deps) {
+              const target = byName.get(dep);
+              if (target) visit(target);
+            }
+            ordered.push(pkg.dir);
+          };
+          for (const pkg of packages) visit(pkg);
+          process.stdout.write(ordered.join("\n") + "\n");
+          NODE
+          while IFS= read -r dir; do
             config="$dir/deno.json"
             [ -f "$config" ] || continue
             name=$(node -p "require('./$config').name")
@@ -66,4 +100,4 @@ jobs:
             fi
             echo "publishing $name@$version"
             (cd "$dir" && deno publish --allow-slow-types --allow-dirty --token "$JSR_TOKEN")
-          done
+          done < package-order.txt
