@@ -30,7 +30,7 @@ export const DEFAULT_HELIX_URL = "https://api.twitch.tv/helix";
  * user access token config supplies (directly or resolved from a credential
  * field reference such as `{credential:my-twitch.accessToken}`).
  */
-export const TwitchAuthSchema = Schema.Union([
+export const TwitchAuthSchema: Schema.Union<readonly [Schema.Struct<{ readonly type: Schema.Literal<"clientCredentials">; readonly clientSecret: Schema.String; readonly tokenUrl: Schema.optional<Schema.String>; }>, Schema.Struct<{ readonly type: Schema.Literal<"accessToken">; readonly accessToken: Schema.String; }>]> = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("clientCredentials"),
     clientSecret: Schema.String,
@@ -45,7 +45,7 @@ export const TwitchAuthSchema = Schema.Union([
 
 export type TwitchAuthConfig = Schema.Schema.Type<typeof TwitchAuthSchema>;
 
-export const TwitchConfigSchema = Schema.Struct({
+export const TwitchConfigSchema: Schema.Struct<{ readonly clientId: Schema.optional<Schema.String>; readonly userId: Schema.optional<Schema.String>; readonly auth: Schema.Union<readonly [Schema.Struct<{ readonly type: Schema.Literal<"clientCredentials">; readonly clientSecret: Schema.String; readonly tokenUrl: Schema.optional<Schema.String>; }>, Schema.Struct<{ readonly type: Schema.Literal<"accessToken">; readonly accessToken: Schema.String; }>]>; readonly helixUrl: Schema.optional<Schema.String>; readonly eventSubUrl: Schema.optional<Schema.String>; readonly validateUrl: Schema.optional<Schema.String>; }> = Schema.Struct({
   /** Twitch application client id; required for clientCredentials, optional with accessToken (resolved from the token if omitted). */
   clientId: Schema.optional(Schema.String),
   /** Twitch user id this account represents; required for clientCredentials, optional with accessToken (resolved from the token if omitted). */
