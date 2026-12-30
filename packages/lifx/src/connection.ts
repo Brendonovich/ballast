@@ -1,6 +1,5 @@
 import { Deferred, Duration, Effect, Exit, Option, Ref } from "effect";
 import * as Scope from "effect/Scope";
-import type { ResourceConnectContext } from "@ballast/core";
 import {
   LifxProtocolError,
   LifxUnavailable,
@@ -58,12 +57,18 @@ const unavailableMessage = (error: unknown, fallback: string): string => {
  * resource remains alive. Pending requests fail rather than crossing
  * generations.
  */
+export interface LifxSocketConnectionOptions {
+  readonly id: string;
+  readonly bind?: LifxBindOptions;
+  readonly onStatus?: (status: "connected" | "reconnecting", detail?: string) => void;
+}
+
 export const connectLifxSocket = (
-  context: ResourceConnectContext,
-  options: { readonly bind?: LifxBindOptions } = {},
+  options: LifxSocketConnectionOptions,
 ): Effect.Effect<LifxSocketCapability, LifxUnavailable, Scope.Scope> =>
   Effect.gen(function* () {
     const bind = options.bind ?? {};
+    const reportStatus = options.onStatus ?? (() => {});
     let nextGeneration = 0;
 
     const openGeneration = (): Effect.Effect<Generation, LifxUnavailable, Scope.Scope> =>
@@ -129,7 +134,7 @@ export const connectLifxSocket = (
         );
         yield* Ref.set(current, undefined);
         yield* Scope.close(generation.scope, Exit.void);
-        context.reportStatus("reconnecting", failed.reason);
+        reportStatus("reconnecting", failed.reason);
 
         let delay = 250;
         while (true) {
@@ -143,10 +148,10 @@ export const connectLifxSocket = (
           if (opened.ok) {
             generation = opened.next;
             yield* Ref.set(current, generation);
-            context.reportStatus("connected");
+            reportStatus("connected");
             break;
           }
-          context.reportStatus("reconnecting", opened.error.reason);
+          reportStatus("reconnecting", opened.error.reason);
           delay = Math.min(delay * 2, 5000);
         }
       }
@@ -253,7 +258,7 @@ export const connectLifxSocket = (
 
     const capability: LifxSocketCapability = {
       [lifxSocketCapability]: true,
-      id: context.id,
+      id: options.id,
       request,
     };
     return capability;

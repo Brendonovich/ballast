@@ -13,7 +13,9 @@ export { ballastPackage } from "./catalog.ts";
 
 export interface OBSConnection {
   readonly id: string;
-  /** Runtime-only effect that obtains this connection's live Sceneify OBS socket. */
+  /** Runtime-only effect that resolves the plain Sceneify OBS socket. */
+  readonly handle: Effect.Effect<OBSSocket.OBSSocket, never, Runtime>;
+  /** Alias of `handle`. Runtime-only effect that obtains this connection's live Sceneify OBS socket. */
   readonly client: Effect.Effect<OBSSocket.OBSSocket, never, Runtime>;
   /** Runtime-only layer that provides this connection's Sceneify OBS socket. */
   readonly layer: Layer.Layer<OBSSocket.OBSSocket, never, Runtime>;
@@ -58,6 +60,7 @@ const base = {
       const client = Runtime.pipe(Effect.flatMap((runtime) => runtime.get(key)));
       return {
         id,
+        handle: client,
         client,
         layer: Layer.effect(OBSSocket.OBSSocket, client),
       };

@@ -242,8 +242,8 @@ test("the Sceneify example runs through a Sceneify MockOBSSocket", async () => {
     (config) =>
       Effect.succeed({
         clientId: config.clientId ?? "",
+        userId: config.userId ?? "",
         helix: {} as never,
-        getUserId: Effect.succeed(config.userId ?? ""),
         subscribe: () => Effect.never,
       }),
     () => Effect.void,

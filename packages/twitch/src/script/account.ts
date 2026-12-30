@@ -23,9 +23,22 @@ export type HelixOutput<Name extends RequestName> = Schema.Schema.Type<
   (typeof requests)[Name]["output"]
 >;
 
-export type TwitchHelixClient<Name extends RequestName> = (
+/** A plain typed Helix call with no Ballast requirement. */
+export type TwitchHelixExecute<Name extends RequestName> = (
   input: HelixInput<Name>,
-) => Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError, Runtime>;
+) => Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError>;
+
+/**
+ * A declared Helix request: callable directly with Runtime, or resolve its
+ * Runtime-free callable via `.handle`. The declaration call in init records
+ * the required scopes/grants.
+ */
+export interface TwitchHelixClient<Name extends RequestName> {
+  (
+    input: HelixInput<Name>,
+  ): Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError, Runtime>;
+  readonly handle: Effect.Effect<TwitchHelixExecute<Name>, never, Runtime>;
+}
 
 export const HELIX_REQUEST_PREFIX = "helix/";
 
@@ -46,6 +59,12 @@ export const parseHelixRequestName = (value: string): RequestName | undefined =>
   return isRequestName(name) ? name : undefined;
 };
 
+/** Plain account information with no Ballast requirement. */
+export interface TwitchAccountApi {
+  readonly clientId: string;
+  readonly userId: string;
+}
+
 /**
  * A Twitch account slot. Declares a `twitch.account` resource and returns a
  * typed Helix client factory. Event subscriptions use module event objects:
@@ -57,8 +76,10 @@ export interface TwitchAccount {
   readonly helix: <Name extends RequestName>(
     request: Name,
   ) => Effect.Effect<TwitchHelixClient<Name>, never, ScriptHost>;
-  /** Runtime-only effect that obtains this account's live capability. */
-  readonly client: Effect.Effect<TwitchAccountCapability, never, Runtime>;
+  /** Runtime-only effect that resolves the plain account information. */
+  readonly handle: Effect.Effect<TwitchAccountApi, never, Runtime>;
+  /** Alias of `handle` for consistency with OBS-style client handles. */
+  readonly client: Effect.Effect<TwitchAccountApi, never, Runtime>;
   /** Runtime-only effect that returns this account's configured Twitch user id. */
   readonly userId: Effect.Effect<string, never, Runtime>;
 }
@@ -75,10 +96,18 @@ export const Account = (slot: string): Effect.Effect<TwitchAccount, never, Scrip
     yield* host.declare({ kind: twitchAccountKind, id: slot }, twitchAccountResource);
 
     const key = resourceRuntimeKey<TwitchAccountCapability>(slot);
-    const client = Runtime.pipe(
+    const capability = Runtime.pipe(
       Effect.flatMap((runtime) => runtime.get(key)),
     );
-    const userId = client.pipe(Effect.flatMap((capability) => capability.getUserId));
+    const handle = capability.pipe(
+      Effect.map(
+        (account): TwitchAccountApi => ({
+          clientId: account.clientId,
+          userId: account.userId,
+        }),
+      ),
+    );
+    const userId = handle.pipe(Effect.map((account) => account.userId));
 
     const helix = <Name extends RequestName>(
       request: Name,
@@ -89,20 +118,31 @@ export const Account = (slot: string): Effect.Effect<TwitchAccount, never, Scrip
         const execute = (
           input: HelixInput<Name>,
         ): Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError, Runtime> =>
-          Runtime.pipe(
-            Effect.flatMap((runtime) => runtime.get(key)),
-            Effect.flatMap((capability) =>
-              helixRequests[request].execute(capability.helix, input),
+          capability.pipe(
+            Effect.flatMap((account) =>
+              helixRequests[request].execute(account.helix, input),
             ),
-          ) as Effect.Effect<HelixOutput<Name>, HelixError | TokenProviderError, Runtime>;
-        return execute as TwitchHelixClient<Name>;
+          ) as Effect.Effect<
+            HelixOutput<Name>,
+            HelixError | TokenProviderError,
+            Runtime
+          >;
+        const resolved = capability.pipe(
+          Effect.map(
+            (account): TwitchHelixExecute<Name> =>
+              ((input) =>
+                helixRequests[request].execute(account.helix, input)) as TwitchHelixExecute<Name>,
+          ),
+        );
+        return Object.assign(execute, { handle: resolved });
       });
 
     return {
       integration: INTEGRATION,
       slot,
       helix,
-      client,
+      handle,
+      client: handle,
       userId,
     };
   });

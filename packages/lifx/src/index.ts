@@ -11,7 +11,7 @@ import {
 
 export { Color } from "./color.ts";
 export type { ColorInput, Hsbk } from "./color.ts";
-export type { BulbState, BulbTarget, SetOptions } from "./driver.ts";
+export type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
 export { ballastPackage } from "./catalog.ts";
 export {
   LifxUnreachable,
@@ -36,6 +36,8 @@ export interface LifxSocketHandle {
 export interface LifxBulbHandle {
   readonly id: string;
   readonly name: string;
+  /** Runtime-only effect that resolves the plain bulb driver without Ballast requirements. */
+  readonly handle: Effect.Effect<LifxBulbDriver, never, Runtime>;
   readonly get: () => Effect.Effect<BulbState, LifxError, Runtime>;
   /**
    * Send a power and/or colour target to the bulb.
@@ -83,6 +85,7 @@ const declareBulb = (
     return {
       id,
       name: id,
+      handle: driver,
       get: () => driver.pipe(Effect.flatMap((service) => service.get())),
       set: (target, setOptions) =>
         driver.pipe(Effect.flatMap((service) => service.set(target, setOptions))),

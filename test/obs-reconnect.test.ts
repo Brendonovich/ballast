@@ -72,9 +72,8 @@ const makeFakeOBS = (response: string): FakeOBS => {
   return fake;
 };
 
-const context = (statuses: string[]) => ({
-  id: "main",
-  reportStatus: (status: string, detail?: string) => {
+const observeStatuses = (statuses: string[]) => ({
+  onStatus: (status: string, detail?: string) => {
     statuses.push(detail === undefined ? status : status + ":" + detail);
   },
 });
@@ -106,8 +105,7 @@ test("reconnecting OBS socket survives a drop, queues calls and keeps event stre
       Effect.gen(function* () {
         const socket = yield* connectReconnectingOBS(
           { url: "ws://obs.test" },
-          context(statuses),
-          { reconnectDelay: "20 millis", createSocket },
+          { ...observeStatuses(statuses), reconnectDelay: "20 millis", createSocket },
         );
         const eventQueue = yield* Queue.unbounded<string>();
         const eventsFiber = yield* Effect.forkChild(
@@ -177,8 +175,7 @@ test("reconnecting OBS socket retries failed reconnect attempts", async () => {
       Effect.gen(function* () {
         const socket = yield* connectReconnectingOBS(
           { url: "ws://obs.test" },
-          context(statuses),
-          { reconnectDelay: "5 millis", createSocket },
+          { ...observeStatuses(statuses), reconnectDelay: "5 millis", createSocket },
         );
         yield* waitFor(() => created[0]!.subscriberCount("CurrentProgramSceneChanged") === 1);
         created[0]!.close();
@@ -203,8 +200,7 @@ test("reconnecting OBS socket forwards request batches to the current socket", a
       Effect.gen(function* () {
         const socket = yield* connectReconnectingOBS(
           { url: "mock://main" },
-          context(statuses),
-          { createSocket: () => Effect.succeed(mock.service) },
+          { ...observeStatuses(statuses), createSocket: () => Effect.succeed(mock.service) },
         );
         yield* socket.batch([
           socket.call("SetCurrentProgramScene", { sceneName: "Live" }),
@@ -286,8 +282,7 @@ test("default OBS socket connects through Sceneify's Effect Socket client and re
         Effect.gen(function* () {
           const socket = yield* connectReconnectingOBS(
             { url: fake.url },
-            context(statuses),
-            { reconnectDelay: "20 millis" },
+            { ...observeStatuses(statuses), reconnectDelay: "20 millis" },
           );
           const first = (yield* socket.call(
             "GetVersion",

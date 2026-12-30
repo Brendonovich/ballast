@@ -26,8 +26,10 @@ export const makeOBSConnectionResource = (
       config.password === undefined
         ? { url: config.url }
         : { url: config.url, password: config.password },
-      context,
-      options,
+      {
+        ...options,
+        onStatus: (status, detail) => context.reportStatus(status, detail),
+      },
     ),
 });
 
