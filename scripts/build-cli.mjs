@@ -30,6 +30,11 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  unixInstallSh,
+  windowsInstallCmd,
+  windowsInstallPs1,
+} from "./installer-templates.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
@@ -373,68 +378,10 @@ if (bundleBlood) {
 
 // 4. Installers.
 if (windows) {
-  writeFileSync(
-    path.join(stage, "install.ps1"),
-    [
-      "# Installs this Ballast CLI build. Defaults to %LOCALAPPDATA%\\ballast-cli; set BALLAST_PREFIX to change it.",
-      "param(",
-      '  [string]$Prefix = $(if ($env:BALLAST_PREFIX) { $env:BALLAST_PREFIX } else { Join-Path $env:LOCALAPPDATA "ballast-cli" })',
-      ")",
-      '$ErrorActionPreference = "Stop"',
-      "$Prefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Prefix)",
-      "$root = Split-Path -Parent $MyInvocation.MyCommand.Path",
-      '$version = (Get-Content -Raw (Join-Path $root "version.json") | ConvertFrom-Json).version',
-      'if (-not $version) { throw "install: no version in $root\\version.json" }',
-      "$destination = Join-Path $Prefix $version",
-      "if (Test-Path $destination) { Remove-Item -Recurse -Force $destination }",
-      "New-Item -ItemType Directory -Force -Path $destination | Out-Null",
-      "& robocopy $root $destination /E /NFL /NDL /NJH /NJS /NP | Out-Null",
-      'if ($LASTEXITCODE -ge 8) { throw "install: could not copy to $destination (robocopy exit $LASTEXITCODE)" }',
-      '$bin = Join-Path $Prefix "bin"',
-      "New-Item -ItemType Directory -Force -Path $bin | Out-Null",
-      '$launcher = Join-Path $bin "ballast.cmd"',
-      '$script = @("@echo off", "rem Installed by Ballast CLI $version. Re-run install.cmd to update.", "call `"%~dp0..\\$version\\bin\\ballast.cmd`" %*")',
-      '[IO.File]::WriteAllLines($launcher, $script, [Text.Encoding]::ASCII)',
-      '$userPath = [Environment]::GetEnvironmentVariable("Path", "User")',
-      '$entries = @($userPath -split ";" | Where-Object { $_ -ne "" })',
-      'if ($entries -notcontains $bin) { [Environment]::SetEnvironmentVariable("Path", (($entries + $bin) -join ";"), "User"); Write-Host "added $bin to the user PATH; open a new terminal to use it" }',
-      'Write-Host "installed $launcher ($version)"',
-      "",
-    ].join("\r\n"),
-  );
-  writeFileSync(
-    path.join(stage, "install.cmd"),
-    [
-      "@echo off",
-      "rem Install this Ballast CLI build. Pass -Prefix <dir> to install elsewhere.",
-      'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*',
-      "",
-    ].join("\r\n"),
-  );
+  writeFileSync(path.join(stage, "install.ps1"), windowsInstallPs1());
+  writeFileSync(path.join(stage, "install.cmd"), windowsInstallCmd());
 } else {
-  writeFileSync(
-    path.join(stage, "install.sh"),
-    [
-      "#!/bin/sh",
-      "# Install this CLI build. Defaults to ~/.local; set BALLAST_PREFIX to change it.",
-      "set -eu",
-      'root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)',
-      'prefix=${BALLAST_PREFIX:-"$HOME/.local"}',
-      `version=$(sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$root/version.json")`,
-      '[ -n "$version" ] || { echo "install: no version in $root/version.json" >&2; exit 1; }',
-      'destination="$prefix/share/ballast-cli/$version"',
-      'mkdir -p "$prefix/share/ballast-cli"',
-      'rm -rf "$destination"',
-      'mkdir -p "$destination"',
-      'cp -R "$root/." "$destination"',
-      'ln -sfn "$destination" "$prefix/share/ballast-cli/current"',
-      'mkdir -p "$prefix/bin"',
-      'ln -sf "$prefix/share/ballast-cli/current/bin/ballast" "$prefix/bin/ballast"',
-      'echo "installed $prefix/bin/ballast ($version)"',
-      'case ":$PATH:" in *":$prefix/bin:"*) ;; *) echo "add $prefix/bin to PATH" ;; esac',
-      "",
-    ].join("\n"),
-  );
+  writeFileSync(path.join(stage, "install.sh"), unixInstallSh());
   chmodSync(path.join(stage, "install.sh"), 0o755);
 }
 
