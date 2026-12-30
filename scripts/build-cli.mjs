@@ -144,76 +144,113 @@ run("bun", [
   path.join(stage, "main.mjs"),
 ]);
 
+const workspacePackages = readdirSync(path.join(repoRoot, "packages"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => {
+    const dir = path.join("packages", entry.name);
+    const manifestPath = path.join(repoRoot, dir, "package.json");
+    if (!existsSync(manifestPath)) return undefined;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    return typeof manifest.name === "string" ? { dir, manifest } : undefined;
+  })
+  .filter((pkg) => pkg !== undefined)
+  .sort((left, right) => left.manifest.name.localeCompare(right.manifest.name));
+
+const exportTarget = (value) => {
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && value !== null) {
+    if (typeof value.default === "string") return value.default;
+    if (typeof value.types === "string") return value.types;
+  }
+  return undefined;
+};
+const relativeTarget = (target) => target.replace(/^\.\//, "");
+const builtTarget = (sourceRel) =>
+  sourceRel.replace(/^src\//, "").replace(/\.[cm]?tsx?$/, ".js");
+
 // 1b. Bundle the Node script bridge spawned by the Blood binary. Effect and
-//     the @ballast packages stay external so user scripts and the bridge share
+//     the workspace packages stay external so user scripts and the bridge share
 //     one module instance from sdk/node_modules via sdk-hook.mjs.
+const bridgeExternals = [
+  "effect",
+  "effect/*",
+  ...workspacePackages.map((pkg) => pkg.manifest.name),
+  "@sceneify/core",
+  "@sceneify/sources",
+];
 run("bun", [
   "build",
   "bridge/main.ts",
   "--target=node",
   "--format=esm",
-  "--external",
-  "effect",
-  "--external",
-  "effect/*",
-  "--external",
-  "@ballast/core",
-  "--external",
-  "@ballast/obs",
-  "--external",
-  "@ballast/twitch",
-  "--external",
-  "@ballast/websocket",
-  "--external",
-  "@sceneify/core",
-  "--external",
-  "@sceneify/sources",
+  ...bridgeExternals.flatMap((name) => ["--external", name]),
   "--outfile",
   path.join(stage, "bridge", "main.mjs"),
 ]);
 
 // 2. Build the script-facing SDK packages as ESM and include their TS sources
 //    for type resolution. The CLI's resolver hook falls back to these copies
-//    when the user project has not installed them.
-const sdkPackages = {
-  core: ["index"],
-  obs: ["index"],
-  twitch: ["index"],
-  websocket: ["index"],
-  artifact: ["index", "protocol", "solid", "wire"],
-};
-for (const [pkg, entries] of Object.entries(sdkPackages)) {
-  const pkgDir = path.join(stage, "sdk", "node_modules", "@ballast", pkg);
+//    when the user project has not installed them. Packages are discovered
+//    from the workspace manifests; a package opts into runtime discovery with
+//    a `ballast` entry point.
+const sdkPackages = workspacePackages.filter((pkg) => pkg.manifest.name !== "@ballast/cli");
+for (const pkg of sdkPackages) {
+  const pkgName = pkg.manifest.name.startsWith("@ballast/")
+    ? pkg.manifest.name.slice("@ballast/".length)
+    : pkg.manifest.name;
+  const pkgDir = path.join(stage, "sdk", "node_modules", "@ballast", pkgName);
   mkdirSync(pkgDir, { recursive: true });
+  const sourceExports = pkg.manifest.exports ?? { ".": pkg.manifest.main ?? "./src/index.ts" };
+  const entries = [];
+  for (const [subpath, value] of Object.entries(sourceExports)) {
+    const target = exportTarget(value);
+    if (target === undefined) continue;
+    const sourceRel = relativeTarget(target);
+    entries.push({ subpath, sourceRel, outRel: builtTarget(sourceRel) });
+  }
+  const rawBallast = typeof pkg.manifest.ballast === "string" ? pkg.manifest.ballast : undefined;
+  let ballastOut;
+  if (rawBallast !== undefined) {
+    const sourceRel = relativeTarget(rawBallast);
+    const existing = entries.find((entry) => entry.sourceRel === sourceRel);
+    if (existing !== undefined) {
+      ballastOut = existing.outRel;
+    } else {
+      ballastOut = builtTarget(sourceRel);
+      entries.push({ subpath: undefined, sourceRel, outRel: ballastOut });
+    }
+  }
   for (const entry of entries) {
     run("bun", [
       "build",
-      `packages/${pkg}/src/${entry}.ts`,
+      path.join(pkg.dir, entry.sourceRel),
       "--target=node",
       "--format=esm",
       "--packages=external",
       "--outfile",
-      path.join(pkgDir, `${entry}.js`),
+      path.join(pkgDir, entry.outRel),
     ]);
   }
-  cpSync(path.join(repoRoot, "packages", pkg, "src"), path.join(pkgDir, "src"), {
+  cpSync(path.join(repoRoot, pkg.dir, "src"), path.join(pkgDir, "src"), {
     recursive: true,
   });
   const exports = {};
   for (const entry of entries) {
-    exports[entry === "index" ? "." : `./${entry}`] = {
-      types: `./src/${entry}.ts`,
-      default: `./${entry}.js`,
+    if (entry.subpath === undefined) continue;
+    exports[entry.subpath] = {
+      types: `./${entry.sourceRel}`,
+      default: `./${entry.outRel}`,
     };
   }
   writeFileSync(
     path.join(pkgDir, "package.json"),
     JSON.stringify(
       {
-        name: `@ballast/${pkg}`,
+        name: `@ballast/${pkgName}`,
         version,
         type: "module",
         types: "./src/index.ts",
+        ...(ballastOut === undefined ? {} : { ballast: `./${ballastOut}` }),
         exports,
       },
       null,

@@ -7,7 +7,7 @@ import type {
   StoreManifest,
   UnresolvedManifest,
 } from "./manifest.ts";
-import type { ResourceDeclaration } from "./resource.ts";
+import type { ResourceDeclaration, ResourceDefinition } from "./resource.ts";
 import { Runtime, type RuntimeKey } from "./runtime.ts";
 import type { StoreHost } from "./store.ts";
 
@@ -59,7 +59,10 @@ export interface EventSubscription<Event> {
 export interface ScriptHostService {
   /** Whether init is collecting declarations (plan/preflight) or preparing a run. */
   readonly phase: "plan" | "runtime";
-  readonly declare: (declaration: ResourceDeclaration) => Effect.Effect<void>;
+  readonly declare: (
+    declaration: ResourceDeclaration,
+    definition?: ResourceDefinition<any, any>,
+  ) => Effect.Effect<void>;
   /** Record an integration-defined capability requirement for a declared resource. */
   readonly addRequirement: (resourceId: string, requirement: unknown) => Effect.Effect<void>;
   readonly declareArtifact: (artifact: ArtifactManifest) => Effect.Effect<void>;

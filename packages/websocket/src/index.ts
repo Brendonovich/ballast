@@ -4,6 +4,7 @@ import {
   resourceRuntimeKey,
   Runtime,
   ScriptHost,
+  type PackageDescriptor,
   type ResourceDefinition,
 } from "@ballast/core";
 import { Effect, Schema } from "effect";
@@ -55,7 +56,7 @@ export const WebSocketServer = (
 ): Effect.Effect<WebSocketServerHandle, never, ScriptHost> =>
   Effect.gen(function* () {
     const host = yield* ScriptHost;
-    yield* host.declare({ kind: webSocketServerKind, id });
+    yield* host.declare({ kind: webSocketServerKind, id }, webSocketServerResource);
     const key = resourceRuntimeKey<SocketServer.SocketServer["Service"]>(id);
     const server = Runtime.pipe(Effect.flatMap((runtime) => runtime.get(key)));
     return {
@@ -66,9 +67,11 @@ export const WebSocketServer = (
     };
   });
 
-export const websocketPackage = describePackage({
+export const ballastPackage: PackageDescriptor = {
   name: "@ballast/websocket",
   description: "WebSocket server resource plus top-level server declaration helper.",
   resources: webSocketResources,
   exports: ["WebSocketServer"],
-});
+};
+
+export const websocketPackage = describePackage(ballastPackage);

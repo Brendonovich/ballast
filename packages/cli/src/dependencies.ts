@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 
 const isServiceOwned = (name: string): boolean => name.startsWith("@ballast/");
 
-const findPackageRoot = (scriptPath: string): string | undefined => {
+/** Walk up from a script path to the nearest directory containing package.json. */
+export const findPackageRoot = (scriptPath: string): string | undefined => {
   let current = dirname(resolve(scriptPath));
   while (true) {
     if (existsSync(join(current, "package.json"))) return current;

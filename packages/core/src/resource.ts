@@ -33,15 +33,66 @@ export interface ResourceConnectContext {
   readonly credentials?: CredentialService;
   /** Credential field references found in this resource's config, with relative config paths. */
   readonly credentialFields?: ReadonlyArray<ResourceCredentialFieldReference>;
+  /** Capabilities of already-connected resource dependencies. */
+  readonly resources?: ResourceCapabilities;
   /** Report a later connection lifecycle change, e.g. reconnecting after a dropped socket. */
   readonly reportStatus: (status: ResourceStatus, detail?: string) => void;
 }
+
+export interface ResourceCapabilities {
+  /** Look up a connected dependency capability by resource id. */
+  readonly get: (id: string) => unknown;
+}
+
+/** A declaration reference used to express a dependency between resources. */
+export interface ResourceReference {
+  readonly id: string;
+  readonly kind: string;
+}
+
+export const resourceDependencyType = "ballast.resource-dependency";
+
+/** Requirement value recorded on a dependent resource for a resource it needs. */
+export interface ResourceDependencyRequirement extends ResourceReference {
+  readonly type: typeof resourceDependencyType;
+}
+
+export const resourceDependencyRequirement = (
+  reference: ResourceReference,
+): ResourceDependencyRequirement => ({
+  type: resourceDependencyType,
+  id: reference.id,
+  kind: reference.kind,
+});
+
+export const isResourceDependencyRequirement = (
+  value: unknown,
+): value is ResourceDependencyRequirement =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { readonly type?: unknown }).type === resourceDependencyType &&
+  typeof (value as { readonly id?: unknown }).id === "string" &&
+  typeof (value as { readonly kind?: unknown }).kind === "string";
+
+/** Retrieve typed dependency capabilities from the resource connect context. */
+export const requireResourceCapability = <A>(
+  context: ResourceConnectContext,
+  id: string,
+): A => {
+  const capability = context.resources?.get(id);
+  if (capability === undefined) {
+    throw new Error(`Resource dependency "${id}" is not connected`);
+  }
+  return capability as A;
+};
 
 export interface ResourceDefinition<Config, Capability> {
   /** Stable resource kind, e.g. "integration.resource". */
   readonly kind: string;
   /** Schema for the JSON config supplied for each declared resource. */
   readonly config: Schema.Codec<Config, unknown, never, never>;
+  /** When true, the config file may omit this resource's entry and an empty object is used. */
+  readonly configOptional?: boolean;
   /** Optional preflight validation run with the decoded config and declared requirements. */
   readonly validate?: (
     config: Config,
@@ -178,7 +229,11 @@ export const credentialEntrySchema = (
  * credential id and matched to a provider by each credential's `oauth` domain.
  */
 export const configFileSchema = (
-  declarations: ReadonlyArray<{ readonly id: string; readonly configSchema: ConfigSchemaDocument }>,
+  declarations: ReadonlyArray<{
+    readonly id: string;
+    readonly configSchema: ConfigSchemaDocument;
+    readonly configOptional?: boolean;
+  }>,
   credentialDefinitions: ReadonlyArray<CredentialDefinition<any, any>> = [],
 ): Record<string, unknown> => {
   const properties: Record<string, unknown> = {
@@ -194,14 +249,18 @@ export const configFileSchema = (
     };
   }
   for (const declaration of declarations) {
-    properties[declaration.id] = declaration.configSchema.schema;
+    if (declaration.configOptional !== true) {
+      properties[declaration.id] = declaration.configSchema.schema;
+    }
   }
   return {
     // Draft-07 avoids the `$dynamicRef` meta-schema warning in common editors.
     $schema: "http://json-schema.org/draft-07/schema#",
     type: "object",
     properties,
-    required: declarations.map((declaration) => declaration.id),
+    required: declarations
+      .filter((declaration) => declaration.configOptional !== true)
+      .map((declaration) => declaration.id),
     additionalProperties: false,
   };
 };

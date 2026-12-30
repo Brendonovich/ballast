@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const generatedTsconfigPath = (projectRoot: string): string =>
@@ -21,6 +21,46 @@ const readJson = (file: string): Record<string, unknown> | undefined => {
   }
 };
 
+const exportTypesTarget = (value: unknown): string | undefined => {
+  if (typeof value === "string") return value;
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record["types"] === "string") return record["types"];
+  if (typeof record["import"] === "string") return record["import"];
+  return undefined;
+};
+
+const addScopedTypePaths = (
+  modules: string,
+  scope: string,
+  paths: Record<string, ReadonlyArray<string>>,
+): void => {
+  const scopeDir = join(modules, scope);
+  if (!existsSync(scopeDir)) return;
+  for (const entry of readdirSync(scopeDir)) {
+    const packageDir = join(scopeDir, entry);
+    const manifest = readJson(join(packageDir, "package.json"));
+    if (manifest === undefined) continue;
+    const name =
+      typeof manifest["name"] === "string" && manifest["name"].length > 0
+        ? manifest["name"]
+        : `${scope}/${entry}`;
+    const exportsValue = manifest["exports"];
+    const entries: ReadonlyArray<readonly [string, unknown]> =
+      typeof exportsValue === "object" && exportsValue !== null && !Array.isArray(exportsValue)
+        ? Object.entries(exportsValue as Record<string, unknown>)
+        : [["." , manifest["types"] ?? manifest["main"]]];
+    for (const [subpath, value] of entries) {
+      const target = exportTypesTarget(value);
+      if (target === undefined) continue;
+      const resolved = join(packageDir, target);
+      if (!existsSync(resolved)) continue;
+      const specifier = subpath === "." ? name : `${name}/${subpath.replace(/^\.\//, "")}`;
+      paths[specifier] = [resolved];
+    }
+  }
+};
+
 const sdkTypeRoot = (projectRoot: string): {
   readonly paths?: Record<string, ReadonlyArray<string>>;
   readonly typeRoots?: ReadonlyArray<string>;
@@ -30,24 +70,10 @@ const sdkTypeRoot = (projectRoot: string): {
   const modules = join(sdkDir, "node_modules");
   if (!existsSync(modules)) return {};
   const paths: Record<string, ReadonlyArray<string>> = {};
-  const exact: ReadonlyArray<readonly [string, string]> = [
-    ["@ballast/core", join(modules, "@ballast", "core", "src", "index.ts")],
-    ["@ballast/obs", join(modules, "@ballast", "obs", "src", "index.ts")],
-    ["@ballast/twitch", join(modules, "@ballast", "twitch", "src", "index.ts")],
-    ["@ballast/websocket", join(modules, "@ballast", "websocket", "src", "index.ts")],
-    ["@ballast/artifact", join(modules, "@ballast", "artifact", "src", "index.ts")],
-    [
-      "@ballast/artifact/protocol",
-      join(modules, "@ballast", "artifact", "src", "protocol.ts"),
-    ],
-    ["@ballast/artifact/solid", join(modules, "@ballast", "artifact", "src", "solid.ts")],
-    ["effect", join(modules, "effect", "dist", "index.d.ts")],
-    ["@sceneify/core", join(modules, "@sceneify", "core", "dist", "index.d.ts")],
-    ["@sceneify/sources", join(modules, "@sceneify", "sources", "dist", "index.d.ts")],
-  ];
-  for (const [specifier, target] of exact) {
-    if (existsSync(target)) paths[specifier] = [target];
-  }
+  addScopedTypePaths(modules, "@ballast", paths);
+  addScopedTypePaths(modules, "@sceneify", paths);
+  const effectTarget = join(modules, "effect", "dist", "index.d.ts");
+  if (existsSync(effectTarget)) paths["effect"] = [effectTarget];
   const effectDist = join(modules, "effect", "dist");
   if (existsSync(effectDist)) {
     paths["effect/*"] = [

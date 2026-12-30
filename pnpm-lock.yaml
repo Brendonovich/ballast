@@ -121,6 +121,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:packages/core
+      '@ballast/lifx':
+        specifier: workspace:*
+        version: link:packages/lifx
       '@ballast/obs':
         specifier: workspace:*
         version: link:packages/obs
@@ -215,6 +218,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
+      '@ballast/lifx':
+        specifier: workspace:*
+        version: link:../lifx
       '@ballast/obs':
         specifier: workspace:*
         version: link:../obs
@@ -248,6 +254,18 @@ importers:
 
   packages/core:
     dependencies:
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/lifx:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
       '@effect/platform-node':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)

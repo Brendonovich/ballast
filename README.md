@@ -152,11 +152,14 @@ regenerate. In a source checkout without a bundled pnpm it falls back to `pnpm` 
 `PATH`; `BALLAST_PNPM` overrides the binary. Commands that load a script fail
 before running if its nearest `package.json` declares third-party dependencies
 that are not installed, with a hint to run `ballast install` (`@ballast/*`
-packages stay provided by the CLI). `inspect [package]
-[--json]` lists the built-in packages (`@ballast/core`, `@ballast/obs`,
-`@ballast/twitch`, `@ballast/websocket`) with the resources they provide (kind plus config fields),
-their subscriptions/events with required scopes, and their request/action names;
-a package can be selected by full or short name. `plan` prints the manifest
+packages stay provided by the CLI). Resource declarations carry their
+`ResourceDefinition`, so `plan`, `preflight`, `schema` and `run` only collect the
+definitions for resources the script actually declares. `inspect [package] [--json]` discovers installed packages at runtime
+from a `"ballast"` entry point in `package.json` whose module exports
+`ballastPackage` (built-in SDK packages plus project dependencies that opt in),
+and lists them with the resources they provide (kind plus config fields), their
+subscriptions/events with required scopes, and their request/action names; a
+package can be selected by full or short name. `plan` prints the manifest
 declarations and a combined config JSON schema without opening a socket. Resource
 ids are globally unique across the project and are the only keys used in the
 config file. `run` reads the config file, validates the configs, connects the

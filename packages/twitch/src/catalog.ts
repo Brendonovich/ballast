@@ -1,11 +1,11 @@
-import { describePackage } from "@ballast/core";
+import { describePackage, type PackageDescriptor } from "@ballast/core";
 
 import { subscriptions } from "./eventsub/subscriptions.ts";
 import { requests } from "./helix/requests.ts";
 import { twitchAccountResource } from "./resource.ts";
 
 /** Twitch account resource plus the EventSub topics and Helix requests it supports. */
-export const twitchPackage = describePackage({
+export const ballastPackage: PackageDescriptor = {
   name: "@ballast/twitch",
   description: "Twitch account resource with EventSub topics and typed Helix requests.",
   resources: [twitchAccountResource],
@@ -30,4 +30,6 @@ export const twitchPackage = describePackage({
     "Protocol",
     ...Object.values(subscriptions).map((definition) => definition.name),
   ],
-});
+};
+
+export const twitchPackage = describePackage(ballastPackage);

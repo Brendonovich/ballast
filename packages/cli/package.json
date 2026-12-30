@@ -10,6 +10,7 @@
 		"@babel/core": "7.29.13",
 		"@ballast/artifact": "workspace:*",
 		"@ballast/core": "workspace:*",
+		"@ballast/lifx": "workspace:*",
 		"@ballast/obs": "workspace:*",
 		"@ballast/twitch": "workspace:*",
 		"@ballast/websocket": "workspace:*",

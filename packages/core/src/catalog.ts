@@ -1,8 +1,10 @@
-import { describePackage } from "./inspect.ts";
+import { describePackage, type PackageDescriptor } from "./inspect.ts";
 
 /** Script authoring and runtime surface exported by @ballast/core. */
-export const corePackage = describePackage({
+export const ballastPackage: PackageDescriptor = {
   name: "@ballast/core",
   description: "Script authoring, runtime lifecycle, and subscription host API.",
   exports: ["script", "makeSubscription", "Runtime", "runtimeKey"],
-});
+};
+
+export const corePackage = describePackage(ballastPackage);

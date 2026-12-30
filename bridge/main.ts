@@ -13,24 +13,20 @@ import {
 import {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
-  corePackage,
   filterPackages,
   planScript,
   preflightScript,
   runScript,
   type CredentialAuthorizationInfo,
-  type ResourceDefinition,
   type RunObserver,
 } from "@ballast/core";
-import { obsPackage, obsResources } from "@ballast/obs";
-import { twitchPackage, twitchResources } from "@ballast/twitch";
-import { websocketPackage, webSocketResources } from "@ballast/websocket";
 import {
   formatTwitchAuthorization,
   makeTwitchCredential,
   type ExistingTwitchAuthorization,
 } from "../packages/cli/src/oauth/index.ts";
 import { checkProjectDependencies } from "../packages/cli/src/dependencies.ts";
+import { discoverPackages } from "../packages/cli/src/packages.ts";
 import {
   bundleArtifacts,
   makeFileStoreHost,
@@ -39,8 +35,6 @@ import {
 } from "../packages/cli/src/artifacts/index.ts";
 
 type Command = "plan" | "preflight" | "schema" | "run" | "check" | "inspect";
-
-const packages = [corePackage, websocketPackage, obsPackage, twitchPackage];
 
 const [portArg, commandArg, scriptArg, configArg = "", interactiveArg = "0"] = process.argv.slice(2);
 if (portArg === undefined || commandArg === undefined || scriptArg === undefined) {
@@ -214,10 +208,6 @@ const readConfigJson = (configPath: string): unknown => {
   return JSON.parse(text);
 };
 
-const resources = [...webSocketResources, ...obsResources, ...twitchResources] as unknown as ReadonlyArray<
-  ResourceDefinition<any, any>
->;
-
 let activeGateway: ArtifactGateway | undefined;
 
 const artifactLogLevel = (
@@ -354,7 +344,11 @@ const main = async (): Promise<void> => {
 
   if (command === "inspect") {
     const query = scriptArg.length > 0 ? scriptArg : undefined;
-    const matched = filterPackages(packages, query);
+    const discovered = await discoverPackages();
+    const matched = filterPackages(
+      discovered.packages.map((pkg) => pkg.info),
+      query,
+    );
     if (matched.length === 0) {
       finish({ type: "error", message: `Unknown package "${query ?? ""}"` });
       return;
@@ -366,7 +360,7 @@ const main = async (): Promise<void> => {
   if (command === "plan") {
     checkProjectDependencies(scriptArg);
     const manifest = await Effect.runPromise(
-      planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
+      planScript(scriptArg, [], { credentials: [...oauthCredentials] }).pipe(
         Effect.provide(NodePath.layer),
       ),
     );
@@ -380,7 +374,7 @@ const main = async (): Promise<void> => {
     loadEnvForConfig(configPath);
     const parsed = readConfigJson(configPath);
     const report = await Effect.runPromise(
-      preflightScript(scriptArg, resources, parsed, {
+      preflightScript(scriptArg, [], parsed, {
         credentials: [...oauthCredentials],
         confirmCredentialAuthorization,
         onCredentialStarted: (info) =>
@@ -414,7 +408,7 @@ const main = async (): Promise<void> => {
     checkProjectDependencies(scriptArg);
     const configPath = resolveConfigPath(scriptArg, configArg);
     const manifest = await Effect.runPromise(
-      planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
+      planScript(scriptArg, [], { credentials: [...oauthCredentials] }).pipe(
         Effect.provide(NodePath.layer),
       ),
     );
@@ -455,7 +449,7 @@ const main = async (): Promise<void> => {
     try {
       checkProjectDependencies(scriptArg);
       const manifest = await Effect.runPromise(
-        planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
+        planScript(scriptArg, [], { credentials: [...oauthCredentials] }).pipe(
           Effect.provide(NodePath.layer),
         ),
       );
@@ -474,7 +468,7 @@ const main = async (): Promise<void> => {
         activeGateway = gateway;
       }
       await Effect.runPromise(
-        runScript(scriptArg, resources, parsed, {
+        runScript(scriptArg, [], parsed, {
           observer,
           credentials: [...oauthCredentials],
           ...(gateway === undefined ? {} : { artifactHost: gateway.host }),

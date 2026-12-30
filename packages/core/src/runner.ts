@@ -16,6 +16,7 @@ import {
 import {
   configFileSchema,
   configSchemaMetadata,
+  isResourceDependencyRequirement,
   resolveConfigEnv,
   resourceId,
   type ConfigSchemaDocument,
@@ -57,6 +58,7 @@ import { makeStoreHostMemory, StoreHost, type StoreHostService } from "./store.t
 export interface ManifestDeclaration extends ResourceDeclaration {
   readonly configSchema: ConfigSchemaDocument;
   readonly requirements: ReadonlyArray<unknown>;
+  readonly configOptional?: boolean;
 }
 
 export interface Manifest {
@@ -173,6 +175,88 @@ const initializeScript = (script: Script): Effect.Effect<ScriptProgram, unknown,
 const definitionsByKind = (resources: readonly ResourceDefinition<any, any>[]) =>
   new Map(resources.map((definition) => [definition.kind, definition]));
 
+const declareWithDefinition = (
+  declarations: ResourceDeclaration[],
+  definitions: Map<string, ResourceDefinition<any, any>>,
+  declaration: ResourceDeclaration,
+  definition: ResourceDefinition<any, any> | undefined,
+): Effect.Effect<void> =>
+  declareResource(declarations, declaration).pipe(
+    Effect.tap(
+      definition === undefined || definitions.has(declaration.kind)
+        ? Effect.void
+        : Effect.sync(() => {
+            definitions.set(declaration.kind, definition);
+          }),
+    ),
+  );
+
+interface DependencyOrderItem {
+  readonly id: string;
+  readonly kind: string;
+  readonly requirements: ReadonlyArray<unknown>;
+}
+
+/**
+ * Resolve declared resource dependencies and return resources in connection
+ * order: dependencies before dependents, preserving declaration order among
+ * independent resources. Missing dependencies and cycles fail before any
+ * connection is opened.
+ */
+const orderResourceDependencies = <A extends DependencyOrderItem>(
+  items: ReadonlyArray<A>,
+): Effect.Effect<ReadonlyArray<A>, Error> =>
+  Effect.gen(function* () {
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const dependencies = new Map<string, ReadonlyArray<string>>();
+    for (const item of items) {
+      const ids: string[] = [];
+      for (const requirement of item.requirements) {
+        if (!isResourceDependencyRequirement(requirement)) continue;
+        const dependency = byId.get(requirement.id);
+        if (dependency === undefined) {
+          return yield* Effect.fail(
+            new Error(
+              `Resource "${item.id}" depends on undeclared resource "${requirement.id}"`,
+            ),
+          );
+        }
+        if (dependency.kind !== requirement.kind) {
+          return yield* Effect.fail(
+            new Error(
+              `Resource "${item.id}" requires "${requirement.id}" to be a "${requirement.kind}" resource, but it is "${dependency.kind}"`,
+            ),
+          );
+        }
+        if (!ids.includes(requirement.id)) ids.push(requirement.id);
+      }
+      dependencies.set(item.id, ids);
+    }
+
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const ordered: A[] = [];
+    const visit = (item: A): Effect.Effect<void, Error> =>
+      Effect.gen(function* () {
+        if (visited.has(item.id)) return;
+        if (visiting.has(item.id)) {
+          return yield* Effect.fail(
+            new Error(`Resource dependency cycle involving "${item.id}"`),
+          );
+        }
+        visiting.add(item.id);
+        for (const dependencyId of dependencies.get(item.id) ?? []) {
+          yield* visit(byId.get(dependencyId)!);
+        }
+        visiting.delete(item.id);
+        visited.add(item.id);
+        ordered.push(item);
+      });
+
+    for (const item of items) yield* visit(item);
+    return ordered;
+  });
+
 /** Record a declaration, rejecting an id already used by a different resource kind. */
 const declareResource = (
   declarations: ResourceDeclaration[],
@@ -220,7 +304,8 @@ export const planScript = (
     let subscriptionCount = 0;
     const host = Layer.succeed(ScriptHost, {
       phase: "plan",
-      declare: (declaration) => declareResource(declarations, declaration),
+      declare: (declaration, definition) =>
+        declareWithDefinition(declarations, definitions, declaration, definition),
       addRequirement: (id, requirement) =>
         Effect.sync(() => {
           const list = requirements.get(id) ?? [];
@@ -268,8 +353,10 @@ export const planScript = (
         kind: declaration.kind,
         configSchema: configSchemaMetadata(definition),
         requirements: requirements.get(resourceId(declaration)) ?? [],
+        ...(definition.configOptional === true ? { configOptional: true } : {}),
       });
     }
+    yield* orderResourceDependencies(manifest);
     const pathService = yield* Path.Path;
     const projectRoot = pathService.dirname(pathService.resolve(path));
     const relativeSource = (
@@ -593,12 +680,15 @@ const makeResourcePlan = (
         observer?.resourceChanged?.(id, "failed", message);
         return yield* Effect.fail(new Error(message));
       }
-      if (!(id in config)) {
+      if (!(id in config) && definition.configOptional !== true) {
         const message = `Missing config for resource "${id}"`;
         observer?.resourceChanged?.(id, "failed", message);
         return yield* Effect.fail(new Error(message));
       }
-      const rawConfig = yield* resolveConfigEnv(config[id], id).pipe(
+      const rawConfig = yield* resolveConfigEnv(
+        id in config ? config[id] : {},
+        id,
+      ).pipe(
         Effect.tapError((error) =>
           Effect.sync(() => observer?.resourceChanged?.(id, "failed", error.message)),
         ),
@@ -638,7 +728,8 @@ export const runScript = (
 
       const host = Layer.succeed(ScriptHost, {
         phase: "runtime",
-        declare: (declaration) => declareResource(declarations, declaration),
+        declare: (declaration, definition) =>
+        declareWithDefinition(declarations, definitions, declaration, definition),
         addRequirement: (id, requirement) =>
           Effect.sync(() => {
             const list = requirements.get(id) ?? [];
@@ -755,6 +846,7 @@ export const runScript = (
       // Validate every declared resource before opening any connection.
       const validated: Array<{
         id: string;
+        kind: string;
         definition: ResourceDefinition<any, any>;
         value: unknown;
         requirements: ReadonlyArray<unknown>;
@@ -781,6 +873,7 @@ export const runScript = (
         );
         validated.push({
           id: resource.id,
+          kind: resource.definition.kind,
           definition: resource.definition,
           value,
           requirements: resource.requirements,
@@ -816,7 +909,8 @@ export const runScript = (
       );
       const credentials = makeCredentialService(preparedCredentials);
       const capabilities = new Map<string, unknown>();
-      for (const item of validated) {
+      const connectionOrder = yield* orderResourceDependencies(validated);
+      for (const item of connectionOrder) {
         observer?.resourceChanged?.(item.id, "connecting");
         let connected = false;
         // Registered before connect so its finalizer runs after the resource's
@@ -833,6 +927,9 @@ export const runScript = (
           id: item.id,
           requirements: item.requirements,
           credentials,
+          resources: {
+            get: (id) => capabilities.get(id),
+          },
           ...(credentialFields === undefined || credentialFields.length === 0
             ? {}
             : { credentialFields }),
@@ -968,7 +1065,8 @@ export const preflightScript = (
       let api: ApiManifest | undefined;
       const host = Layer.succeed(ScriptHost, {
         phase: "plan",
-        declare: (declaration) => declareResource(declarations, declaration),
+        declare: (declaration, definition) =>
+        declareWithDefinition(declarations, definitions, declaration, definition),
         addRequirement: (id, requirement) =>
           Effect.sync(() => {
             const list = requirements.get(id) ?? [];
@@ -1027,11 +1125,14 @@ export const preflightScript = (
           item.error = `Unknown resource kind "${kind}"`;
           continue;
         }
-        if (!(id in config)) {
+        if (!(id in config) && definition.configOptional !== true) {
           item.error = "Missing config";
           continue;
         }
-        const rawResult = yield* resolveConfigEnv(config[id], id).pipe(
+        const rawResult = yield* resolveConfigEnv(
+          id in config ? config[id] : {},
+          id,
+        ).pipe(
           Effect.mapError((error) => (error instanceof Error ? error : new Error(String(error)))),
           Effect.match({
             onFailure: (error) => ({ ok: false as const, error: error.message }),

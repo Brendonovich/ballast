@@ -20,7 +20,6 @@ import {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
   checkScript,
-  corePackage,
   filterPackages,
   planScript,
   preflightScript,
@@ -29,18 +28,13 @@ import {
   type PackageInfo,
   type PackageResourceField,
 } from "@ballast/core";
-import { obsPackage, obsResources } from "@ballast/obs";
-import { twitchPackage, twitchResources } from "@ballast/twitch";
-import { websocketPackage, webSocketResources } from "@ballast/websocket";
-
-const allResources = [...webSocketResources, ...obsResources, ...twitchResources];
-const packages = [corePackage, websocketPackage, obsPackage, twitchPackage];
 import {
   formatTwitchAuthorization,
   makeTwitchCredential,
   type ExistingTwitchAuthorization,
 } from "./oauth/index.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
+import { discoverPackages } from "./packages.ts";
 import { ensureProjectSetup } from "./project-setup.ts";
 import { runTui } from "./tui.ts";
 import {
@@ -155,6 +149,12 @@ const requireProjectDependencies = (script: string): Effect.Effect<void, Error> 
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
+const loadPackages = (script?: string) =>
+  Effect.tryPromise({
+    try: () => discoverPackages(script === undefined ? {} : { scriptPath: script }),
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
 const checkCommand = Command.make(
   "check",
   {
@@ -186,7 +186,7 @@ const planCommand = Command.make(
   Effect.fn(function* ({ script }) {
     yield* reportFailure(requireProjectDependencies(script));
     const manifest = yield* reportFailure(
-      planScript(script, allResources, {
+      planScript(script, [], {
         credentials: [makeTwitchCredential()],
       }),
     );
@@ -223,7 +223,7 @@ const preflightCommand = Command.make(
         const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
         const report = yield* preflightScript(
           script,
-          allResources,
+          [],
           parsed,
           {
             credentials: [makeTwitchCredential({ chooseExistingAuthorization })],
@@ -284,7 +284,7 @@ const schemaCommand = Command.make(
             path.join(path.dirname(path.resolve(script)), "ballast.config.json"),
           ),
         );
-        const manifest = yield* planScript(script, allResources, {
+        const manifest = yield* planScript(script, [], {
           credentials: [makeTwitchCredential()],
         });
         const schemaPath = path.join(
@@ -348,7 +348,7 @@ const runCommand = Command.make(
         const parsed = yield* Schema.decodeUnknownEffect(
           Schema.fromJsonString(Schema.Unknown),
         )(text);
-        const resources = allResources;
+        const resources = [] as const;
         let gateway: ArtifactGateway | undefined;
         let channel: MessageChannel | undefined;
         const run = Effect.gen(function* () {
@@ -558,7 +558,11 @@ const inspectCommand = Command.make(
   Effect.fn(function* ({ package: query, json }) {
     yield* reportFailure(
       Effect.gen(function* () {
-        const matched = filterPackages(packages, Option.getOrUndefined(query));
+        const discovered = yield* loadPackages();
+        const matched = filterPackages(
+          discovered.packages.map((pkg) => pkg.info),
+          Option.getOrUndefined(query),
+        );
         if (matched.length === 0) {
           return yield* Effect.fail(
             new Error(`Unknown package "${Option.getOrUndefined(query) ?? ""}"`),
