@@ -54,7 +54,7 @@ const matches = (
 };
 
 /** Create one socket generation's request correlation state. */
-export const makeRouter = (source: number) =>
+export const makeRouter = (source: number): Effect.Effect<LifxRouter> =>
   Effect.sync(() => {
     let nextOperationId = 0;
     const pending = new Map<number, RouterOperation>();
