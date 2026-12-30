@@ -338,8 +338,14 @@ const runCommand = Command.make(
       Argument.withDescription("Path to the config file"),
       Argument.optional,
     ),
+    failFast: Flag.Boolean("fail-fast").pipe(
+      Flag.withDescription(
+        "Exit immediately if a resource fails to connect during startup instead of retrying in the background",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  Effect.fn(function* ({ script, config }) {
+  Effect.fn(function* ({ script, config, failFast }) {
     const interactive = interactiveTerminal();
     yield* reportFailure(
       Effect.gen(function* () {
@@ -397,6 +403,7 @@ const runCommand = Command.make(
             const tuiGateway = gateway;
             yield* runTui(script, resources, parsed, {
               credentials: [makeTwitchCredential()],
+              failFast,
               ...artifactOptions,
               ...(tuiGateway === undefined
                 ? {}
@@ -413,6 +420,7 @@ const runCommand = Command.make(
             const run = runScript(script, resources, parsed, {
               credentials: [makeTwitchCredential({ chooseExistingAuthorization })],
               confirmCredentialAuthorization,
+              failFast,
               ...artifactOptions,
             });
             if (gateway === undefined) {

@@ -3,7 +3,7 @@ import test from "node:test";
 import { NodePath } from "@effect/platform-node";
 import { Effect } from "effect";
 import { planScript, runScript } from "@ballast/core";
-import { lifxResources } from "../packages/lifx/src/index.ts";
+import { lifxResources } from "../packages/lifx/src/resource.ts";
 
 const fixture = new URL("./lifx-resource.fixture.ts", import.meta.url).pathname;
 const config = {
