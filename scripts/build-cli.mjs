@@ -393,7 +393,7 @@ if (windows) {
       '$bin = Join-Path $Prefix "bin"',
       "New-Item -ItemType Directory -Force -Path $bin | Out-Null",
       '$launcher = Join-Path $bin "ballast.cmd"',
-      '$script = @("@echo off", "rem Installed by Ballast CLI $version. Re-run install.cmd to update.", \'call "%~dp0..\\\' + $version + \'\\bin\\ballast.cmd" %*\')',
+      '$script = @("@echo off", "rem Installed by Ballast CLI $version. Re-run install.cmd to update.", "call `"%~dp0..\\$version\\bin\\ballast.cmd`" %*")',
       '[IO.File]::WriteAllLines($launcher, $script, [Text.Encoding]::ASCII)',
       '$userPath = [Environment]::GetEnvironmentVariable("Path", "User")',
       '$entries = @($userPath -split ";" | Where-Object { $_ -ne "" })',
