@@ -303,6 +303,39 @@ const toolsDir = path.join(stage, "tools");
 const toolsModules = path.join(toolsDir, "node_modules");
 mkdirSync(toolsModules, { recursive: true });
 
+// Embedded pnpm for `ballast install`, matching the repo's packageManager pin.
+const rootManifest = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+const pnpmVersion = /^pnpm@(.+)$/.exec(rootManifest.packageManager ?? "")?.[1];
+if (pnpmVersion === undefined) {
+  throw new Error("package.json packageManager must pin pnpm@<version>");
+}
+const pnpmPlatformPackage = {
+  "macos-arm64": "@pnpm/exe.darwin-arm64",
+  "macos-x64": "@pnpm/exe.darwin-x64",
+  "linux-arm64": "@pnpm/exe.linux-arm64",
+  "linux-x64": "@pnpm/exe.linux-x64",
+  "windows-x64": "@pnpm/exe.win32-x64",
+}[target];
+if (pnpmPlatformPackage === undefined) {
+  throw new Error(`no embedded pnpm package for ${target}`);
+}
+const pnpmPackageDir = findPnpmPackage(pnpmPlatformPackage);
+const pnpmBinaryName = windows ? "pnpm.exe" : "pnpm";
+const pnpmSource = path.join(pnpmPackageDir, pnpmBinaryName);
+if (!existsSync(pnpmSource)) {
+  throw new Error(
+    `missing pnpm ${pnpmVersion} binary for ${target}: expected ${pnpmSource}; run pnpm install`,
+  );
+}
+const pnpmOut = path.join(toolsDir, "pnpm");
+mkdirSync(pnpmOut, { recursive: true });
+cpSync(pnpmSource, path.join(pnpmOut, pnpmBinaryName));
+if (!windows) chmodSync(path.join(pnpmOut, pnpmBinaryName), 0o755);
+for (const notice of ["LICENSE", "THIRD-PARTY-NOTICES.md"]) {
+  const noticePath = path.join(pnpmPackageDir, notice);
+  if (existsSync(noticePath)) cpSync(noticePath, path.join(pnpmOut, notice));
+}
+
 // TypeScript native compiler for `ballast check`.
 const tsgoPlatform = `${process.platform}-${process.arch}`;
 const tsgoPlatformName = `@typescript/native-preview-${tsgoPlatform}`;

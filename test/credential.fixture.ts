@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
 
 export const credentialProbeKind = "test.credentialProbe";
@@ -10,4 +11,5 @@ export default Ballast.script(function* () {
   yield* host.addRequirement("primary", { scope: "primary" });
   yield* host.addRequirement("primarySub", { scope: "primarySub" });
   yield* host.addRequirement("secondary", { scope: "secondary" });
+  return Effect.void;
 });

@@ -11,35 +11,33 @@ export default Ballast.script(function* () {
 	);
 
 	// Runtime phase: only this handler gets a live client.
-	yield* Ballast.run(
-		Effect.gen(function* () {
-			const client = yield* obs.client;
-			const { scenes } = yield* client.call("GetSceneList", undefined);
+	return Effect.gen(function* () {
+		const client = yield* obs.client;
+		const { scenes } = yield* client.call("GetSceneList", undefined);
 
-			const cycleScenes =
-				scenes.length === 0
-					? Effect.never
-					: Effect.forEach(
-							scenes,
-							(scene) =>
-								Effect.gen(function* () {
-									yield* client.call("SetCurrentProgramScene", {
-										sceneName: scene.sceneName,
-									});
-									yield* Effect.sleep("5 seconds");
-								}),
-							{ discard: true },
-						).pipe(Effect.forever);
+		const cycleScenes =
+			scenes.length === 0
+				? Effect.never
+				: Effect.forEach(
+						scenes,
+						(scene) =>
+							Effect.gen(function* () {
+								yield* client.call("SetCurrentProgramScene", {
+									sceneName: scene.sceneName,
+								});
+								yield* Effect.sleep("5 seconds");
+							}),
+						{ discard: true },
+					).pipe(Effect.forever);
 
-			yield* Effect.all(
-				[
-					cycleScenes,
-					programSceneChanged.forEach((event) =>
-						Effect.log(`Program scene: ${event.sceneName}`),
-					),
-				],
-				{ concurrency: "unbounded" },
-			);
-		}),
-	);
+		yield* Effect.all(
+			[
+				cycleScenes,
+				programSceneChanged.forEach((event) =>
+					Effect.log(`Program scene: ${event.sceneName}`),
+				),
+			],
+			{ concurrency: "unbounded" },
+		);
+	});
 });

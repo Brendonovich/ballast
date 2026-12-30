@@ -48,51 +48,45 @@ export default Ballast.script(function* () {
     display: "Scene Changed",
   });
 
-  const counterLayer = yield* Ballast.layer(
-    Layer.effect(
-      Counter,
-      Effect.acquireRelease(
+  const counterLayer = Layer.effect(
+    Counter,
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        layerState.builds += 1;
+        const id = layerState.builds;
+        let count = 0;
+        return {
+          id,
+          inc: Effect.sync(() => ++count),
+          get: Effect.sync(() => count),
+        };
+      }),
+      () =>
         Effect.sync(() => {
-          layerState.builds += 1;
-          const id = layerState.builds;
-          let count = 0;
-          return {
-            id,
-            inc: Effect.sync(() => ++count),
-            get: Effect.sync(() => count),
-          };
+          layerState.finalizers += 1;
         }),
-        () =>
-          Effect.sync(() => {
-            layerState.finalizers += 1;
-          }),
-      ),
     ),
   );
 
-  const derivedLayer = yield* Ballast.layer(
-    Layer.effect(
-      Derived,
-      Effect.gen(function* () {
-        const counter = yield* Counter;
-        return { counterId: counter.id };
-      }),
-    ).pipe(Layer.provide(counterLayer)),
-  );
+  const derivedLayer = Layer.effect(
+    Derived,
+    Effect.gen(function* () {
+      const counter = yield* Counter;
+      return { counterId: counter.id };
+    }),
+  ).pipe(Layer.provideMerge(counterLayer));
 
-  yield* Ballast.run(
+  return Effect.all([
     Effect.gen(function* () {
       const counter = yield* Counter;
       const derived = yield* Derived;
       layerState.seenIds.push(counter.id);
       layerState.derivedCounterIds.push(derived.counterId);
       layerState.counts.push(yield* counter.inc);
-    }).pipe(Effect.provide(Layer.merge(counterLayer, derivedLayer))),
-  );
-
-  yield* Ballast.run(
-    sceneChanged
-      .forEach(() =>
+    }),
+    sceneChanged.forEach(
+      (stream) => stream.pipe(Stream.take(2)),
+      () =>
         Effect.gen(function* () {
           const counter = yield* Counter;
           const derived = yield* Derived;
@@ -105,16 +99,13 @@ export default Ballast.script(function* () {
           layerState.spanNames.push(span.name);
           layerState.spanIds.push(span.spanId);
         }),
-      )
-      .pipe(Effect.provide(Layer.merge(counterLayer, derivedLayer))),
-  );
-
-  yield* Ballast.run(
+    ),
     sceneChanged.forEach(
       (stream) =>
         stream.pipe(
           Stream.filter((event) => event.sceneName === "BRB"),
           Stream.map((event) => `scene:${event.sceneName}`),
+          Stream.take(2),
         ),
       (label) =>
         Effect.gen(function* () {
@@ -123,5 +114,5 @@ export default Ballast.script(function* () {
           layerState.filteredSpanNames.push(span.name);
         }),
     ),
-  );
+  ], { concurrency: "unbounded", discard: true }).pipe(Effect.provide(derivedLayer));
 });

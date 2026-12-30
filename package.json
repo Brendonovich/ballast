@@ -26,6 +26,13 @@
 		"oauth:dev": "node scripts/oauth-artery.mjs dev",
 		"oauth:deploy": "node scripts/oauth-artery.mjs deploy"
 	},
+	"optionalDependencies": {
+		"@pnpm/exe.darwin-arm64": "12.2.1",
+		"@pnpm/exe.darwin-x64": "12.2.1",
+		"@pnpm/exe.linux-arm64": "12.2.1",
+		"@pnpm/exe.linux-x64": "12.2.1",
+		"@pnpm/exe.win32-x64": "12.2.1"
+	},
 	"devDependencies": {
 		"@babel/core": "7.29.13",
 		"@ballast/artifact": "workspace:*",

@@ -97,8 +97,11 @@ export interface ResourceDeclaration {
 
 export interface ScriptHostService {
   readonly declare: (declaration: ResourceDeclaration) =&gt; Effect.Effect&lt;void&gt;;
-  readonly registerRun: (handler: ScriptHandler) =&gt; Effect.Effect&lt;void&gt;;
-  readonly registerSubscription: (handler: ScriptHandler) =&gt; Effect.Effect&lt;void&gt;;
+  readonly registerSubscription: &lt;Event&gt;(
+    producer: SubscriptionProducer&lt;Event&gt;,
+    options: SubscriptionOptions,
+    attributes?: Readonly&lt;Record&lt;string, string&gt;&gt;,
+  ) =&gt; Effect.Effect&lt;RuntimeKey&lt;SubscriptionRuntime&lt;Event&gt;&gt;&gt;;
 }
 
 export class ScriptHost extends Context.Service&lt;ScriptHost, ScriptHostService&gt;()(
@@ -161,71 +164,61 @@ interface ManifestDeclaration {
   }
 }</code></pre>
 
-  <h2 id="ballast-run">3. <code>Ballast.run</code></h2>
-  <pre><code>// src/script.ts
-export const run: &lt;E&gt;(
-  handler: Effect.Effect&lt;void, E, Runtime&gt;,
-) =&gt; Effect.Effect&lt;void, never, ScriptHost&gt;;</code></pre>
-  <pre><code>// The handler Effect may fail with E and requires Runtime to run.
-// run discharges that Runtime requirement for the handler: its own Effect
-// never fails and requires only ScriptHost (to register the handler).
-// The runner supplies the live Runtime service when executing the handler.
-type ScriptHandler = () =&gt; Effect.Effect&lt;void, any, Runtime&gt;;</code></pre>
+  <h2 id="runtime-program">3. Runtime program</h2>
+  <pre><code>// packages/core/src/script.ts
+export type ScriptRuntimeServices =
+  Runtime | Socket.WebSocketConstructor | StoreHost;
+export type ScriptProgram =
+  Effect.Effect&lt;unknown, any, ScriptRuntimeServices&gt;;
+export type Script =
+  Effect.Effect&lt;ScriptProgram, any, ScriptHost&gt;;
+
+// Return a single runtime Effect from init. Provide shared layers once
+// around it. Completion closes the runtime; producer failures interrupt it.</code></pre>
 
   <h2 id="ballast-script">4. <code>Ballast.script</code></h2>
   <pre><code>// src/script.ts — exact inferred declaration from emitted .d.ts
 export function script&lt;
   Eff extends Effect.Effect&lt;any, any, ScriptHost&gt;,
-  A,
+  A extends ScriptProgram,
 &gt;(
   program: () =&gt; Generator&lt;Eff, A, never&gt;,
 ): Effect.Effect&lt;A, Effect.Error&lt;Eff&gt;, ScriptHost&gt;;
 
-export function script&lt;Eff extends Effect.Effect&lt;any, any, ScriptHost&gt;&gt;(
+export function script&lt;Eff extends Script&gt;(
   effect: Eff,
 ): Eff;</code></pre>
   <pre><code>// Effect.Error&lt;Eff&gt; extracts the error channel from the union of yielded effects.
-// A is the generator's return value.
+// A is the runtime Effect returned by the generator.
 // Every yielded effect must require at most ScriptHost — not Runtime.
 // That is why yielding obs.client in script init is rejected by typecheck.</code></pre>
 
   <h2 id="usage">Current single-file usage</h2>
-  <pre><code>import { Effect } from "effect";
-import * as Ballast from "../src/index.ts";
-import { OBS } from "../src/obs.ts";
+  <pre><code>import { Effect } from &quot;effect&quot;;
+import * as Ballast from &quot;@ballast/core&quot;;
+import { OBS } from &quot;@ballast/obs&quot;;
 
 export default Ballast.script(function* () {
-  // obs: OBSConnection — records declaration, configSchema metadata, no socket
-  const obs = yield* OBS.connection("main");
-
-  yield* Ballast.run(
+  const obs = yield* OBS.connection(&quot;main&quot;);
+  const events = yield* OBS.CurrentProgramSceneChanged.subscribe(obs, {
+    id: &quot;program-scene&quot;,
+  });
+  return Effect.all([
     Effect.gen(function* () {
-      // client: OBSSocket.OBSSocket  (requires Runtime)
       const client = yield* obs.client;
-      // Effect&lt;ResponseTypes["SetCurrentProgramScene"], OBSError&gt;
-      yield* client.call("SetCurrentProgramScene", { sceneName: "Live" });
+      yield* client.call(&quot;SetCurrentProgramScene&quot;, { sceneName: &quot;Live&quot; });
     }),
-  );
+    events.forEach((event) =&gt; Effect.log(event.sceneName)),
+  ], { concurrency: &quot;unbounded&quot; });
 });</code></pre>
-
-  <h2 id="events">Top-level OBS events</h2>
-  <pre><code>export default Ballast.script(function* () {
-  const obs = yield* OBS.connection("main");
-
-  yield* obs.on("CurrentProgramSceneChanged", (event, client) =&gt;
-    Effect.gen(function* () {
-      yield* client.call("SetCurrentProgramScene", { sceneName: event.sceneName });
-    }),
-  );
-});</code></pre>
-  <aside><strong>Subscriptions:</strong> <code>obs.on</code> registers a runtime subscription through <code>ScriptHost.registerSubscription</code>. Plan skips it; runtime starts each subscription stream concurrently with handlers, so active subscriptions keep the runtime open until interrupted or scope exit.</aside>
+  <aside><strong>Subscriptions:</strong> declarations register producers through <code>ScriptHost.registerSubscription</code>. Plan collects requirements without running producers or the returned program. Runtime starts producers concurrently with the program; only the program determines successful completion.</aside>
 
   <h2 id="services">Service availability</h2>
   <table>
     <thead><tr><th>Phase</th><th>Provided</th><th>Effect</th></tr></thead>
     <tbody>
-      <tr><td>Plan</td><td><code>ScriptHost</code> only</td><td>Records generic declarations plus their config JSON schema; skips <code>run</code> handlers; no <code>Runtime</code>, no socket I/O.</td></tr>
-      <tr><td>Runtime</td><td><code>ScriptHost</code> + <code>Runtime</code></td><td>Validates all configs first, connects each declared resource in a scope, provides capabilities to handlers, closes every connection on scope exit.</td></tr>
+      <tr><td>Plan</td><td><code>ScriptHost</code> only</td><td>Records generic declarations plus their config JSON schema; ignores the returned runtime Effect; no <code>Runtime</code>, no socket I/O.</td></tr>
+      <tr><td>Runtime</td><td><code>Runtime</code>, <code>Socket.WebSocketConstructor</code>, <code>StoreHost</code></td><td>Validates all configs first, connects each declared resource in a scope, provides capabilities to handlers, closes every connection on scope exit.</td></tr>
     </tbody>
   </table>
 </main>

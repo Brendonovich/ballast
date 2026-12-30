@@ -1,5 +1,6 @@
 import { MessageChannel } from "node:worker_threads";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { ChildProcess } from "effect/process";
 import {
   Cause,
   Console,
@@ -39,6 +40,7 @@ import {
   makeTwitchCredential,
   type ExistingTwitchAuthorization,
 } from "./oauth/index.ts";
+import { checkProjectDependencies } from "./dependencies.ts";
 import { runTui } from "./tui.ts";
 import {
   bundleArtifacts,
@@ -146,12 +148,19 @@ const reportFailure = <A, E, R>(
     ),
   );
 
+const requireProjectDependencies = (script: string): Effect.Effect<void, Error> =>
+  Effect.try({
+    try: () => checkProjectDependencies(script),
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
 const checkCommand = Command.make(
   "check",
   {
     script: Argument.String("script").pipe(Argument.withDescription("Path to the script")),
   },
   Effect.fn(function* ({ script }) {
+    yield* reportFailure(requireProjectDependencies(script));
     const result = yield* checkScript(script);
     yield* Console.log("== tsgo typecheck ==");
     if (result.typecheck.output.length > 0) yield* Console.log(result.typecheck.output);
@@ -174,6 +183,7 @@ const planCommand = Command.make(
     script: Argument.String("script").pipe(Argument.withDescription("Path to the script")),
   },
   Effect.fn(function* ({ script }) {
+    yield* reportFailure(requireProjectDependencies(script));
     const manifest = yield* reportFailure(
       planScript(script, allResources, {
         credentials: [makeTwitchCredential()],
@@ -195,6 +205,7 @@ const preflightCommand = Command.make(
   Effect.fn(function* ({ script, config }) {
     yield* reportFailure(
       Effect.gen(function* () {
+        yield* requireProjectDependencies(script);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
@@ -264,6 +275,7 @@ const schemaCommand = Command.make(
   Effect.fn(function* ({ script, config }) {
     yield* reportFailure(
       Effect.gen(function* () {
+        yield* requireProjectDependencies(script);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
@@ -322,6 +334,7 @@ const runCommand = Command.make(
     const interactive = interactiveTerminal();
     yield* reportFailure(
       Effect.gen(function* () {
+        yield* requireProjectDependencies(script);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
@@ -562,10 +575,101 @@ const inspectCommand = Command.make(
   }),
 );
 
+const findProjectDirectory = (
+  explicit: string | undefined,
+): Effect.Effect<string, Error, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const start = explicit === undefined ? path.resolve() : path.resolve(explicit);
+    let current = start;
+    while (true) {
+      if (yield* fs.exists(path.join(current, "package.json"))) {
+        return current;
+      }
+      if (explicit !== undefined) {
+        return yield* Effect.fail(new Error(`No package.json found in ${start}`));
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return yield* Effect.fail(new Error(`No package.json found in ${start} or any parent directory`));
+      }
+      current = parent;
+    }
+  });
+
+const resolvePnpm = (
+  path: Path.Path,
+): Effect.Effect<
+  { readonly command: string; readonly args: readonly string[] },
+  Error,
+  FileSystem.FileSystem
+> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const windows = path.sep === "\\";
+    const override = process.env.BALLAST_PNPM;
+    if (override !== undefined && override.length > 0) {
+      if (!(yield* fs.exists(override))) {
+        return yield* Effect.fail(new Error(`BALLAST_PNPM points to a missing file: ${override}`));
+      }
+      return { command: override, args: ["install"] };
+    }
+    const toolsDir = process.env.BALLAST_TOOLS_DIR;
+    if (toolsDir !== undefined && toolsDir.length > 0) {
+      const bundled = path.join(toolsDir, "pnpm", windows ? "pnpm.exe" : "pnpm");
+      if (yield* fs.exists(bundled)) {
+        return { command: bundled, args: ["install"] };
+      }
+    }
+    return windows
+      ? { command: "cmd.exe", args: ["/c", "pnpm", "install"] }
+      : { command: "pnpm", args: ["install"] };
+  });
+
+const installCommand = Command.make(
+  "install",
+  {
+    directory: Argument.String("directory").pipe(
+      Argument.withDescription(
+        "Project directory (defaults to the nearest package.json above the current directory)",
+      ),
+      Argument.optional,
+    ),
+  },
+  Effect.fn(function* ({ directory }) {
+    yield* reportFailure(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const projectRoot = yield* findProjectDirectory(Option.getOrUndefined(directory));
+        const pnpm = yield* resolvePnpm(path);
+        const exitCode = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* ChildProcess.make(pnpm.command, pnpm.args, {
+              cwd: projectRoot,
+              stdin: "inherit",
+              stdout: "inherit",
+              stderr: "inherit",
+            });
+            return yield* handle.exitCode;
+          }),
+        ).pipe(
+          Effect.mapError((error) => new Error(`Could not run pnpm: ${error.message}`)),
+        );
+        if (Number(exitCode) !== 0) {
+          return yield* Effect.fail(new Error(`pnpm install exited with code ${exitCode}`));
+        }
+        yield* Console.log(`installed dependencies in ${projectRoot}`);
+      }),
+    );
+  }),
+);
+
 const cli = Command.make("ballast").pipe(
   Command.withDescription("Run and check Ballast scripts"),
   Command.withSubcommands([
     checkCommand,
+    installCommand,
     inspectCommand,
     planCommand,
     preflightCommand,

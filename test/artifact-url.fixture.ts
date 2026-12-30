@@ -10,4 +10,5 @@ export default Ballast.script(function* () {
   yield* Effect.sync(() => {
     void ref;
   });
+  return Effect.void;
 });

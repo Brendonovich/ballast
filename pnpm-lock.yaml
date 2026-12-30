@@ -175,6 +175,22 @@ importers:
       ws:
         specifier: 8.23.3
         version: 8.23.3
+    optionalDependencies:
+      '@pnpm/exe.darwin-arm64':
+        specifier: 12.2.1
+        version: 12.2.1
+      '@pnpm/exe.darwin-x64':
+        specifier: 12.2.1
+        version: 12.2.1
+      '@pnpm/exe.linux-arm64':
+        specifier: 12.2.1
+        version: 12.2.1
+      '@pnpm/exe.linux-x64':
+        specifier: 12.2.1
+        version: 12.2.1
+      '@pnpm/exe.win32-x64':
+        specifier: 12.2.1
+        version: 12.2.1
 
   packages/artifact:
     dependencies:
@@ -522,6 +538,33 @@ packages:
   '@oxlint/binding-win32-x64-msvc@1.98.0':
     resolution: {integrity: sha512-kWNPpX2Nw06c4QrxmGVW6tv2a0oIw0DcoBjLXF6JFTDMdPjAuCCDgMUSzOGnXVJ5GviZvONUe+5igZDnIIZqkg==}
     engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [win32]
+
+  '@pnpm/exe.darwin-arm64@12.2.1':
+    resolution: {integrity: sha512-efC1yfz2xbyHiMLrQAYtnoo5XP20LeAiYYcyL1962qQagZrMXIB0BoQYeZoPTLggLh0Q4MD7jpZUInU5fWxCgQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@pnpm/exe.darwin-x64@12.2.1':
+    resolution: {integrity: sha512-0bloFmxrvYY5LYex5V6SZySwg+egBk0pOW+YUeOm9fiG2U1wv+qRVLBOUvIzLAeJE7vBlAzxUwXkQAYtr12n+Q==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@pnpm/exe.linux-arm64@12.2.1':
+    resolution: {integrity: sha512-S36+tMEGrPz3nwtfFU9kYxbHoi8sV7WJfMO9njEL4jRaShTNaLRERMAqyI2DUCiA5QCr6/a50lt4+pKCV2mCvw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.linux-x64@12.2.1':
+    resolution: {integrity: sha512-A/AlR71Leph7qgB3ThSU9yU/vLfre4HmP6nbt3/qt51fzAjQ0xuq7j+cw0f1yDskzOsGzmo5uD6ruefCwLK5uQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.win32-x64@12.2.1':
+    resolution: {integrity: sha512-V2Q+AF8fCsw8/CC3bWF8kopOmH0aAjgk9m7H7uAQNulOYIJs9YJBiAlgByswmt+igV9axc4dBI//ZlK2NKpDcw==}
     cpu: [x64]
     os: [win32]
 
@@ -1145,6 +1188,21 @@ snapshots:
     optional: true
 
   '@oxlint/binding-win32-x64-msvc@1.98.0':
+    optional: true
+
+  '@pnpm/exe.darwin-arm64@12.2.1':
+    optional: true
+
+  '@pnpm/exe.darwin-x64@12.2.1':
+    optional: true
+
+  '@pnpm/exe.linux-arm64@12.2.1':
+    optional: true
+
+  '@pnpm/exe.linux-x64@12.2.1':
+    optional: true
+
+  '@pnpm/exe.win32-x64@12.2.1':
     optional: true
 
   '@redis/bloom@6.4.0(@redis/client@6.4.0)':

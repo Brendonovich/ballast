@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import { Context, Effect, PubSub, Ref, Stream } from "effect";
 import { Socket } from "effect/socket";
 import type { ApiDeclarationError, ApiStart } from "./api.ts";
 import type {
@@ -9,11 +9,13 @@ import type {
 } from "./manifest.ts";
 import type { ResourceDeclaration } from "./resource.ts";
 import { Runtime, type RuntimeKey } from "./runtime.ts";
+import type { StoreHost } from "./store.ts";
 
-/** Services the Ballast runtime provides to script handlers, layers and subscriptions. */
-export type ScriptRuntimeServices = Runtime | Socket.WebSocketConstructor;
+/** Services supplied to the returned runtime program and subscription producers. */
+export type ScriptRuntimeServices = Runtime | Socket.WebSocketConstructor | StoreHost;
 
-export type ScriptHandler = () => Effect.Effect<void, any, ScriptRuntimeServices>;
+/** The single Effect whose completion determines the runtime lifetime. */
+export type ScriptProgram = Effect.Effect<unknown, any, ScriptRuntimeServices>;
 
 export interface SubscriptionOptions {
   /** Stable identifier for this subscription. */
@@ -65,58 +67,35 @@ export interface ScriptHostService {
   readonly registerApi: (start: ApiStart) => Effect.Effect<void, ApiDeclarationError>;
   readonly declareStore: (store: StoreManifest) => Effect.Effect<void>;
   readonly unresolved: (entry: UnresolvedManifest) => Effect.Effect<void>;
-  readonly registerRun: (handler: ScriptHandler) => Effect.Effect<void>;
   readonly registerSubscription: <Event>(
     producer: SubscriptionProducer<Event>,
     options: SubscriptionOptions,
     attributes?: Readonly<Record<string, string>>,
   ) => Effect.Effect<RuntimeKey<SubscriptionRuntime<Event>>>;
-  readonly registerLayer: (
-    layer: Layer.Layer<any, any, ScriptRuntimeServices>,
-  ) => Effect.Effect<RuntimeKey<Context.Context<any>>>;
 }
 
 export class ScriptHost extends Context.Service<ScriptHost, ScriptHostService>()("ballast-2/ScriptHost") {}
 
-export type Script = Effect.Effect<any, any, ScriptHost>;
+export type Script = Effect.Effect<ScriptProgram, any, ScriptHost>;
 
-/** The type a project entry can `satisfies` to reject runtime-only reads in init. */
-export type Project<E = never> = Effect.Effect<void, E, ScriptHost>;
+/** The type a project entry can `satisfies` to check both phases. */
+export type Project<E = never> = Effect.Effect<ScriptProgram, E, ScriptHost>;
 
-export function script<Eff extends Effect.Effect<any, any, ScriptHost>, A>(
-  program: () => Generator<Eff, A, never>,
+/**
+ * Init declares resources, subscriptions, APIs, artifacts and stores. Return
+ * one runtime Effect; plan/preflight inspect declarations but never execute it.
+ * Provide shared layers once around that whole Effect. Declaration-only
+ * projects return Effect.void.
+ */
+export function script<Eff extends Effect.Effect<any, any, ScriptHost>, A extends ScriptProgram>(
+  init: () => Generator<Eff, A, never>,
 ): Effect.Effect<A, Effect.Error<Eff>, ScriptHost>;
-export function script<Eff extends Effect.Effect<any, any, ScriptHost>>(effect: Eff): Eff;
+export function script<Eff extends Script>(effect: Eff): Eff;
 export function script(input: unknown): unknown {
   return typeof input === "function"
     ? Effect.gen(input as () => Generator<Effect.Effect<any, any, any>, unknown, never>)
     : input;
 }
-
-/** Register a runtime handler. Its runtime service requirements are supplied only when runtime executes it. */
-export const run = <E, R extends ScriptRuntimeServices>(
-  handler: Effect.Effect<void, E, R>,
-): Effect.Effect<void, never, ScriptHost> =>
-  Effect.gen(function* () {
-    const host = yield* ScriptHost;
-    yield* host.registerRun(() => handler);
-  });
-
-/**
- * Register a runtime-scoped layer built once when the script starts.
- * The returned layer provides that single cached context to every handler that uses it.
- * Plan mode records nothing and never builds the layer.
- */
-export const layer = <ROut, E>(
-  input: Layer.Layer<ROut, E, ScriptRuntimeServices>,
-): Effect.Effect<Layer.Layer<ROut, never, Runtime>, never, ScriptHost> =>
-  Effect.gen(function* () {
-    const host = yield* ScriptHost;
-    const key = (yield* host.registerLayer(input)) as RuntimeKey<Context.Context<ROut>>;
-    return Layer.effectContext(
-      Runtime.pipe(Effect.flatMap((runtime) => runtime.get(key))),
-    );
-  });
 
 /**
  * Register an event subscription producer with ScriptHost and return a handle

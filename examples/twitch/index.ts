@@ -46,31 +46,29 @@ export default Ballast.script(function* () {
   });
 
   // Runtime phase: typed Helix call.
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      const userId = yield* broadcaster.userId;
-      const result = yield* sendChat({
-        broadcaster_id: userId,
-        sender_id: userId,
-        message: "Ballast 2 is live",
-      });
-      yield* Effect.log(result);
+  return Effect.gen(function* () {
+    const userId = yield* broadcaster.userId;
+    const result = yield* sendChat({
+      broadcaster_id: userId,
+      sender_id: userId,
+      message: "Ballast 2 is live",
+    });
+    yield* Effect.log(result);
 
-      yield* Effect.all(
-        [
-          streamOnline.forEach((event) =>
-            Effect.log(`${event.broadcaster_user_name} went live`),
-          ),
-          chatMessages.forEach((event) =>
-            Effect.gen(function* () {
-              const line = toChatLine(event);
-              yield* PubSub.publish(chatLive, line);
-              yield* Effect.log(`${event.chatter_user_name}: ${event.message.text}`);
-            }),
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
-    }),
-  );
+    yield* Effect.all(
+      [
+        streamOnline.forEach((event) =>
+          Effect.log(`${event.broadcaster_user_name} went live`),
+        ),
+        chatMessages.forEach((event) =>
+          Effect.gen(function* () {
+            const line = toChatLine(event);
+            yield* PubSub.publish(chatLive, line);
+            yield* Effect.log(`${event.chatter_user_name}: ${event.message.text}`);
+          }),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+  });
 });

@@ -24,13 +24,11 @@ export default Ballast.script(function* () {
     { "ballast.event.type": "tick", "ballast.integration": "test" },
   );
 
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      yield* Effect.log("script started");
-      yield* ticker.forEach(
-        (stream) => stream.pipe(Stream.take(1)),
-        (event) => Effect.log(`handled ${event.kind} ${event.value}`),
-      );
-    }),
-  );
+  return Effect.gen(function* () {
+    yield* Effect.log("script started");
+    yield* ticker.forEach(
+      (stream) => stream.pipe(Stream.take(1)),
+      (event) => Effect.log(`handled ${event.kind} ${event.value}`),
+    );
+  });
 });

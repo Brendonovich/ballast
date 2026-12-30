@@ -269,7 +269,7 @@ test("the Sceneify example runs through a Sceneify MockOBSSocket", async () => {
   assert.equal(mock.snapshot().currentProgramSceneName, "Main");
 });
 
-test("Ballast.layer does not build during plan and shares one instance across run and subscriptions", async () => {
+test("a directly provided layer does not build during plan and is shared by the program and subscriptions", async () => {
   layerState.reset();
   const mock = MockOBSSocket.make({ scenes: [{ name: "Live" }, { name: "BRB" }] });
   const resources = [
@@ -293,7 +293,7 @@ test("Ballast.layer does not build during plan and shares one instance across ru
       mock.emit("CurrentProgramSceneChanged", { sceneName: "BRB", sceneUuid: "brb" });
     }
   }
-  await Effect.runPromise(Fiber.interrupt(fiber));
+  await Effect.runPromise(Fiber.join(fiber).pipe(Effect.timeout("3 seconds")));
 
   assert.equal(layerState.builds, 1);
   assert.equal(layerState.finalizers, 1);

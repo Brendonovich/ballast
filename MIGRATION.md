@@ -12,21 +12,22 @@ inventing one.
 ## Rules to apply first
 
 1. **Entrypoint:** every migrated script default-exports
-   `Ballast.script(function* () { ... })`. Do not keep a bare
+   `Ballast.script(function* () { ...; return program; })`. Do not keep a bare
    `export default Effect.gen(...) satisfies Ballast.Project` shape.
 2. **Init declares, runtime acts:** declarations (`OBS.connection`,
    `Twitch.Account`, `*.subscribe`, `Ballast.Artifact`, `Ballast.Store.counter`,
    `Ballast.Api.serve`) go in the script generator. Every I/O call, resource
    `.client`, subscription `.forEach`/`.list`, and handler goes inside
-   `Ballast.run(...)` (or an `Api.serve` handler). Init must not perform I/O.
+   the returned runtime Effect (or an `Api.serve` handler). Init must not perform I/O.
 3. **Subscriptions no longer take handlers:** declare with
    `subscribe(connection, { id, ...options })`, then run
-   `handle.forEach(handler)` inside `Ballast.run`.
-4. **`Ballast.run` is unnamed and awaited:** migrate
-   `Ballast.run("name", effect)` to `Ballast.run(effect)`. Handlers and
-   subscriptions run concurrently. A finite handler does not keep the process
-   alive by itself; keep a long-running `Effect.never`/loop or an active
-   subscription if the script must stay running.
+   `handle.forEach(handler)` inside the returned program.
+4. **Return one runtime Effect:** compose the former runtime handlers with
+   `Effect.all([...], { concurrency: "unbounded" })` and return it. Declare-only
+   scripts return `Effect.void`. Its completion closes the runtime scope,
+   including subscription producers and API servers; a producer or program
+   failure interrupts the other branch. Keep a `.forEach(...)`, loop or
+   `Effect.never` in the program when it must stay running.
 5. **No background service or project engine:** Ballast 1's detached
    `ballast serve`, desktop shell, projects, state/diff/apply, cloud, MCP, and
    sharing are gone. Ballast 2 is a foreground `ballast run <script.ts> [config]`
@@ -54,27 +55,11 @@ scripts.
 
 ### Ballast 1
 
-```ts
-import * as Ballast from "@ballast/core";
-import * as OBS from "@ballast/module-obs";
-import { Effect } from "effect";
-
-export default Effect.gen(function* () {
-  const obs = yield* OBS.Connection("main");
-  const message = yield* Ballast.Param.string("message", { default: "BRB" });
-
-  yield* OBS.CurrentProgramSceneChanged.subscribe("scene-changed", obs, (event) =>
-    Effect.log(`scene now ${event.sceneName}`),
-  );
-
-  yield* Ballast.run(
-    "scene-loop",
-    Effect.gen(function* () {
-      yield* obs.SetCurrentProgramScene({ sceneName: yield* message });
-    }),
-  );
-}) satisfies Ballast.Project;
-```
+Older projects exported `Effect.gen(...) satisfies Ballast.Project`, declared
+`OBS.Connection("main")`, and registered named runtime handlers separately.
+Remove those registrations and return their composed Effect instead. Params
+such as `Ballast.Param.string("message", ...)` must be inlined or replaced by
+the user's chosen configuration.
 
 ### Ballast 2
 
@@ -91,22 +76,20 @@ export default Ballast.script(function* () {
   });
 
   // Runtime: everything that talks to OBS.
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      const client = yield* obs.client;
-      yield* client.call("SetCurrentProgramScene", { sceneName: "BRB" });
+  return Effect.gen(function* () {
+    const client = yield* obs.client;
+    yield* client.call("SetCurrentProgramScene", { sceneName: "BRB" });
 
-      yield* Effect.all(
-        [
-          sceneChanged.forEach((event) =>
-            Effect.log(`scene now ${event.sceneName}`),
-          ),
-          Effect.never, // keep the run open (subscription also keeps it open)
-        ],
-        { concurrency: "unbounded" },
-      );
-    }),
-  );
+    yield* Effect.all(
+      [
+        sceneChanged.forEach((event) =>
+          Effect.log(`scene now ${event.sceneName}`),
+        ),
+        Effect.never, // optional when a live forEach branch already keeps it open
+      ],
+      { concurrency: "unbounded" },
+    );
+  });
 });
 ```
 
@@ -117,27 +100,27 @@ replaced by the user's chosen value. See "Removed features".
 
 | Ballast 1 | Ballast 2 | Migration note |
 | --- | --- | --- |
-| `export default Effect.gen(...) satisfies Ballast.Project` | `export default Ballast.script(function* () { ... })` | Required entry shape. `Ballast.script` also accepts an Effect. |
+| `export default Effect.gen(...) satisfies Ballast.Project` | `export default Ballast.script(function* () { ... })` | Required entry shape. `Ballast.script` also accepts an init Effect that returns a runtime Effect. |
 | `OBS.Connection("main")` | `OBS.connection("main")` | Resource id is `"main"` in config (no `obs/` prefix). |
 | `obs.SetCurrentProgramScene({...})` | `(yield* obs.client).call("SetCurrentProgramScene", {...})` | Client is runtime-only. Use `undefined` as payload for no-input requests, e.g. `call("GetSceneList", undefined)`. |
-| `OBS.EventName.subscribe("id", obs, handler, opts?)` | `const h = yield* OBS.EventName.subscribe(obs, { id: "id", display? }); ... h.forEach(handler)` | Handler is started inside `Ballast.run`; init returns a handle. Stream-transform form `h.forEach(stream => ..., handler)` is available. |
+| `OBS.EventName.subscribe("id", obs, handler, opts?)` | `const h = yield* OBS.EventName.subscribe(obs, { id: "id", display? }); ... h.forEach(handler)` | Handler is part of the returned program; init returns a handle. Stream-transform form `h.forEach(stream => ..., handler)` is available. |
 | `subscription.query(...)` / `subscription.watch()` / history options | `subscription.list()` (current runtime session only) + explicit `PubSub`/`Stream` if needed | Durable event history and `history: {...}` options are gone. `.list()` needs `Runtime`, so call it inside a run/handler. |
 | `Twitch.Account("broadcaster")` | `Twitch.Account("broadcaster")` | Same idea; config schema changed. |
 | `const send = yield* account.helix("sendChatMessage")` | same | Call `send(input)` only at runtime. |
 | `Twitch.Topic.subscribe("id", account, handler, options?)` | `const h = yield* Twitch.Topic.subscribe(account, { id: "id", ...options }); ... h.forEach(handler)` | Topic-specific options (`rewardId`, `broadcaster`, `direction`) merge into the same options object as `id`. |
 | `account` Twitch user id | `yield* account.userId` | Runtime-only; use inside handlers. |
 | `Sceneify.make(obs)` + `sceneify.scene(decl).get` (from `@ballast/module-sceneify`) | `Sceneify.layer.pipe(Layer.provide(obs.layer))` / `Layer.provideMerge` + `Scene.sync(decl)` (from `@sceneify/core`) | See Sceneify recipe below. Declarations still at module scope. |
-| `Ballast.run("name", effect)` | `Ballast.run(effect)` | Unnamed; multiple calls run concurrently; a failure now fails the run unless caught inside the handler. |
-| `Ballast.layer(layer)` | `Ballast.layer(layer)` | Still available to build/share one runtime-scoped layer across handlers. |
+| Named/registered runtime handlers | `return Effect.all([...], { concurrency: "unbounded" })` | Return one runtime Effect; completion or failure ends the run. |
+| Runtime-cached layer registrations | `program.pipe(Effect.provide(layer))` | Provide once around the whole program to share one scoped instance. |
 | `Ballast.Param.string/number/boolean/strings/enum(...)` | removed | No script param surface yet. Inline values, split scripts, or use resource config fields where they exist. `OBS.scenes(obs)` dynamic options are also gone. |
-| `Ballast.Timer.subscribe` / `timer.after/cancel` | removed | Use `Effect.sleep`/`Schedule` inside `Ballast.run` for in-memory timing; not durable across restarts. |
+| `Ballast.Timer.subscribe` / `timer.after/cancel` | removed | Use `Effect.sleep`/`Schedule` inside the returned program for in-memory timing; not durable across restarts. |
 | `Ballast.Database("name")` / `db.client` | removed | No local SQLite replacement in this slice. |
 | `Ballast.Workflow` | removed | Not implemented in this runner. |
 | `Ballast.Topic`, `Ballast.Connection`, `Ballast.Request`, `Ballast.HistoryEntry`, `withUnit` | removed | Custom integrations use `ResourceDefinition`/`describePackage` from `@ballast/core` (see its exports), not old script primitives. |
 | `Ballast.Store.counter` | `Ballast.Store.counter` | Same declaration shape; `.get`, `.increment(by?)`, `.reset` require `Runtime`. |
 | `Ballast.Artifact(name, options)` | `Ballast.Artifact(name, options)` | Same shape; `ballast run` now provides the local artifact host/gateway itself. |
 | `Ballast.Api.serve(group, handlers)` | `Ballast.Api.serve(group, handlers)` | Same shape; one API per project. |
-| `export const title = "..."` / named unit exports | optional / no unit concept | Subscriptions still have stable `id`s; `Ballast.run` has no unit name. |
+| `export const title = "..."` / named unit exports | optional / no unit concept | Subscriptions still have stable `id`s; the runtime program has no unit name. |
 
 ## Rewrite recipes
 
@@ -158,14 +141,11 @@ const sceneChanged = yield* OBS.CurrentProgramSceneChanged.subscribe(obs, {
   id: "scene-changed",
 });
 
-yield* Ballast.run(
-  sceneChanged.forEach((event) => Effect.log(`scene now ${event.sceneName}`)),
-);
+return sceneChanged.forEach((event) => Effect.log(`scene now ${event.sceneName}`));
 ```
 
-To combine a loop and handlers, use one `Ballast.run` with
-`Effect.all([...], { concurrency: "unbounded" })`, or make separate
-`Ballast.run` calls.
+To combine a loop and handlers, return one
+`Effect.all([...], { concurrency: "unbounded" })`.
 
 ### 2. Twitch redemption (with topic options)
 
@@ -195,17 +175,15 @@ const redemption = yield* Twitch.ChannelPointsRedemption.subscribe(broadcaster, 
   rewardId: "abc",
 });
 
-yield* Ballast.run(
-  Effect.gen(function* () {
-    const obsClient = yield* obs.client;
-    yield* redemption.forEach((e) =>
-      Effect.gen(function* () {
-        if (e.reward.title !== "Hydrate") return;
-        yield* obsClient.call("SetCurrentProgramScene", { sceneName: "BRB" });
-      }),
-    );
-  }),
-);
+return Effect.gen(function* () {
+  const obsClient = yield* obs.client;
+  yield* redemption.forEach((e) =>
+    Effect.gen(function* () {
+      if (e.reward.title !== "Hydrate") return;
+      yield* obsClient.call("SetCurrentProgramScene", { sceneName: "BRB" });
+    }),
+  );
+});
 ```
 
 For `ChatMessage`/`Follow`, put `broadcaster: otherAccount` in the same
@@ -238,20 +216,18 @@ const main = Scene.declare({
 export default Ballast.script(function* () {
   const obs = yield* OBS.connection("main");
 
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      const scene = yield* Scene.sync(main);
-      yield* scene.makeProgramScene;
-    }).pipe(Effect.provide(Sceneify.layer.pipe(Layer.provide(obs.layer)))),
-  );
+  return Effect.gen(function* () {
+    const scene = yield* Scene.sync(main);
+    yield* scene.makeProgramScene;
+  }).pipe(Effect.provide(Sceneify.layer.pipe(Layer.provide(obs.layer))));
 });
 ```
 
 - `obs.layer` provides the connection's Sceneify OBS socket; compose it with
   `Sceneify.layer` via `Layer.provide` / `Layer.provideMerge`.
-- If several handlers need the same layer instance, wrap it with
-  `const shared = yield* Ballast.layer(pathToLayer)` in init and provide
-  `shared` in each handler.
+- If several handlers need the same layer instance, provide the layer once
+  around their whole returned `Effect.all` program. Ordinary Effect layer
+  scoping builds it once and finalizes it when that program ends.
 - Browser sources come from `@sceneify/sources` (`BrowserSource`); see
   `examples/sceneify/` and `test/sceneify.fixture.ts`.
 - Old `@ballast/module-sceneify` wrappers (`Sceneify.make(obs)` and
@@ -367,6 +343,7 @@ or app-level calls:
 | `ballast run <entry-or-dir> --param ... --connection ...` | `./ballast run <script.ts> [config.json]`; plain output or full TUI on a TTY. |
 | `ballast auth connection ...`, `ballast connections ...` | Removed; configure resources/credentials in `ballast.config.json`. |
 | `ballast projects ...`, `dependencies`, `shares`, `cloud`, `pair`, `mcp`, `status`, `upgrade` | Removed in this slice. |
+| `ballast_dependency_*` / project dependency add or remove | Removed; manage `package.json` with `pnpm add`/`pnpm remove` and run `./ballast install [directory]` to install declared dependencies with the bundled pnpm. |
 | (none) | `./ballast inspect [package] [--json]`, `./ballast preflight <script.ts> [cfg]`, `./ballast schema <script.ts> [cfg]`. |
 | check command | In this repo `pnpm check <script.ts>` runs tsgo + oxlint capability checks (the Blood CLI does not implement `check` yet; published CLI bundles include it). |
 
@@ -382,7 +359,7 @@ needs a product decision.
 | Ballast 1 feature | Ballast 2 status | Agent action |
 | --- | --- | --- |
 | Params/settings UI (`Ballast.Param.*`, `OBS.scenes`) | Removed in runner | Inline the value or split scripts. Do not leave references to `Ballast.Param`. |
-| Durable timers (`Ballast.Timer.subscribe/after/cancel`) | Not implemented | Replace with `Effect.sleep`/`Schedule` inside `Ballast.run`, and document that timing is lost on restart. |
+| Durable timers (`Ballast.Timer.subscribe/after/cancel`) | Not implemented | Replace with `Effect.sleep`/`Schedule` inside the returned program, and document that timing is lost on restart. |
 | Local SQLite databases (`Ballast.Database`) | Removed | Remove DB code; no in-run alternative exists. |
 | Workflows | Removed/deferred | Remove; use plain Effect loops/handlers. |
 | Durable event history (`query`/`watch`, history policies) | Removed | Use `subscription.list()` for session events and/or an in-memory `PubSub` stream. |
@@ -427,8 +404,8 @@ Run these before calling a migration done:
    - All declared resource ids have config entries (and credential refs have
      top-level `credentials` entries).
    - No I/O or `.client`/`.forEach`/`.list` access in init.
-   - Handlers are started inside `Ballast.run`; long-running scripts have an
-     active subscription or loop so `run` does not exit immediately.
+   - Handlers are started inside the returned program; long-running scripts have an
+     active `.forEach(...)` branch or loop so `run` does not exit immediately.
    - Failures that should not kill the run are caught inside handlers (a
      failing handler fails the run scope).
    - No background process/service is expected; the script runs in the
@@ -439,12 +416,12 @@ Run these before calling a migration done:
 - **"must default-export Ballast.script(...)"** — entry still uses old
   `satisfies Ballast.Project` shape or no default export.
 - **Type error on `obs.client` / `.forEach` / `.list()` / `account.userId`**
-  — used in init instead of inside `Ballast.run`/handler.
+  — used in init instead of inside the returned program or handler.
 - **Events never arrive** — subscription declared but `.forEach(handler)` not
-  started inside `Ballast.run`.
-- **Script exits immediately** — every `Ballast.run` handler returned and no
-  subscription keeps the scope open; add `Effect.never`/loop or a live
-  subscription.
+  started inside the returned program.
+- **Script exits immediately** — the returned program completed. Declarations
+  do not keep the scope open; return `Effect.never`, a loop, or a live
+  subscription `.forEach(...)` branch.
 - **Config error for resource id** — config keyed by `obs/main` or with old
   flags; resource ids are the plain ids passed to `OBS.connection`/
   `Twitch.Account` (`"main"`, `"broadcaster"`).

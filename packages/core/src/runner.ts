@@ -38,7 +38,7 @@ import {
 import {
   ScriptHost,
   type Script,
-  type ScriptHandler,
+  type ScriptProgram,
   type ScriptRuntimeServices,
   type SubscriptionOptions,
   type SubscriptionProducer,
@@ -158,6 +158,18 @@ export const loadScript = (
     });
   });
 
+/** Reject invalid JS/untyped entries in every phase, before connecting resources. */
+const initializeScript = (script: Script): Effect.Effect<ScriptProgram, unknown, ScriptHost> =>
+  script.pipe(
+    Effect.flatMap((program) =>
+      Effect.isEffect(program)
+        ? Effect.succeed(program)
+        : Effect.fail(new Error(
+            "Ballast.script initializer must return a runtime Effect; return Effect.void for declaration-only scripts",
+          )),
+    ),
+  );
+
 const definitionsByKind = (resources: readonly ResourceDefinition<any, any>[]) =>
   new Map(resources.map((definition) => [definition.kind, definition]));
 
@@ -189,7 +201,7 @@ const declareResource = (
     declarations.push(declaration);
   });
 
-/** Evaluate a script in plan mode: collect declarations only, never connect or run handlers. */
+/** Evaluate a script in plan mode: collect declarations only, never connect or execute the returned program. */
 export const planScript = (
   path: string,
   resources: readonly ResourceDefinition<any, any>[],
@@ -205,7 +217,6 @@ export const planScript = (
     const stores: StoreManifest[] = [];
     const unresolved: UnresolvedManifest[] = [];
     let api: ApiManifest | undefined;
-    let layerCount = 0;
     let subscriptionCount = 0;
     const host = Layer.succeed(ScriptHost, {
       phase: "plan",
@@ -234,20 +245,17 @@ export const planScript = (
         Effect.sync(() => {
           unresolved.push(entry);
         }),
-      registerRun: () => Effect.void,
       registerSubscription: <Event>(_producer: SubscriptionProducer<Event>, options: SubscriptionOptions) =>
         Effect.sync(() =>
           runtimeKey<SubscriptionRuntime<Event>>(`subscription:${options.id}:${subscriptionCount++}`),
         ),
-      registerLayer: () =>
-        Effect.sync(() => runtimeKey<Context.Context<any>>(`layer:${layerCount++}`)),
     });
     const hostLayer = Layer.mergeAll(
       host,
       Layer.succeed(StoreHost, makeStoreHostMemory()),
     );
 
-    yield* provideArtifactHost(options.artifactHost, Effect.provide(script, hostLayer));
+    yield* provideArtifactHost(options.artifactHost, Effect.provide(initializeScript(script), hostLayer));
 
     const manifest: ManifestDeclaration[] = [];
     for (const declaration of declarations) {
@@ -605,7 +613,7 @@ const makeResourcePlan = (
     return plans;
   });
 
-/** Evaluate a script in runtime mode: validate all configs, connect resources, then run handlers. */
+/** Evaluate a script in runtime mode: validate all configs, connect resources, then execute the returned program. */
 export const runScript = (
   path: string,
   resources: readonly ResourceDefinition<any, any>[],
@@ -617,16 +625,11 @@ export const runScript = (
       const script = yield* loadScript(path);
       const declarations: ResourceDeclaration[] = [];
       const requirements = new Map<string, unknown[]>();
-      const handlers: ScriptHandler[] = [];
       const subscriptions: Array<{
         key: RuntimeKey<SubscriptionRuntime<any>>;
         producer: SubscriptionProducer<any>;
         options: SubscriptionOptions;
         attributes: Readonly<Record<string, string>> | undefined;
-      }> = [];
-      const layers: Array<{
-        key: RuntimeKey<Context.Context<any>>;
-        layer: Layer.Layer<any, any, ScriptRuntimeServices>;
       }> = [];
       const definitions = definitionsByKind(resources);
       const storeHost = options.storeHost ?? makeStoreHostMemory();
@@ -656,7 +659,6 @@ export const runScript = (
           }),
         declareStore: () => Effect.void,
         unresolved: () => Effect.void,
-        registerRun: (handler) => Effect.sync(() => handlers.push(handler)),
         registerSubscription: <Event>(
           producer: SubscriptionProducer<Event>,
           options: SubscriptionOptions,
@@ -669,19 +671,13 @@ export const runScript = (
             subscriptions.push({ key, producer, options, attributes });
             return key;
           }),
-        registerLayer: (layer) =>
-          Effect.sync(() => {
-            const key = runtimeKey<Context.Context<any>>(`layer:${layers.length}`);
-            layers.push({ key, layer });
-            return key;
-          }),
       });
       const hostLayer = Layer.mergeAll(
         host,
         Layer.succeed(StoreHost, storeHost),
       );
 
-      yield* provideArtifactHost(options.artifactHost, Effect.provide(script, hostLayer));
+      const program = yield* provideArtifactHost(options.artifactHost, Effect.provide(initializeScript(script), hostLayer));
 
       const observer = options.observer;
       observer?.artifactsDeclared?.(
@@ -907,37 +903,21 @@ export const runScript = (
       }
 
       const runtime = makeRuntime(capabilities);
-      for (const registered of layers) {
-        const built = yield* Layer.build(registered.layer).pipe(
-          Effect.provideService(Runtime, runtime),
-          Effect.provideService(StoreHost, storeHost),
-          Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
-        );
-        capabilities.set(registered.key.key, built);
-      }
-
       if (options.artifactPort !== undefined && apiStart !== undefined) {
         yield* Effect.forkScoped(apiStart(options.artifactPort, runtime));
       }
 
-      yield* Effect.all(
-        [
-          ...handlers.map((handler) =>
-            handler().pipe(
-              Effect.provideService(Runtime, runtime),
-              Effect.provideService(StoreHost, storeHost),
-              Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
-            ),
-          ),
-          ...subscriptionRunners.map((runner) =>
-            runner.pipe(
-              Effect.provideService(Runtime, runtime),
-              Effect.provideService(StoreHost, storeHost),
-              Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
-            ),
-          ),
-        ],
-        { concurrency: "unbounded" },
+      // Producer success never ends a runtime. The returned program owns its
+      // lifetime; raceFirst propagates producer failures and interrupts/awaits
+      // the losing branch before the resource/API scope closes.
+      const producers = Effect.all(subscriptionRunners, {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(Effect.andThen(Effect.never));
+      yield* Effect.raceFirst(producers, program).pipe(
+        Effect.provideService(Runtime, runtime),
+        Effect.provideService(StoreHost, storeHost),
+        Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
       );
     }),
   );
@@ -984,7 +964,6 @@ export const preflightScript = (
       const requirements = new Map<string, unknown[]>();
       const definitions = definitionsByKind(resources);
 
-      let layerCount = 0;
       let subscriptionCount = 0;
       let api: ApiManifest | undefined;
       const host = Layer.succeed(ScriptHost, {
@@ -1005,20 +984,17 @@ export const preflightScript = (
         registerApi: () => Effect.fail(new ApiDeclarationError()),
         declareStore: () => Effect.void,
         unresolved: () => Effect.void,
-        registerRun: () => Effect.void,
         registerSubscription: <Event>(_producer: SubscriptionProducer<Event>, options: SubscriptionOptions) =>
           Effect.sync(() =>
             runtimeKey<SubscriptionRuntime<Event>>(`subscription:${options.id}:${subscriptionCount++}`),
           ),
-        registerLayer: () =>
-          Effect.sync(() => runtimeKey<Context.Context<any>>(`layer:${layerCount++}`)),
       });
       const hostLayer = Layer.mergeAll(
         host,
         Layer.succeed(StoreHost, makeStoreHostMemory()),
       );
 
-      yield* provideArtifactHost(options.artifactHost, Effect.provide(script, hostLayer));
+      yield* provideArtifactHost(options.artifactHost, Effect.provide(initializeScript(script), hostLayer));
 
       if (!isRecord(config)) {
         return yield* Effect.fail(

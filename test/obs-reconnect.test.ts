@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MockOBSSocket, OBSSocket } from "@sceneify/core";
-import { Effect, Fiber, Queue, Stream, type Cause } from "effect";
+import { Deferred, Effect, Fiber, Queue, Stream, type Cause } from "effect";
 import { WebSocketServer, type WebSocket } from "ws";
 import { connectReconnectingOBS } from "../packages/obs/src/socket.ts";
 
@@ -9,6 +9,7 @@ interface FakeOBS {
   readonly service: OBSSocket.OBSSocket;
   readonly calls: Array<{ readonly requestType: string; readonly requestData?: unknown }>;
   close(): void;
+  subscriberCount(event: keyof OBSSocket.OBSEventTypes): number;
   emit<Type extends keyof OBSSocket.OBSEventTypes>(
     event: Type,
     data: OBSSocket.OBSEventTypes[Type],
@@ -56,6 +57,7 @@ const makeFakeOBS = (response: string): FakeOBS => {
     service,
     calls,
     disposed: 0,
+    subscriberCount: (event) => eventQueues.get(event)?.size ?? 0,
     close: () => {
       for (const queues of eventQueues.values()) {
         for (const queue of queues) Queue.endUnsafe(queue);
@@ -77,11 +79,18 @@ const context = (statuses: string[]) => ({
   },
 });
 
+const waitFor = (ready: () => boolean) =>
+  Effect.gen(function* () {
+    while (!ready()) yield* Effect.sleep("1 millis");
+  }).pipe(Effect.timeout("2 seconds"));
+
 test("reconnecting OBS socket survives a drop, queues calls and keeps event streams alive", async () => {
   const statuses: string[] = [];
   const created: FakeOBS[] = [];
+  const allowReconnect = Effect.runSync(Deferred.make<void>());
   const createSocket = () =>
     Effect.gen(function* () {
+      if (created.length > 0) yield* Deferred.await(allowReconnect);
       const socket = makeFakeOBS(`response-${created.length}`);
       created.push(socket);
       yield* Effect.addFinalizer(() =>
@@ -108,7 +117,8 @@ test("reconnecting OBS socket survives a drop, queues calls and keeps event stre
             ),
           ),
         );
-        yield* Effect.sleep("5 millis");
+        // One close watcher plus the forwarded event stream must be attached.
+        yield* waitFor(() => created[0]!.subscriberCount("CurrentProgramSceneChanged") === 2);
 
         const firstCall = yield* socket.call("GetSceneList", undefined);
         created[0]!.emit("CurrentProgramSceneChanged", {
@@ -118,12 +128,13 @@ test("reconnecting OBS socket survives a drop, queues calls and keeps event stre
         const before = yield* Queue.take(eventQueue);
 
         created[0]!.close();
+        yield* waitFor(() => statuses.some((status) => status.startsWith("reconnecting")));
         const pendingCall = yield* Effect.forkChild(socket.call("GetSceneList", undefined));
-        yield* Effect.sleep("1 millis");
         const createdDuringDelay = created.length;
-        yield* Effect.sleep("30 millis");
+        yield* Deferred.succeed(allowReconnect, undefined);
 
         const secondCall = yield* Fiber.join(pendingCall);
+        yield* waitFor(() => created[1]?.subscriberCount("CurrentProgramSceneChanged") === 2);
         created[1]!.emit("CurrentProgramSceneChanged", {
           sceneName: "After",
           sceneUuid: "after",
@@ -132,7 +143,7 @@ test("reconnecting OBS socket survives a drop, queues calls and keeps event stre
         yield* Fiber.interrupt(eventsFiber);
         return { firstCall, secondCall, before, after, createdDuringDelay };
       }),
-    ),
+    ).pipe(Effect.timeout("5 seconds")),
   );
 
   assert.equal(result.firstCall, "response-0");
@@ -169,12 +180,12 @@ test("reconnecting OBS socket retries failed reconnect attempts", async () => {
           context(statuses),
           { reconnectDelay: "5 millis", createSocket },
         );
-        yield* Effect.sleep("1 millis");
+        yield* waitFor(() => created[0]!.subscriberCount("CurrentProgramSceneChanged") === 1);
         created[0]!.close();
-        yield* Effect.sleep("30 millis");
+        yield* waitFor(() => statuses.includes("connected"));
         assert.equal(yield* socket.call("GetSceneList", undefined), "response-1");
       }),
-    ),
+    ).pipe(Effect.timeout("5 seconds")),
   );
 
   assert.equal(attempts, 3);

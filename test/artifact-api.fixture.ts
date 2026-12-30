@@ -17,5 +17,5 @@ export default Ballast.script(function* () {
     Ticks: () => Stream.make(1, 2, 3),
   });
 
-  yield* Ballast.run(Effect.never);
+  return Effect.never;
 });

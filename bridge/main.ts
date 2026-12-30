@@ -30,6 +30,7 @@ import {
   makeTwitchCredential,
   type ExistingTwitchAuthorization,
 } from "../packages/cli/src/oauth/index.ts";
+import { checkProjectDependencies } from "../packages/cli/src/dependencies.ts";
 import {
   bundleArtifacts,
   makeFileStoreHost,
@@ -363,6 +364,7 @@ const main = async (): Promise<void> => {
   }
 
   if (command === "plan") {
+    checkProjectDependencies(scriptArg);
     const manifest = await Effect.runPromise(
       planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
         Effect.provide(NodePath.layer),
@@ -373,6 +375,7 @@ const main = async (): Promise<void> => {
   }
 
   if (command === "preflight") {
+    checkProjectDependencies(scriptArg);
     const configPath = resolveConfigPath(scriptArg, configArg);
     loadEnvForConfig(configPath);
     const parsed = readConfigJson(configPath);
@@ -408,6 +411,7 @@ const main = async (): Promise<void> => {
   }
 
   if (command === "schema") {
+    checkProjectDependencies(scriptArg);
     const configPath = resolveConfigPath(scriptArg, configArg);
     const manifest = await Effect.runPromise(
       planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
@@ -449,6 +453,7 @@ const main = async (): Promise<void> => {
     let gateway: ArtifactGateway | undefined;
     let channel: MessageChannel | undefined;
     try {
+      checkProjectDependencies(scriptArg);
       const manifest = await Effect.runPromise(
         planScript(scriptArg, resources, { credentials: [...oauthCredentials] }).pipe(
           Effect.provide(NodePath.layer),

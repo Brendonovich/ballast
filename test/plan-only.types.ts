@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
 import { OBS } from "@ballast/obs";
 
@@ -7,4 +8,5 @@ export const invalidPlan = Ballast.script(function* () {
   const obs = yield* OBS.connection("main");
   const client = yield* obs.client;
   yield* client.call("SetCurrentProgramScene", { sceneName: "Live" });
+  return Effect.void;
 });

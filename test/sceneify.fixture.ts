@@ -17,10 +17,8 @@ const main = Scene.declare({
 export default Ballast.script(function* () {
   const obs = yield* OBS.connection("main");
 
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      const scene = yield* Scene.sync(main);
-      yield* scene.makeProgramScene;
-    }).pipe(Effect.provide(Sceneify.layer.pipe(Layer.provide(obs.layer)))),
-  );
+  return Effect.gen(function* () {
+    const scene = yield* Scene.sync(main);
+    yield* scene.makeProgramScene;
+  }).pipe(Effect.provide(Sceneify.layer.pipe(Layer.provide(obs.layer))));
 });

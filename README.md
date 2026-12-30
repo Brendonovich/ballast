@@ -7,7 +7,7 @@ file, with no Alchemy and no provider/state engine.
 
 ## Single-file shape
 
-A user script declares its OBS connections and contains its runtime handler in
+A user script declares its OBS connections and returns its runtime Effect from
 the same file:
 
 ```ts
@@ -19,15 +19,30 @@ export default Ballast.script(function* () {
   // Plan phase: records the OBS connection declaration without opening a socket.
   const obs = yield* OBS.connection("main");
 
-  // Runtime phase: only this handler gets a live client.
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      const client = yield* obs.client;
-      yield* client.call("SetCurrentProgramScene", { sceneName: "Live" });
-    }),
-  );
+  // Runtime phase: only the returned program gets a live client.
+  return Effect.gen(function* () {
+    const client = yield* obs.client;
+    yield* client.call("SetCurrentProgramScene", { sceneName: "Live" });
+  });
 });
 ```
+
+The initializer's `yield*` operations are declarations. Its return value must
+be one runtime Effect; declaration-only scripts return `Effect.void`.
+This is a breaking change from registering runtime handlers and cached layers.
+Compose concurrent handlers with `Effect.all([...], { concurrency: "unbounded" })`
+and provide shared layers once around that whole returned Effect. For example,
+`Sceneify.layer.pipe(Layer.provideMerge(mainObs.layer))` is built once when
+provided around the entire program, never during plan/preflight.
+
+The returned program owns the runtime lifetime. Successful completion closes
+its scope and stops subscription producers, API servers and resource
+connections. Program or producer failure interrupts the other branch and fails
+the run. A subscription declaration alone does not keep the run alive: include
+its `.forEach(...)` Effect in the returned program, or return `Effect.never`
+for an API-only service. The runner supplies `Runtime`,
+`Socket.WebSocketConstructor` and `StoreHost`; all other required services must
+be provided by the program.
 
 ## Blood runtime (current vertical slice)
 
@@ -123,7 +138,17 @@ pnpm test
 ```
 
 Every script command takes an explicit script path resolved from the current
-working directory; there is no default entrypoint filename. `inspect [package]
+working directory; there is no default entrypoint filename. `install
+[directory]` runs the bundled pnpm in the nearest project `package.json`
+directory (from the current directory walking up, or an explicit directory).
+Add third-party packages to a project with `pnpm add` in that directory; Ballast
+never edits `package.json` dependencies itself. `ballast install` writes and
+uses the project's `pnpm-lock.yaml` and `node_modules`, like a normal pnpm
+project. In a source checkout without a bundled pnpm it falls back to `pnpm` on
+`PATH`; `BALLAST_PNPM` overrides the binary. Commands that load a script fail
+before running if its nearest `package.json` declares third-party dependencies
+that are not installed, with a hint to run `ballast install` (`@ballast/*`
+packages stay provided by the CLI). `inspect [package]
 [--json]` lists the built-in packages (`@ballast/core`, `@ballast/obs`,
 `@ballast/twitch`, `@ballast/websocket`) with the resources they provide (kind plus config fields),
 their subscriptions/events with required scopes, and their request/action names;
@@ -162,7 +187,7 @@ bound address, active client count, client connect/disconnect lines (with
 remote address and request path when available), and per-client message
 metadata. Runtime provides an observed
 `Socket.WebSocketConstructor` to handlers, subscriptions, resource connects
-and `Ballast.layer` layers, and an observed `SocketServer.SocketServer` when a
+and layers provided around the returned program, and an observed `SocketServer.SocketServer` when a
 server resource is declared at the top level with
 `import * as WebSocket from "@ballast/websocket"` and
 `const echo = yield* WebSocket.WebSocketServer("echo")`; its `host`/`port`
@@ -302,15 +327,13 @@ export default Ballast.script(function* () {
     id: "stream-online",
   });
 
-  yield* Ballast.run(
-    Effect.gen(function* () {
-      const userId = yield* broadcaster.userId;
-      yield* sendChat({ broadcaster_id: userId, sender_id: userId, message: "hi" });
-      yield* streamOnline.forEach((event) =>
-        Effect.log(`${event.broadcaster_user_name} went live`),
-      );
-    }),
-  );
+  return Effect.gen(function* () {
+    const userId = yield* broadcaster.userId;
+    yield* sendChat({ broadcaster_id: userId, sender_id: userId, message: "hi" });
+    yield* streamOnline.forEach((event) =>
+      Effect.log(`${event.broadcaster_user_name} went live`),
+    );
+  });
 });
 ```
 
@@ -488,9 +511,7 @@ export default Ballast.script(function* () {
     Events: () => Stream.tick("1 second").pipe(Stream.mapEffect(() => count.get)),
   });
 
-  yield* Ballast.run(
-    Effect.forever(Effect.zipRight(count.increment(1), Effect.sleep("1 second"))),
-  );
+  return Effect.forever(Effect.zipRight(count.increment(1), Effect.sleep("1 second")));
 });
 ```
 
@@ -624,10 +645,11 @@ Each archive is self-contained: the native Blood runner
 (`libexec/ballast` or `libexec/ballast.exe`), the bundled script bridge
 (`bridge/main.mjs`), OpenTUI's native library (`libs/opentui/libopentui.dylib`,
 `opentui.dll` or `libopentui.so`), bundled Node runtime, `main.mjs` (used by
-`check` and other commands not yet ported to Blood), launchers (`bin/ballast`,
+`check`, `install` and other commands not yet ported to Blood), launchers (`bin/ballast`,
 `bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`, the bundled
 SDK packages (`@ballast/*`, `effect`, `@sceneify/*`, `solid-js`),
-Rolldown's native binding, and the bundled `tsgo`/`oxlint` used by `ballast
+Rolldown's native binding, the bundled pnpm binary used by `ballast install`,
+and the bundled `tsgo`/`oxlint` used by `ballast
 check`. Pushing a `v*` tag or dispatching the workflow with a version creates
 the GitHub release. The workflow installs a Blood toolchain for the host via
 `scripts/bootstrap-blood.mjs` (override the release with a `BLOOD_VERSION`

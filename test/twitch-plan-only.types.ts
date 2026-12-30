@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
 import * as Twitch from "@ballast/twitch";
 
@@ -7,4 +8,5 @@ export const invalidPlan = Ballast.script(function* () {
   const broadcaster = yield* Twitch.Account("broadcaster");
   const sendChat = yield* broadcaster.helix("sendChatMessage");
   yield* sendChat({ broadcaster_id: "1", sender_id: "1", message: "nope" });
+  return Effect.void;
 });

@@ -3,6 +3,12 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root"
 
+case "${1:-}" in
+  check|install)
+    exec node packages/cli/src/cli.ts "$@"
+    ;;
+esac
+
 if [[ ! -x .toolchain/blood || ! -d std ]]; then
   bash scripts/bootstrap-blood.sh
 fi

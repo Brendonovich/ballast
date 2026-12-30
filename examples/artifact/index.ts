@@ -31,12 +31,10 @@ export default Ballast.script(function* () {
     Events: () => Stream.tick("1 second").pipe(Stream.mapEffect(snapshot)),
   });
 
-  yield* Ballast.run(
-    Effect.forever(
-      Effect.gen(function* () {
-        yield* sceneSwitches.increment(1);
-        yield* Effect.sleep("1 second");
-      }),
-    ),
+  return Effect.forever(
+    Effect.gen(function* () {
+      yield* sceneSwitches.increment(1);
+      yield* Effect.sleep("1 second");
+    }),
   );
 });

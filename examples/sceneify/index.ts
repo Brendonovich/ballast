@@ -26,26 +26,26 @@ export default Ballast.script(function* () {
 		id: "chat",
 	});
 
-	yield* Ballast.run(
-		Effect.gen(function* () {
-			const obs = yield* mainObs.client;
-
-			const previous = yield* chatMessages.list();
-			yield* Effect.log(`previous messages: ${previous.length}`);
-
-			const scene = yield* Scene.sync(main);
-			yield* scene.makeProgramScene;
-
-			yield* chatMessages.forEach((event) =>
+	return Effect.all(
+		[
+			Effect.gen(function* () {
+				const previous = yield* chatMessages.list();
+				yield* Effect.log(`previous messages: ${previous.length}`);
+				const scene = yield* Scene.sync(main);
+				yield* scene.makeProgramScene;
+			}),
+			chatMessages.forEach((event) =>
 				Effect.gen(function* () {
 					yield* Effect.log(
 						`${event.chatter_user_name}: ${event.message.text}`,
 					);
+					const obs = yield* mainObs.client;
 					yield* obs.call("SetCurrentProgramScene", {
 						sceneName: event.message.text,
 					});
 				}),
-			);
-		}).pipe(Effect.provide(sceneify)),
-	);
+			),
+		],
+		{ concurrency: "unbounded", discard: true },
+	).pipe(Effect.provide(sceneify));
 });

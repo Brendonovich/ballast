@@ -59,14 +59,12 @@ export {
 } from "./observer.ts";
 export {
   script,
-  run,
-  layer,
   makeSubscription,
   ScriptHost,
   type EventSubscription,
   type Project,
   type Script,
-  type ScriptHandler,
+  type ScriptProgram,
   type ScriptHostService,
   type ScriptRuntimeServices,
   type SubscriptionOptions,

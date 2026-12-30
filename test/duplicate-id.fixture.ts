@@ -6,5 +6,5 @@ import * as Twitch from "@ballast/twitch";
 export default Ballast.script(function* () {
   yield* OBS.connection("shared");
   yield* Twitch.Account("shared");
-  yield* Ballast.run(Effect.void);
+  return Effect.void;
 });
