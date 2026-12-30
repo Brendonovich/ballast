@@ -1,6 +1,6 @@
 # Ballast 2
 
-Upgrading from 0.1.x? See [MIGRATION-0.2.md](./MIGRATION-0.2.md).
+Upgrading? See [MIGRATION-0.3.md](./MIGRATION-0.3.md) (0.2.0 → 0.3.0) or [MIGRATION-0.2.md](./MIGRATION-0.2.md) (0.1.x → 0.2.0).
 
 A smaller rebuild of Ballast: one local runner and one user-edited TypeScript
 file, with no Alchemy and no provider/state engine.

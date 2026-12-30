@@ -681,7 +681,7 @@ const cli = Command.make("ballast").pipe(
 );
 
 cli.pipe(
-  Command.run({ version: "0.2.0" }),
+  Command.run({ version: "0.3.0" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 );
