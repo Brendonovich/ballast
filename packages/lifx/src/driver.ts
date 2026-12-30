@@ -32,7 +32,13 @@ export interface BulbTarget {
 }
 
 export interface SetOptions {
+  /** Fade duration sent to the bulb. */
   readonly transition?: Duration.Input;
+  /**
+   * When `set` resolves. `"ack"` (default) resolves once the bulb acknowledges
+   * the packets; `"transition"` also waits the fade duration. Neither confirms
+   * that a subsequent `get()` already reports the new state.
+   */
   readonly wait?: "ack" | "transition";
 }
 
@@ -47,6 +53,12 @@ export interface LifxBulbConfig {
 }
 
 export interface LifxBulbDriver {
+  /**
+   * Deliver the target to the bulb. Resolves on acknowledgement (or after the
+   * requested transition when `wait: "transition"`); it does not confirm that
+   * the bulb's reported state has updated yet. Use `get()` with a short
+   * settle delay or poll when confirmed readback is required.
+   */
   readonly set: (
     target: BulbTarget,
     options?: SetOptions,

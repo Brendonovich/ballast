@@ -49,6 +49,15 @@ export interface LifxBulbHandle {
   readonly id: string;
   readonly name: string;
   readonly get: () => Effect.Effect<BulbState, LifxError, Runtime>;
+  /**
+   * Send a power and/or colour target to the bulb.
+   *
+   * Resolves once the bulb acknowledges the packets (and, with
+   * `wait: "transition"`, once the requested fade duration has elapsed). It
+   * returns before the change is known to be complete: a `get()` immediately
+   * after `set()` may still return the previous state while the bulb applies
+   * it. Allow a short settle delay or poll if you need confirmed readback.
+   */
   readonly set: (
     target: BulbTarget,
     options?: SetOptions,
