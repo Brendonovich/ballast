@@ -52,7 +52,7 @@ export interface LifxBulbConfig {
   readonly quiesceMs: number;
 }
 
-export interface LifxBulbDriver {
+export interface LifxBulbDriver<R = never> {
   /**
    * Deliver the target to the bulb. Resolves on acknowledgement (or after the
    * requested transition when `wait: "transition"`); it does not confirm that
@@ -62,8 +62,8 @@ export interface LifxBulbDriver {
   readonly set: (
     target: BulbTarget,
     options?: SetOptions,
-  ) => Effect.Effect<SetOutcome, LifxError>;
-  readonly get: () => Effect.Effect<BulbState, LifxError>;
+  ) => Effect.Effect<SetOutcome, LifxError, R>;
+  readonly get: () => Effect.Effect<BulbState, LifxError, R>;
 }
 
 interface ResolvedCommand {

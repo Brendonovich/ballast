@@ -1,7 +1,6 @@
 import { resourceDependencyRequirement, resourceRuntimeKey, Runtime, ScriptHost } from "@ballast/core";
 import { Effect } from "effect";
-import type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
-import type { LifxError, SetOutcome } from "./errors.ts";
+import type { LifxBulbDriver } from "./driver.ts";
 import {
   lifxBulbKind,
   lifxBulbResource,
@@ -33,25 +32,11 @@ export interface LifxSocketHandle {
 }
 
 /** A declared bulb. Every method is runtime-only; the plan phase only records the resource. */
-export interface LifxBulbHandle {
+export interface LifxBulbHandle extends LifxBulbDriver<Runtime> {
   readonly id: string;
   readonly name: string;
   /** Runtime-only effect that resolves the plain bulb driver without Ballast requirements. */
   readonly handle: Effect.Effect<LifxBulbDriver, never, Runtime>;
-  readonly get: () => Effect.Effect<BulbState, LifxError, Runtime>;
-  /**
-   * Send a power and/or colour target to the bulb.
-   *
-   * Resolves once the bulb acknowledges the packets (and, with
-   * `wait: "transition"`, once the requested fade duration has elapsed). It
-   * returns before the change is known to be complete: a `get()` immediately
-   * after `set()` may still return the previous state while the bulb applies
-   * it. Allow a short settle delay or poll if you need confirmed readback.
-   */
-  readonly set: (
-    target: BulbTarget,
-    options?: SetOptions,
-  ) => Effect.Effect<SetOutcome, LifxError, Runtime>;
 }
 
 const declareSocket = (
