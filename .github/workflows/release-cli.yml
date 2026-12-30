@@ -117,7 +117,7 @@ jobs:
             }
           }
           $versionOutput = (& $ballast --version 2>&1) -join "`n"
-          if ($LASTEXITCODE -ne 0) { throw "installed ballast --version failed with exit code $LASTEXITCODE: $versionOutput" }
+          if ($LASTEXITCODE -ne 0) { throw "installed ballast --version failed with exit code ${LASTEXITCODE}: $versionOutput" }
           $expectedVersion = "${{ needs.plan.outputs.version }}"
           if (-not $versionOutput.Contains($expectedVersion)) { throw "unexpected --version output (expected $expectedVersion): $versionOutput" }
       - uses: actions/upload-artifact@v4
