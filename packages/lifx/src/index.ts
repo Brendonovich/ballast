@@ -12,7 +12,7 @@ import {
 export { Color } from "./color.ts";
 export type { ColorInput, Hsbk } from "./color.ts";
 export type { BulbState, BulbTarget, SetOptions } from "./driver.ts";
-export { lifxPackage } from "./catalog.ts";
+export { ballastPackage, lifxPackage } from "./catalog.ts";
 export {
   LifxUnreachable,
   LifxInvalidRequest,

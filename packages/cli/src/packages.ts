@@ -25,6 +25,8 @@ export interface DiscoveredPackages {
 interface PackageManifest {
   readonly name?: unknown;
   readonly ballast?: unknown;
+  readonly exports?: unknown;
+  readonly main?: unknown;
   readonly dependencies?: unknown;
   readonly devDependencies?: unknown;
   readonly optionalDependencies?: unknown;
@@ -95,28 +97,53 @@ const candidatePackageDirs = (scriptPath: string | undefined): ReadonlyArray<str
   return dirs;
 };
 
+const manifestEntry = (
+  manifest: PackageManifest,
+): { readonly path: string; readonly explicit: boolean } | undefined => {
+  if (typeof manifest.ballast === "string" && manifest.ballast.trim().length > 0) {
+    return { path: manifest.ballast, explicit: true };
+  }
+  const exports = manifest.exports;
+  if (typeof exports === "string") return { path: exports, explicit: false };
+  if (typeof exports === "object" && exports !== null && !Array.isArray(exports)) {
+    const root = (exports as Record<string, unknown>)["."];
+    if (typeof root === "string") return { path: root, explicit: false };
+    if (typeof root === "object" && root !== null && !Array.isArray(root)) {
+      for (const condition of ["default", "import", "node", "types"]) {
+        const target = (root as Record<string, unknown>)[condition];
+        if (typeof target === "string") return { path: target, explicit: false };
+      }
+    }
+  }
+  if (typeof manifest.main === "string") return { path: manifest.main, explicit: false };
+  return undefined;
+};
+
 const loadPackage = async (
   directory: string,
 ): Promise<DiscoveredPackage | undefined> => {
   const manifest = readManifest(join(directory, "package.json"));
   if (manifest === undefined) return undefined;
-  if (typeof manifest.ballast !== "string" || manifest.ballast.trim().length === 0) {
-    return undefined;
-  }
+  const entryInfo = manifestEntry(manifest);
+  if (entryInfo === undefined) return undefined;
   const name =
     typeof manifest.name === "string" && manifest.name.length > 0
       ? manifest.name
       : directory;
-  const entry = resolve(directory, manifest.ballast);
+  const entry = resolve(directory, entryInfo.path);
   if (!existsSync(entry)) {
-    throw new Error(
-      `Ballast package "${name}" points at missing entry "${manifest.ballast}" in ${directory}/package.json`,
-    );
+    if (entryInfo.explicit) {
+      throw new Error(
+        `Ballast package "${name}" points at missing entry "${entryInfo.path}" in ${directory}/package.json`,
+      );
+    }
+    return undefined;
   }
   let loaded: unknown;
   try {
     loaded = await import(pathToFileURL(entry).href);
   } catch (error) {
+    if (!entryInfo.explicit) return undefined;
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not load Ballast package "${name}" from ${entry}: ${message}`);
   }
@@ -126,6 +153,7 @@ const loadPackage = async (
     descriptor === null ||
     typeof (descriptor as { readonly name?: unknown }).name !== "string"
   ) {
+    if (!entryInfo.explicit) return undefined;
     throw new Error(
       `Ballast package "${name}" entry ${entry} must export ballastPackage`,
     );
@@ -144,7 +172,8 @@ const loadPackage = async (
 /**
  * Discover packages and resources from installed package manifests at runtime.
  * A package opts in with a `"ballast": "<entry relative to package root>"`
- * field in package.json; its entry module exports `ballastPackage`.
+ * field in package.json, or exports `ballastPackage` from its main export
+ * (JSR-published packages strip custom package.json fields).
  */
 export const discoverPackages = async (
   options: { readonly scriptPath?: string } = {},

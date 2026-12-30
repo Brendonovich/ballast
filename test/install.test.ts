@@ -64,7 +64,7 @@ test(
       assert.match(output, /installed dependencies/);
       assert.equal(
         spawnSync("cat", [marker], { encoding: "utf8" }).stdout.trim(),
-        `${realpathSync(directory)}|add jsr:@ballast/core effect@4.1.7`,
+        `${realpathSync(directory)}|add jsr:@ballast/core@${readFileSync(join(root, "VERSION"), "utf8").trim()} effect@4.1.7`,
       );
       const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
       assert.equal(manifest.type, "module");

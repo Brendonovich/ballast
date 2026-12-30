@@ -290,9 +290,8 @@ export interface HelixClientService {
   >;
 }
 
-export class HelixClient extends Context.Service<HelixClient, HelixClientService>()(
-  "Twitch/HelixClient",
-) {}
+const HelixClientBase: Context.ServiceClass<HelixClient, "Twitch/HelixClient", HelixClientService> = Context.Service<HelixClient, HelixClientService>()("Twitch/HelixClient");
+export class HelixClient extends HelixClientBase {}
 
 export const make = (
   options: HelixClientOptions = {},

@@ -77,7 +77,8 @@ export interface ScriptHostService {
   ) => Effect.Effect<RuntimeKey<SubscriptionRuntime<Event>>>;
 }
 
-export class ScriptHost extends Context.Service<ScriptHost, ScriptHostService>()("ballast-2/ScriptHost") {}
+const ScriptHostBase: Context.ServiceClass<ScriptHost, "ballast-2/ScriptHost", ScriptHostService> = Context.Service<ScriptHost, ScriptHostService>()("ballast-2/ScriptHost");
+export class ScriptHost extends ScriptHostBase {}
 
 export type Script = Effect.Effect<ScriptProgram, any, ScriptHost>;
 

@@ -58,17 +58,26 @@ export const defineRequest = <Input, Output>(config: {
   docsUrl: config.docsUrl,
 });
 
-const apiDocs = (page: string, anchor: string) =>
+const apiDocs = (page: string, anchor: string): string =>
   `https://dev.twitch.tv/docs/api/reference/${page}/#${anchor}`;
 
-export const TwitchList = <A>(item: Schema.Codec<A, unknown, never, never>) =>
+export const TwitchList: <A>(
+  item: Schema.Codec<A, unknown, never, never>,
+) => Schema.Codec<{ readonly data: ReadonlyArray<A> }, unknown, never, never> = (item) =>
   Schema.Struct({ data: Schema.Array(item) });
 
-export const Pagination = Schema.Struct({ cursor: Schema.optional(Schema.String) });
+export const Pagination: Schema.Struct<{ readonly cursor: Schema.optional<Schema.String>; }> = Schema.Struct({ cursor: Schema.optional(Schema.String) });
 export type Pagination = Schema.Schema.Type<typeof Pagination>;
 
 /** A paginated Helix response. Only some endpoints include `total`/`points`. */
-export const TwitchPage = <A>(item: Schema.Codec<A, unknown, never, never>) =>
+export const TwitchPage: <A>(
+  item: Schema.Codec<A, unknown, never, never>,
+) => Schema.Codec<{
+  readonly data: ReadonlyArray<A>;
+  readonly pagination?: Pagination | undefined;
+  readonly total?: number | undefined;
+  readonly points?: number | undefined;
+}, unknown, never, never> = (item) =>
   Schema.Struct({
     data: Schema.Array(item),
     pagination: Schema.optional(Pagination),
@@ -76,14 +85,14 @@ export const TwitchPage = <A>(item: Schema.Codec<A, unknown, never, never>) =>
     points: Schema.optional(Schema.Int),
   });
 
-const Advertisement = Schema.Struct({
+const Advertisement: Schema.Struct<{ readonly length: Schema.Int; readonly message: Schema.String; readonly retry_after: Schema.Int; }> = Schema.Struct({
   length: Schema.Int,
   message: Schema.String,
   retry_after: Schema.Int,
 });
 export type Advertisement = Schema.Schema.Type<typeof Advertisement>;
 
-export const User = Schema.Struct({
+export const User: Schema.Struct<{ readonly id: Schema.String; readonly login: Schema.String; readonly display_name: Schema.String; readonly type: Schema.String; readonly broadcaster_type: Schema.String; readonly description: Schema.String; readonly profile_image_url: Schema.String; readonly offline_image_url: Schema.String; readonly view_count: Schema.Int; readonly email: Schema.optional<Schema.NullOr<Schema.String>>; readonly created_at: Schema.DateFromString; }> = Schema.Struct({
   id: Schema.String,
   login: Schema.String,
   display_name: Schema.String,
@@ -99,7 +108,7 @@ export const User = Schema.Struct({
 });
 export type User = Schema.Schema.Type<typeof User>;
 
-export const ChannelInformation = Schema.Struct({
+export const ChannelInformation: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly broadcaster_login: Schema.String; readonly broadcaster_name: Schema.String; readonly broadcaster_language: Schema.String; readonly game_id: Schema.String; readonly game_name: Schema.String; readonly title: Schema.String; readonly delay: Schema.optional<Schema.Int>; readonly tags: Schema.optional<Schema.$Array<Schema.String>>; readonly content_classification_labels: Schema.optional<Schema.$Array<Schema.Struct<{ readonly id: Schema.String; readonly is_enabled: Schema.Boolean; }>>>; readonly is_branded_content: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   broadcaster_login: Schema.String,
   broadcaster_name: Schema.String,
@@ -116,7 +125,7 @@ export const ChannelInformation = Schema.Struct({
 });
 export type ChannelInformation = Schema.Schema.Type<typeof ChannelInformation>;
 
-export const CustomReward = Schema.Struct({
+export const CustomReward: Schema.Struct<{ readonly id: Schema.String; readonly title: Schema.String; readonly prompt: Schema.String; readonly cost: Schema.Int; readonly is_enabled: Schema.Boolean; readonly is_user_input_required: Schema.Boolean; readonly is_paused: Schema.Boolean; readonly is_in_stock: Schema.Boolean; readonly should_redemptions_skip_request_queue: Schema.Boolean; readonly background_color: Schema.String; readonly image: Schema.optional<Schema.NullOr<Schema.String>>; readonly default_image: Schema.optional<Schema.Struct<{ readonly url_1x: Schema.String; readonly url_2x: Schema.String; readonly url_4x: Schema.String; }>>; readonly broadcaster_id: Schema.optional<Schema.String>; readonly broadcaster_login: Schema.optional<Schema.String>; readonly broadcaster_name: Schema.optional<Schema.String>; readonly max_per_stream_setting: Schema.optional<Schema.Struct<{ readonly is_enabled: Schema.Boolean; readonly max_per_stream: Schema.Int; }>>; readonly max_per_user_per_stream_setting: Schema.optional<Schema.Struct<{ readonly is_enabled: Schema.Boolean; readonly max_per_user_per_stream: Schema.Int; }>>; readonly global_cooldown_setting: Schema.optional<Schema.Struct<{ readonly is_enabled: Schema.Boolean; readonly global_cooldown_seconds: Schema.Int; }>>; readonly redemptions_redeemed_current_stream: Schema.optional<Schema.NullOr<Schema.Int>>; readonly cooldown_expires_at: Schema.optional<Schema.NullOr<Schema.String>>; }> = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   prompt: Schema.String,
@@ -152,10 +161,10 @@ export const CustomReward = Schema.Struct({
 });
 export type CustomReward = Schema.Schema.Type<typeof CustomReward>;
 
-export const RedemptionStatus = Schema.Literals(["UNFULFILLED", "FULFILLED", "CANCELED"]);
+export const RedemptionStatus: Schema.Literals<readonly ["UNFULFILLED", "FULFILLED", "CANCELED"]> = Schema.Literals(["UNFULFILLED", "FULFILLED", "CANCELED"]);
 export type RedemptionStatus = Schema.Schema.Type<typeof RedemptionStatus>;
 
-export const CustomRewardRedemption = Schema.Struct({
+export const CustomRewardRedemption: Schema.Struct<{ readonly id: Schema.String; readonly user_id: Schema.String; readonly user_login: Schema.String; readonly user_name: Schema.String; readonly user_input: Schema.String; readonly status: Schema.Literals<readonly ["UNFULFILLED", "FULFILLED", "CANCELED"]>; readonly reward: Schema.Struct<{ readonly id: Schema.String; readonly title: Schema.String; readonly prompt: Schema.String; readonly cost: Schema.Int; }>; readonly redeemed_at: Schema.DateFromString; readonly broadcaster_id: Schema.optional<Schema.String>; readonly broadcaster_login: Schema.optional<Schema.String>; readonly broadcaster_name: Schema.optional<Schema.String>; }> = Schema.Struct({
   id: Schema.String,
   user_id: Schema.String,
   user_login: Schema.String,
@@ -175,9 +184,9 @@ export const CustomRewardRedemption = Schema.Struct({
 });
 export type CustomRewardRedemption = Schema.Schema.Type<typeof CustomRewardRedemption>;
 
-export const EventSubCondition = Schema.Record(Schema.String, Schema.String);
+export const EventSubCondition: Schema.$Record<Schema.String, Schema.String> = Schema.Record(Schema.String, Schema.String);
 
-export const EventSubTransportRequest = Schema.Union([
+export const EventSubTransportRequest: Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; readonly secret: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]> = Schema.Union([
   Schema.Struct({
     method: Schema.Literal("webhook"),
     callback: Schema.String,
@@ -194,13 +203,13 @@ export const EventSubTransportRequest = Schema.Union([
 ]);
 export type EventSubTransportRequest = Schema.Schema.Type<typeof EventSubTransportRequest>;
 
-export const EventSubTransport = Schema.Union([
+export const EventSubTransport: Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]> = Schema.Union([
   Schema.Struct({ method: Schema.Literal("webhook"), callback: Schema.String }),
   Schema.Struct({ method: Schema.Literal("websocket"), session_id: Schema.String }),
   Schema.Struct({ method: Schema.Literal("conduit"), conduit_id: Schema.String }),
 ]);
 
-export const EventSubSubscription = Schema.Struct({
+export const EventSubSubscription: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly type: Schema.String; readonly version: Schema.String; readonly condition: Schema.$Record<Schema.String, Schema.String>; readonly created_at: Schema.DateFromString; readonly transport: Schema.optional<Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]>>; readonly cost: Schema.optional<Schema.Int>; }> = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   type: Schema.String,
@@ -212,7 +221,7 @@ export const EventSubSubscription = Schema.Struct({
 });
 export type EventSubSubscription = Schema.Schema.Type<typeof EventSubSubscription>;
 
-export const EventSubSubscriptionList = Schema.Struct({
+export const EventSubSubscriptionList: Schema.Struct<{ readonly data: Schema.$Array<Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly type: Schema.String; readonly version: Schema.String; readonly condition: Schema.$Record<Schema.String, Schema.String>; readonly created_at: Schema.DateFromString; readonly transport: Schema.optional<Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]>>; readonly cost: Schema.optional<Schema.Int>; }>>; readonly total: Schema.optional<Schema.Int>; readonly total_cost: Schema.optional<Schema.Int>; readonly max_total_cost: Schema.optional<Schema.Int>; readonly pagination: Schema.optional<Schema.Struct<{ readonly cursor: Schema.optional<Schema.String>; }>>; }> = Schema.Struct({
   data: Schema.Array(EventSubSubscription),
   total: Schema.optional(Schema.Int),
   total_cost: Schema.optional(Schema.Int),
@@ -221,17 +230,17 @@ export const EventSubSubscriptionList = Schema.Struct({
 });
 export type EventSubSubscriptionList = Schema.Schema.Type<typeof EventSubSubscriptionList>;
 
-export const GetUsersInput = Schema.Struct({
+export const GetUsersInput: Schema.Struct<{ readonly id: Schema.optional<Schema.String>; readonly login: Schema.optional<Schema.String>; }> = Schema.Struct({
   id: Schema.optional(Schema.String),
   login: Schema.optional(Schema.String),
 });
 export type GetUsersInput = Schema.Schema.Type<typeof GetUsersInput>;
 
-export const GetChannelInformationInput = Schema.Struct({
+export const GetChannelInformationInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
 });
 
-export const ModifyChannelInformationInput = Schema.Struct({
+export const ModifyChannelInformationInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly game_id: Schema.optional<Schema.String>; readonly broadcaster_language: Schema.optional<Schema.String>; readonly title: Schema.optional<Schema.String>; readonly tags: Schema.optional<Schema.$Array<Schema.String>>; readonly content_classification_labels: Schema.optional<Schema.$Array<Schema.Struct<{ readonly id: Schema.String; readonly is_enabled: Schema.Boolean; }>>>; readonly is_branded_content: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   game_id: Schema.optional(Schema.String),
   broadcaster_language: Schema.optional(Schema.String),
@@ -243,7 +252,7 @@ export const ModifyChannelInformationInput = Schema.Struct({
   is_branded_content: Schema.optional(Schema.Boolean),
 });
 
-const CustomRewardOptions = {
+const CustomRewardOptions: { readonly prompt: Schema.optional<Schema.String>; readonly is_enabled: Schema.optional<Schema.Boolean>; readonly background_color: Schema.optional<Schema.String>; readonly is_user_input_required: Schema.optional<Schema.Boolean>; readonly is_max_per_stream_enabled: Schema.optional<Schema.Boolean>; readonly max_per_stream: Schema.optional<Schema.Int>; readonly is_max_per_user_per_stream_enabled: Schema.optional<Schema.Boolean>; readonly max_per_user_per_stream: Schema.optional<Schema.Int>; readonly is_global_cooldown_enabled: Schema.optional<Schema.Boolean>; readonly global_cooldown_seconds: Schema.optional<Schema.Int>; readonly should_redemptions_skip_request_queue: Schema.optional<Schema.Boolean>; } = {
   prompt: Schema.optional(Schema.String),
   is_enabled: Schema.optional(Schema.Boolean),
   background_color: Schema.optional(Schema.String),
@@ -257,7 +266,7 @@ const CustomRewardOptions = {
   should_redemptions_skip_request_queue: Schema.optional(Schema.Boolean),
 } as const;
 
-export const CreateCustomRewardInput = Schema.Struct({
+export const CreateCustomRewardInput: Schema.Struct<{ readonly prompt: Schema.optional<Schema.String>; readonly is_enabled: Schema.optional<Schema.Boolean>; readonly background_color: Schema.optional<Schema.String>; readonly is_user_input_required: Schema.optional<Schema.Boolean>; readonly is_max_per_stream_enabled: Schema.optional<Schema.Boolean>; readonly max_per_stream: Schema.optional<Schema.Int>; readonly is_max_per_user_per_stream_enabled: Schema.optional<Schema.Boolean>; readonly max_per_user_per_stream: Schema.optional<Schema.Int>; readonly is_global_cooldown_enabled: Schema.optional<Schema.Boolean>; readonly global_cooldown_seconds: Schema.optional<Schema.Int>; readonly should_redemptions_skip_request_queue: Schema.optional<Schema.Boolean>; readonly broadcaster_id: Schema.String; readonly title: Schema.String; readonly cost: Schema.Int; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   title: Schema.String,
   cost: Schema.Int,
@@ -265,7 +274,7 @@ export const CreateCustomRewardInput = Schema.Struct({
 });
 export type CreateCustomRewardInput = Schema.Schema.Type<typeof CreateCustomRewardInput>;
 
-export const UpdateCustomRewardInput = Schema.Struct({
+export const UpdateCustomRewardInput: Schema.Struct<{ readonly title: Schema.optional<Schema.String>; readonly cost: Schema.optional<Schema.Int>; readonly prompt: Schema.optional<Schema.String>; readonly is_enabled: Schema.optional<Schema.Boolean>; readonly background_color: Schema.optional<Schema.String>; readonly is_user_input_required: Schema.optional<Schema.Boolean>; readonly is_max_per_stream_enabled: Schema.optional<Schema.Boolean>; readonly max_per_stream: Schema.optional<Schema.Int>; readonly is_max_per_user_per_stream_enabled: Schema.optional<Schema.Boolean>; readonly max_per_user_per_stream: Schema.optional<Schema.Int>; readonly is_global_cooldown_enabled: Schema.optional<Schema.Boolean>; readonly global_cooldown_seconds: Schema.optional<Schema.Int>; readonly should_redemptions_skip_request_queue: Schema.optional<Schema.Boolean>; readonly broadcaster_id: Schema.String; readonly id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.String,
   ...CustomRewardOptions,
@@ -273,18 +282,18 @@ export const UpdateCustomRewardInput = Schema.Struct({
   cost: Schema.optional(Schema.Int),
 });
 
-export const DeleteCustomRewardInput = Schema.Struct({
+export const DeleteCustomRewardInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.String,
 });
 
-export const GetCustomRewardsInput = Schema.Struct({
+export const GetCustomRewardsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly id: Schema.optional<Schema.String>; readonly only_manageable_rewards: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.optional(Schema.String),
   only_manageable_rewards: Schema.optional(Schema.Boolean),
 });
 
-export const UpdateRedemptionStatusInput = Schema.Struct({
+export const UpdateRedemptionStatusInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly reward_id: Schema.String; readonly id: Schema.String; readonly status: Schema.Literals<readonly ["FULFILLED", "CANCELED"]>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   reward_id: Schema.String,
   id: Schema.String,
@@ -292,7 +301,7 @@ export const UpdateRedemptionStatusInput = Schema.Struct({
 });
 export type UpdateRedemptionStatusInput = Schema.Schema.Type<typeof UpdateRedemptionStatusInput>;
 
-export const SendChatMessageInput = Schema.Struct({
+export const SendChatMessageInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly sender_id: Schema.String; readonly message: Schema.String; readonly reply_parent_message_id: Schema.optional<Schema.String>; readonly for_source_only: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   sender_id: Schema.String,
   message: Schema.String,
@@ -301,7 +310,7 @@ export const SendChatMessageInput = Schema.Struct({
 });
 export type SendChatMessageInput = Schema.Schema.Type<typeof SendChatMessageInput>;
 
-export const SendChatMessageOutput = Schema.Struct({
+export const SendChatMessageOutput: Schema.Struct<{ readonly data: Schema.$Array<Schema.Struct<{ readonly message_id: Schema.String; readonly is_sent: Schema.Boolean; readonly drop_reason: Schema.optional<Schema.NullOr<Schema.Struct<{ readonly code: Schema.String; readonly message: Schema.String; }>>>; }>>; }> = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
       message_id: Schema.String,
@@ -314,27 +323,27 @@ export const SendChatMessageOutput = Schema.Struct({
 });
 export type SendChatMessageOutput = Schema.Schema.Type<typeof SendChatMessageOutput>;
 
-export const CreateClipInput = Schema.Struct({
+export const CreateClipInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly has_delay: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   has_delay: Schema.optional(Schema.Boolean),
 });
 export type CreateClipInput = Schema.Schema.Type<typeof CreateClipInput>;
 
-export const CreateClipOutput = TwitchList(
+export const CreateClipOutput: Schema.Codec<{ readonly data: readonly { readonly id: string; readonly edit_url: string; }[]; }, unknown, never, never> = TwitchList(
   Schema.Struct({ id: Schema.String, edit_url: Schema.String }),
 );
 export type CreateClipOutput = Schema.Schema.Type<typeof CreateClipOutput>;
 
-export const StartCommercialInput = Schema.Struct({
+export const StartCommercialInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly length: Schema.Int; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   length: Schema.Int,
 });
 export type StartCommercialInput = Schema.Schema.Type<typeof StartCommercialInput>;
 
-export const StartCommercialOutput = TwitchList(Advertisement);
+export const StartCommercialOutput: Schema.Codec<{ readonly data: readonly { readonly length: number; readonly message: string; readonly retry_after: number; }[]; }, unknown, never, never> = TwitchList(Advertisement);
 export type StartCommercialOutput = Schema.Schema.Type<typeof StartCommercialOutput>;
 
-export const CreateEventSubSubscriptionInput = Schema.Struct({
+export const CreateEventSubSubscriptionInput: Schema.Struct<{ readonly type: Schema.String; readonly version: Schema.String; readonly condition: Schema.$Record<Schema.String, Schema.String>; readonly transport: Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; readonly secret: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]>; }> = Schema.Struct({
   type: Schema.String,
   version: Schema.String,
   condition: EventSubCondition,
@@ -344,7 +353,7 @@ export type CreateEventSubSubscriptionInput = Schema.Schema.Type<
   typeof CreateEventSubSubscriptionInput
 >;
 
-export const GetEventSubSubscriptionsInput = Schema.Struct({
+export const GetEventSubSubscriptionsInput: Schema.Struct<{ readonly status: Schema.optional<Schema.String>; readonly type: Schema.optional<Schema.String>; readonly user_id: Schema.optional<Schema.String>; readonly subscription_id: Schema.optional<Schema.String>; readonly after: Schema.optional<Schema.String>; readonly first: Schema.optional<Schema.Int>; }> = Schema.Struct({
   status: Schema.optional(Schema.String),
   type: Schema.optional(Schema.String),
   user_id: Schema.optional(Schema.String),
@@ -356,9 +365,9 @@ export type GetEventSubSubscriptionsInput = Schema.Schema.Type<
   typeof GetEventSubSubscriptionsInput
 >;
 
-export const DeleteEventSubSubscriptionInput = Schema.Struct({ id: Schema.String });
+export const DeleteEventSubSubscriptionInput: Schema.Struct<{ readonly id: Schema.String; }> = Schema.Struct({ id: Schema.String });
 
-export const PollChoice = Schema.Struct({
+export const PollChoice: Schema.Struct<{ readonly id: Schema.String; readonly title: Schema.String; readonly votes: Schema.Int; readonly channel_points_votes: Schema.Int; }> = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   votes: Schema.Int,
@@ -366,7 +375,7 @@ export const PollChoice = Schema.Struct({
 });
 export type PollChoice = Schema.Schema.Type<typeof PollChoice>;
 
-export const PollStatus = Schema.Literals([
+export const PollStatus: Schema.Literals<readonly ["ACTIVE", "COMPLETED", "TERMINATED", "ARCHIVED", "MODERATED", "INVALID"]> = Schema.Literals([
   "ACTIVE",
   "COMPLETED",
   "TERMINATED",
@@ -376,7 +385,7 @@ export const PollStatus = Schema.Literals([
 ]);
 export type PollStatus = Schema.Schema.Type<typeof PollStatus>;
 
-export const Poll = Schema.Struct({
+export const Poll: Schema.Struct<{ readonly id: Schema.String; readonly broadcaster_id: Schema.String; readonly broadcaster_name: Schema.String; readonly broadcaster_login: Schema.String; readonly title: Schema.String; readonly choices: Schema.$Array<Schema.Struct<{ readonly id: Schema.String; readonly title: Schema.String; readonly votes: Schema.Int; readonly channel_points_votes: Schema.Int; }>>; readonly channel_points_voting_enabled: Schema.Boolean; readonly channel_points_per_vote: Schema.Int; readonly status: Schema.Literals<readonly ["ACTIVE", "COMPLETED", "TERMINATED", "ARCHIVED", "MODERATED", "INVALID"]>; readonly duration: Schema.Int; readonly started_at: Schema.DateFromString; readonly ended_at: Schema.optional<Schema.NullOr<Schema.DateFromString>>; }> = Schema.Struct({
   id: Schema.String,
   broadcaster_id: Schema.String,
   broadcaster_name: Schema.String,
@@ -392,10 +401,10 @@ export const Poll = Schema.Struct({
 });
 export type Poll = Schema.Schema.Type<typeof Poll>;
 
-export const PollChoiceInput = Schema.Struct({ title: Schema.String });
+export const PollChoiceInput: Schema.Struct<{ readonly title: Schema.String; }> = Schema.Struct({ title: Schema.String });
 export type PollChoiceInput = Schema.Schema.Type<typeof PollChoiceInput>;
 
-export const CreatePollInput = Schema.Struct({
+export const CreatePollInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly title: Schema.String; readonly choices: Schema.$Array<Schema.Struct<{ readonly title: Schema.String; }>>; readonly duration: Schema.Int; readonly channel_points_voting_enabled: Schema.optional<Schema.Boolean>; readonly channel_points_per_vote: Schema.optional<Schema.Int>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   title: Schema.String,
   choices: Schema.Array(PollChoiceInput),
@@ -405,7 +414,7 @@ export const CreatePollInput = Schema.Struct({
 });
 export type CreatePollInput = Schema.Schema.Type<typeof CreatePollInput>;
 
-export const GetPollsInput = Schema.Struct({
+export const GetPollsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly id: Schema.optional<Schema.String>; readonly first: Schema.optional<Schema.Int>; readonly after: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.optional(Schema.String),
   first: Schema.optional(Schema.Int),
@@ -413,20 +422,20 @@ export const GetPollsInput = Schema.Struct({
 });
 export type GetPollsInput = Schema.Schema.Type<typeof GetPollsInput>;
 
-export const EndPollStatus = Schema.Literals(["TERMINATED", "ARCHIVED"]);
+export const EndPollStatus: Schema.Literals<readonly ["TERMINATED", "ARCHIVED"]> = Schema.Literals(["TERMINATED", "ARCHIVED"]);
 export type EndPollStatus = Schema.Schema.Type<typeof EndPollStatus>;
 
-export const EndPollInput = Schema.Struct({
+export const EndPollInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly id: Schema.String; readonly status: Schema.Literals<readonly ["TERMINATED", "ARCHIVED"]>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.String,
   status: EndPollStatus,
 });
 export type EndPollInput = Schema.Schema.Type<typeof EndPollInput>;
 
-export const PredictionOutcomeColor = Schema.Literals(["BLUE", "PINK"]);
+export const PredictionOutcomeColor: Schema.Literals<readonly ["BLUE", "PINK"]> = Schema.Literals(["BLUE", "PINK"]);
 export type PredictionOutcomeColor = Schema.Schema.Type<typeof PredictionOutcomeColor>;
 
-export const PredictionTopPredictor = Schema.Struct({
+export const PredictionTopPredictor: Schema.Struct<{ readonly user_id: Schema.String; readonly user_name: Schema.String; readonly user_login: Schema.String; readonly channel_points_used: Schema.Int; readonly channel_points_won: Schema.Int; }> = Schema.Struct({
   user_id: Schema.String,
   user_name: Schema.String,
   user_login: Schema.String,
@@ -435,7 +444,7 @@ export const PredictionTopPredictor = Schema.Struct({
 });
 export type PredictionTopPredictor = Schema.Schema.Type<typeof PredictionTopPredictor>;
 
-export const PredictionOutcome = Schema.Struct({
+export const PredictionOutcome: Schema.Struct<{ readonly id: Schema.String; readonly title: Schema.String; readonly users: Schema.Int; readonly channel_points: Schema.Int; readonly top_predictors: Schema.optional<Schema.NullOr<Schema.$Array<Schema.Struct<{ readonly user_id: Schema.String; readonly user_name: Schema.String; readonly user_login: Schema.String; readonly channel_points_used: Schema.Int; readonly channel_points_won: Schema.Int; }>>>>; readonly color: Schema.Literals<readonly ["BLUE", "PINK"]>; }> = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   users: Schema.Int,
@@ -446,10 +455,10 @@ export const PredictionOutcome = Schema.Struct({
 });
 export type PredictionOutcome = Schema.Schema.Type<typeof PredictionOutcome>;
 
-export const PredictionStatus = Schema.Literals(["ACTIVE", "CANCELED", "LOCKED", "RESOLVED"]);
+export const PredictionStatus: Schema.Literals<readonly ["ACTIVE", "CANCELED", "LOCKED", "RESOLVED"]> = Schema.Literals(["ACTIVE", "CANCELED", "LOCKED", "RESOLVED"]);
 export type PredictionStatus = Schema.Schema.Type<typeof PredictionStatus>;
 
-export const Prediction = Schema.Struct({
+export const Prediction: Schema.Struct<{ readonly id: Schema.String; readonly broadcaster_id: Schema.String; readonly broadcaster_name: Schema.String; readonly broadcaster_login: Schema.String; readonly title: Schema.String; readonly winning_outcome_id: Schema.optional<Schema.NullOr<Schema.String>>; readonly outcomes: Schema.$Array<Schema.Struct<{ readonly id: Schema.String; readonly title: Schema.String; readonly users: Schema.Int; readonly channel_points: Schema.Int; readonly top_predictors: Schema.optional<Schema.NullOr<Schema.$Array<Schema.Struct<{ readonly user_id: Schema.String; readonly user_name: Schema.String; readonly user_login: Schema.String; readonly channel_points_used: Schema.Int; readonly channel_points_won: Schema.Int; }>>>>; readonly color: Schema.Literals<readonly ["BLUE", "PINK"]>; }>>; readonly prediction_window: Schema.Int; readonly status: Schema.Literals<readonly ["ACTIVE", "CANCELED", "LOCKED", "RESOLVED"]>; readonly created_at: Schema.DateFromString; readonly ended_at: Schema.optional<Schema.NullOr<Schema.DateFromString>>; readonly locked_at: Schema.optional<Schema.NullOr<Schema.DateFromString>>; }> = Schema.Struct({
   id: Schema.String,
   broadcaster_id: Schema.String,
   broadcaster_name: Schema.String,
@@ -465,10 +474,10 @@ export const Prediction = Schema.Struct({
 });
 export type Prediction = Schema.Schema.Type<typeof Prediction>;
 
-export const PredictionOutcomeInput = Schema.Struct({ title: Schema.String });
+export const PredictionOutcomeInput: Schema.Struct<{ readonly title: Schema.String; }> = Schema.Struct({ title: Schema.String });
 export type PredictionOutcomeInput = Schema.Schema.Type<typeof PredictionOutcomeInput>;
 
-export const CreatePredictionInput = Schema.Struct({
+export const CreatePredictionInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly title: Schema.String; readonly outcomes: Schema.$Array<Schema.Struct<{ readonly title: Schema.String; }>>; readonly prediction_window: Schema.Int; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   title: Schema.String,
   outcomes: Schema.Array(PredictionOutcomeInput),
@@ -476,7 +485,7 @@ export const CreatePredictionInput = Schema.Struct({
 });
 export type CreatePredictionInput = Schema.Schema.Type<typeof CreatePredictionInput>;
 
-export const GetPredictionsInput = Schema.Struct({
+export const GetPredictionsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly id: Schema.optional<Schema.String>; readonly first: Schema.optional<Schema.Int>; readonly after: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.optional(Schema.String),
   first: Schema.optional(Schema.Int),
@@ -484,10 +493,10 @@ export const GetPredictionsInput = Schema.Struct({
 });
 export type GetPredictionsInput = Schema.Schema.Type<typeof GetPredictionsInput>;
 
-export const EndPredictionStatus = Schema.Literals(["RESOLVED", "CANCELED"]);
+export const EndPredictionStatus: Schema.Literals<readonly ["RESOLVED", "CANCELED"]> = Schema.Literals(["RESOLVED", "CANCELED"]);
 export type EndPredictionStatus = Schema.Schema.Type<typeof EndPredictionStatus>;
 
-export const EndPredictionInput = Schema.Struct({
+export const EndPredictionInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly id: Schema.String; readonly status: Schema.Literals<readonly ["RESOLVED", "CANCELED"]>; readonly winning_outcome_id: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   id: Schema.String,
   status: EndPredictionStatus,
@@ -495,7 +504,7 @@ export const EndPredictionInput = Schema.Struct({
 });
 export type EndPredictionInput = Schema.Schema.Type<typeof EndPredictionInput>;
 
-export const Subscription = Schema.Struct({
+export const Subscription: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly broadcaster_login: Schema.String; readonly broadcaster_name: Schema.String; readonly gifter_id: Schema.optional<Schema.String>; readonly gifter_login: Schema.optional<Schema.String>; readonly gifter_name: Schema.optional<Schema.String>; readonly is_gift: Schema.Boolean; readonly plan_name: Schema.String; readonly tier: Schema.Literals<readonly ["1000", "2000", "3000"]>; readonly user_id: Schema.String; readonly user_name: Schema.String; readonly user_login: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   broadcaster_login: Schema.String,
   broadcaster_name: Schema.String,
@@ -511,7 +520,7 @@ export const Subscription = Schema.Struct({
 });
 export type Subscription = Schema.Schema.Type<typeof Subscription>;
 
-export const GetBroadcasterSubscriptionsInput = Schema.Struct({
+export const GetBroadcasterSubscriptionsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly user_id: Schema.optional<Schema.String>; readonly first: Schema.optional<Schema.Int>; readonly after: Schema.optional<Schema.String>; readonly before: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   user_id: Schema.optional(Schema.String),
   first: Schema.optional(Schema.Int),
@@ -522,13 +531,13 @@ export type GetBroadcasterSubscriptionsInput = Schema.Schema.Type<
   typeof GetBroadcasterSubscriptionsInput
 >;
 
-export const CheckUserSubscriptionInput = Schema.Struct({
+export const CheckUserSubscriptionInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly user_id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   user_id: Schema.String,
 });
 export type CheckUserSubscriptionInput = Schema.Schema.Type<typeof CheckUserSubscriptionInput>;
 
-export const Stream = Schema.Struct({
+export const Stream: Schema.Struct<{ readonly id: Schema.String; readonly user_id: Schema.String; readonly user_login: Schema.String; readonly user_name: Schema.String; readonly game_id: Schema.String; readonly game_name: Schema.String; readonly type: Schema.Literal<"live">; readonly title: Schema.String; readonly tags: Schema.optional<Schema.NullOr<Schema.$Array<Schema.String>>>; readonly viewer_count: Schema.Int; readonly started_at: Schema.DateFromString; readonly language: Schema.String; readonly thumbnail_url: Schema.String; readonly tag_ids: Schema.optional<Schema.$Array<Schema.String>>; readonly is_mature: Schema.Boolean; }> = Schema.Struct({
   id: Schema.String,
   user_id: Schema.String,
   user_login: Schema.String,
@@ -547,7 +556,7 @@ export const Stream = Schema.Struct({
 });
 export type Stream = Schema.Schema.Type<typeof Stream>;
 
-export const GetStreamsInput = Schema.Struct({
+export const GetStreamsInput: Schema.Struct<{ readonly user_id: Schema.optional<Schema.String>; readonly user_login: Schema.optional<Schema.String>; readonly game_id: Schema.optional<Schema.String>; readonly type: Schema.optional<Schema.Literal<"live">>; readonly first: Schema.optional<Schema.Int>; readonly before: Schema.optional<Schema.String>; readonly after: Schema.optional<Schema.String>; }> = Schema.Struct({
   user_id: Schema.optional(Schema.String),
   user_login: Schema.optional(Schema.String),
   game_id: Schema.optional(Schema.String),
@@ -558,14 +567,14 @@ export const GetStreamsInput = Schema.Struct({
 });
 export type GetStreamsInput = Schema.Schema.Type<typeof GetStreamsInput>;
 
-export const Chatter = Schema.Struct({
+export const Chatter: Schema.Struct<{ readonly user_id: Schema.String; readonly user_login: Schema.String; readonly user_name: Schema.String; }> = Schema.Struct({
   user_id: Schema.String,
   user_login: Schema.String,
   user_name: Schema.String,
 });
 export type Chatter = Schema.Schema.Type<typeof Chatter>;
 
-export const GetChattersInput = Schema.Struct({
+export const GetChattersInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.String; readonly first: Schema.optional<Schema.Int>; readonly after: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.String,
   first: Schema.optional(Schema.Int),
@@ -573,7 +582,7 @@ export const GetChattersInput = Schema.Struct({
 });
 export type GetChattersInput = Schema.Schema.Type<typeof GetChattersInput>;
 
-export const ChatSettings = Schema.Struct({
+export const ChatSettings: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly emote_mode: Schema.Boolean; readonly follower_mode: Schema.Boolean; readonly follower_mode_duration: Schema.optional<Schema.NullOr<Schema.Int>>; readonly moderator_id: Schema.optional<Schema.String>; readonly non_moderator_chat_delay: Schema.optional<Schema.Boolean>; readonly non_moderator_chat_delay_duration: Schema.optional<Schema.NullOr<Schema.Int>>; readonly slow_mode: Schema.Boolean; readonly slow_mode_wait_time: Schema.optional<Schema.NullOr<Schema.Int>>; readonly subscriber_mode: Schema.Boolean; readonly unique_chat_mode: Schema.Boolean; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   emote_mode: Schema.Boolean,
   follower_mode: Schema.Boolean,
@@ -588,13 +597,13 @@ export const ChatSettings = Schema.Struct({
 });
 export type ChatSettings = Schema.Schema.Type<typeof ChatSettings>;
 
-export const GetChatSettingsInput = Schema.Struct({
+export const GetChatSettingsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.optional(Schema.String),
 });
 export type GetChatSettingsInput = Schema.Schema.Type<typeof GetChatSettingsInput>;
 
-export const UpdateChatSettingsInput = Schema.Struct({
+export const UpdateChatSettingsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.String; readonly emote_mode: Schema.optional<Schema.Boolean>; readonly follower_mode: Schema.optional<Schema.Boolean>; readonly follower_mode_duration: Schema.optional<Schema.Int>; readonly non_moderator_chat_delay: Schema.optional<Schema.Boolean>; readonly non_moderator_chat_delay_duration: Schema.optional<Schema.Int>; readonly slow_mode: Schema.optional<Schema.Boolean>; readonly slow_mode_wait_time: Schema.optional<Schema.Int>; readonly subscriber_mode: Schema.optional<Schema.Boolean>; readonly unique_chat_mode: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.String,
   emote_mode: Schema.optional(Schema.Boolean),
@@ -609,10 +618,10 @@ export const UpdateChatSettingsInput = Schema.Struct({
 });
 export type UpdateChatSettingsInput = Schema.Schema.Type<typeof UpdateChatSettingsInput>;
 
-export const AnnouncementColor = Schema.Literals(["blue", "green", "orange", "purple", "primary"]);
+export const AnnouncementColor: Schema.Literals<readonly ["blue", "green", "orange", "purple", "primary"]> = Schema.Literals(["blue", "green", "orange", "purple", "primary"]);
 export type AnnouncementColor = Schema.Schema.Type<typeof AnnouncementColor>;
 
-export const SendAnnouncementInput = Schema.Struct({
+export const SendAnnouncementInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.String; readonly message: Schema.String; readonly color: Schema.optional<Schema.Literals<readonly ["blue", "green", "orange", "purple", "primary"]>>; readonly for_source_only: Schema.optional<Schema.Boolean>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.String,
   message: Schema.String,
@@ -621,7 +630,7 @@ export const SendAnnouncementInput = Schema.Struct({
 });
 export type SendAnnouncementInput = Schema.Schema.Type<typeof SendAnnouncementInput>;
 
-export const BanUserInput = Schema.Struct({
+export const BanUserInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.String; readonly user_id: Schema.String; readonly duration: Schema.optional<Schema.Int>; readonly reason: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.String,
   user_id: Schema.String,
@@ -630,14 +639,14 @@ export const BanUserInput = Schema.Struct({
 });
 export type BanUserInput = Schema.Schema.Type<typeof BanUserInput>;
 
-export const UnbanUserInput = Schema.Struct({
+export const UnbanUserInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.String; readonly user_id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.String,
   user_id: Schema.String,
 });
 export type UnbanUserInput = Schema.Schema.Type<typeof UnbanUserInput>;
 
-export const Ban = Schema.Struct({
+export const Ban: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly moderator_id: Schema.String; readonly user_id: Schema.String; readonly created_at: Schema.DateFromString; readonly end_time: Schema.optional<Schema.NullOr<Schema.DateFromString>>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   moderator_id: Schema.String,
   user_id: Schema.String,
@@ -646,14 +655,14 @@ export const Ban = Schema.Struct({
 });
 export type Ban = Schema.Schema.Type<typeof Ban>;
 
-export const ChannelVip = Schema.Struct({
+export const ChannelVip: Schema.Struct<{ readonly user_id: Schema.String; readonly user_name: Schema.String; readonly user_login: Schema.String; }> = Schema.Struct({
   user_id: Schema.String,
   user_name: Schema.String,
   user_login: Schema.String,
 });
 export type ChannelVip = Schema.Schema.Type<typeof ChannelVip>;
 
-export const GetChannelVipsInput = Schema.Struct({
+export const GetChannelVipsInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly user_id: Schema.optional<Schema.String>; readonly first: Schema.optional<Schema.Int>; readonly after: Schema.optional<Schema.String>; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   user_id: Schema.optional(Schema.String),
   first: Schema.optional(Schema.Int),
@@ -661,19 +670,19 @@ export const GetChannelVipsInput = Schema.Struct({
 });
 export type GetChannelVipsInput = Schema.Schema.Type<typeof GetChannelVipsInput>;
 
-export const AddChannelVipInput = Schema.Struct({
+export const AddChannelVipInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly user_id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   user_id: Schema.String,
 });
 export type AddChannelVipInput = Schema.Schema.Type<typeof AddChannelVipInput>;
 
-export const RemoveChannelVipInput = Schema.Struct({
+export const RemoveChannelVipInput: Schema.Struct<{ readonly broadcaster_id: Schema.String; readonly user_id: Schema.String; }> = Schema.Struct({
   broadcaster_id: Schema.String,
   user_id: Schema.String,
 });
 export type RemoveChannelVipInput = Schema.Schema.Type<typeof RemoveChannelVipInput>;
 
-export const requests = {
+export const requests: { readonly getUsers: HelixRequest<{ readonly id?: string | undefined; readonly login?: string | undefined; }, { readonly data: readonly { readonly created_at: Date; readonly id: string; readonly type: string; readonly login: string; readonly display_name: string; readonly broadcaster_type: string; readonly description: string; readonly profile_image_url: string; readonly offline_image_url: string; readonly view_count: number; readonly email?: string | null | undefined; }[]; }>; readonly getChannelInformation: HelixRequest<{ readonly broadcaster_id: string; }, { readonly data: readonly { readonly title: string; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly broadcaster_language: string; readonly game_id: string; readonly game_name: string; readonly content_classification_labels?: readonly { readonly id: string; readonly is_enabled: boolean; }[] | undefined; readonly delay?: number | undefined; readonly tags?: readonly string[] | undefined; readonly is_branded_content?: boolean | undefined; }[]; }>; readonly modifyChannelInformation: HelixRequest<{ readonly broadcaster_id: string; readonly title?: string | undefined; readonly content_classification_labels?: readonly { readonly id: string; readonly is_enabled: boolean; }[] | undefined; readonly tags?: readonly string[] | undefined; readonly is_branded_content?: boolean | undefined; readonly broadcaster_language?: string | undefined; readonly game_id?: string | undefined; }, void>; readonly createCustomReward: HelixRequest<{ readonly cost: number; readonly title: string; readonly broadcaster_id: string; readonly prompt?: string | undefined; readonly is_enabled?: boolean | undefined; readonly is_user_input_required?: boolean | undefined; readonly should_redemptions_skip_request_queue?: boolean | undefined; readonly max_per_stream?: number | undefined; readonly max_per_user_per_stream?: number | undefined; readonly background_color?: string | undefined; readonly global_cooldown_seconds?: number | undefined; readonly is_max_per_stream_enabled?: boolean | undefined; readonly is_max_per_user_per_stream_enabled?: boolean | undefined; readonly is_global_cooldown_enabled?: boolean | undefined; }, { readonly data: readonly { readonly cost: number; readonly id: string; readonly title: string; readonly prompt: string; readonly is_enabled: boolean; readonly is_paused: boolean; readonly is_in_stock: boolean; readonly is_user_input_required: boolean; readonly should_redemptions_skip_request_queue: boolean; readonly background_color: string; readonly image?: string | null | undefined; readonly default_image?: { readonly url_1x: string; readonly url_2x: string; readonly url_4x: string; } | undefined; readonly cooldown_expires_at?: string | null | undefined; readonly redemptions_redeemed_current_stream?: number | null | undefined; readonly broadcaster_id?: string | undefined; readonly broadcaster_login?: string | undefined; readonly broadcaster_name?: string | undefined; readonly max_per_stream_setting?: { readonly is_enabled: boolean; readonly max_per_stream: number; } | undefined; readonly max_per_user_per_stream_setting?: { readonly is_enabled: boolean; readonly max_per_user_per_stream: number; } | undefined; readonly global_cooldown_setting?: { readonly is_enabled: boolean; readonly global_cooldown_seconds: number; } | undefined; }[]; }>; readonly updateCustomReward: HelixRequest<{ readonly id: string; readonly broadcaster_id: string; readonly cost?: number | undefined; readonly title?: string | undefined; readonly prompt?: string | undefined; readonly is_enabled?: boolean | undefined; readonly is_user_input_required?: boolean | undefined; readonly should_redemptions_skip_request_queue?: boolean | undefined; readonly max_per_stream?: number | undefined; readonly max_per_user_per_stream?: number | undefined; readonly background_color?: string | undefined; readonly global_cooldown_seconds?: number | undefined; readonly is_max_per_stream_enabled?: boolean | undefined; readonly is_max_per_user_per_stream_enabled?: boolean | undefined; readonly is_global_cooldown_enabled?: boolean | undefined; }, { readonly data: readonly { readonly cost: number; readonly id: string; readonly title: string; readonly prompt: string; readonly is_enabled: boolean; readonly is_paused: boolean; readonly is_in_stock: boolean; readonly is_user_input_required: boolean; readonly should_redemptions_skip_request_queue: boolean; readonly background_color: string; readonly image?: string | null | undefined; readonly default_image?: { readonly url_1x: string; readonly url_2x: string; readonly url_4x: string; } | undefined; readonly cooldown_expires_at?: string | null | undefined; readonly redemptions_redeemed_current_stream?: number | null | undefined; readonly broadcaster_id?: string | undefined; readonly broadcaster_login?: string | undefined; readonly broadcaster_name?: string | undefined; readonly max_per_stream_setting?: { readonly is_enabled: boolean; readonly max_per_stream: number; } | undefined; readonly max_per_user_per_stream_setting?: { readonly is_enabled: boolean; readonly max_per_user_per_stream: number; } | undefined; readonly global_cooldown_setting?: { readonly is_enabled: boolean; readonly global_cooldown_seconds: number; } | undefined; }[]; }>; readonly deleteCustomReward: HelixRequest<{ readonly broadcaster_id: string; readonly id: string; }, void>; readonly getCustomRewards: HelixRequest<{ readonly broadcaster_id: string; readonly id?: string | undefined; readonly only_manageable_rewards?: boolean | undefined; }, { readonly data: readonly { readonly cost: number; readonly id: string; readonly title: string; readonly prompt: string; readonly is_enabled: boolean; readonly is_paused: boolean; readonly is_in_stock: boolean; readonly is_user_input_required: boolean; readonly should_redemptions_skip_request_queue: boolean; readonly background_color: string; readonly image?: string | null | undefined; readonly default_image?: { readonly url_1x: string; readonly url_2x: string; readonly url_4x: string; } | undefined; readonly cooldown_expires_at?: string | null | undefined; readonly redemptions_redeemed_current_stream?: number | null | undefined; readonly broadcaster_id?: string | undefined; readonly broadcaster_login?: string | undefined; readonly broadcaster_name?: string | undefined; readonly max_per_stream_setting?: { readonly is_enabled: boolean; readonly max_per_stream: number; } | undefined; readonly max_per_user_per_stream_setting?: { readonly is_enabled: boolean; readonly max_per_user_per_stream: number; } | undefined; readonly global_cooldown_setting?: { readonly is_enabled: boolean; readonly global_cooldown_seconds: number; } | undefined; }[]; }>; readonly updateRedemptionStatus: HelixRequest<{ readonly broadcaster_id: string; readonly reward_id: string; readonly id: string; readonly status: "FULFILLED" | "CANCELED"; }, { readonly data: readonly { readonly id: string; readonly status: "UNFULFILLED" | "FULFILLED" | "CANCELED"; readonly user_input: string; readonly reward: { readonly id: string; readonly title: string; readonly prompt: string; readonly cost: number; }; readonly redeemed_at: Date; readonly user_id: string; readonly user_login: string; readonly user_name: string; readonly broadcaster_id?: string | undefined; readonly broadcaster_login?: string | undefined; readonly broadcaster_name?: string | undefined; }[]; }>; readonly sendChatMessage: HelixRequest<{ readonly message: string; readonly broadcaster_id: string; readonly sender_id: string; readonly reply_parent_message_id?: string | undefined; readonly for_source_only?: boolean | undefined; }, { readonly data: readonly { readonly message_id: string; readonly is_sent: boolean; readonly drop_reason?: { readonly code: string; readonly message: string; } | null | undefined; }[]; }>; readonly createClip: HelixRequest<{ readonly broadcaster_id: string; readonly has_delay?: boolean | undefined; }, { readonly data: readonly { readonly id: string; readonly edit_url: string; }[]; }>; readonly startCommercial: HelixRequest<{ readonly broadcaster_id: string; readonly length: number; }, { readonly data: readonly { readonly length: number; readonly message: string; readonly retry_after: number; }[]; }>; readonly createEventSubSubscription: HelixRequest<{ readonly type: string; readonly version: string; readonly condition: { readonly [x: string]: string; }; readonly transport: { readonly method: "webhook"; readonly callback: string; readonly secret: string; } | { readonly method: "websocket"; readonly session_id: string; } | { readonly method: "conduit"; readonly conduit_id: string; }; }, { readonly data: readonly { readonly condition: { readonly [x: string]: string; }; readonly created_at: Date; readonly id: string; readonly status: string; readonly type: string; readonly version: string; readonly transport?: { readonly method: "webhook"; readonly callback: string; } | { readonly method: "websocket"; readonly session_id: string; } | { readonly method: "conduit"; readonly conduit_id: string; } | undefined; readonly cost?: number | undefined; }[]; readonly total?: number | undefined; readonly total_cost?: number | undefined; readonly max_total_cost?: number | undefined; readonly pagination?: { readonly cursor?: string | undefined; } | undefined; }>; readonly getEventSubSubscriptions: HelixRequest<{ readonly status?: string | undefined; readonly type?: string | undefined; readonly user_id?: string | undefined; readonly subscription_id?: string | undefined; readonly after?: string | undefined; readonly first?: number | undefined; }, { readonly data: readonly { readonly condition: { readonly [x: string]: string; }; readonly created_at: Date; readonly id: string; readonly status: string; readonly type: string; readonly version: string; readonly transport?: { readonly method: "webhook"; readonly callback: string; } | { readonly method: "websocket"; readonly session_id: string; } | { readonly method: "conduit"; readonly conduit_id: string; } | undefined; readonly cost?: number | undefined; }[]; readonly total?: number | undefined; readonly total_cost?: number | undefined; readonly max_total_cost?: number | undefined; readonly pagination?: { readonly cursor?: string | undefined; } | undefined; }>; readonly deleteEventSubSubscription: HelixRequest<{ readonly id: string; }, void>; readonly createPoll: HelixRequest<{ readonly title: string; readonly choices: readonly { readonly title: string; }[]; readonly broadcaster_id: string; readonly duration: number; readonly channel_points_voting_enabled?: boolean | undefined; readonly channel_points_per_vote?: number | undefined; }, { readonly data: readonly { readonly id: string; readonly status: "ACTIVE" | "COMPLETED" | "TERMINATED" | "ARCHIVED" | "MODERATED" | "INVALID"; readonly title: string; readonly started_at: Date; readonly choices: readonly { readonly id: string; readonly title: string; readonly votes: number; readonly channel_points_votes: number; }[]; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly channel_points_voting_enabled: boolean; readonly channel_points_per_vote: number; readonly duration: number; readonly ended_at?: Date | null | undefined; }[]; }>; readonly getPolls: HelixRequest<{ readonly broadcaster_id: string; readonly id?: string | undefined; readonly after?: string | undefined; readonly first?: number | undefined; }, { readonly data: readonly { readonly id: string; readonly status: "ACTIVE" | "COMPLETED" | "TERMINATED" | "ARCHIVED" | "MODERATED" | "INVALID"; readonly title: string; readonly started_at: Date; readonly choices: readonly { readonly id: string; readonly title: string; readonly votes: number; readonly channel_points_votes: number; }[]; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly channel_points_voting_enabled: boolean; readonly channel_points_per_vote: number; readonly duration: number; readonly ended_at?: Date | null | undefined; }[]; readonly pagination?: Pagination | undefined; readonly total?: number | undefined; readonly points?: number | undefined; }>; readonly endPoll: HelixRequest<{ readonly broadcaster_id: string; readonly id: string; readonly status: "TERMINATED" | "ARCHIVED"; }, { readonly data: readonly { readonly id: string; readonly status: "ACTIVE" | "COMPLETED" | "TERMINATED" | "ARCHIVED" | "MODERATED" | "INVALID"; readonly title: string; readonly started_at: Date; readonly choices: readonly { readonly id: string; readonly title: string; readonly votes: number; readonly channel_points_votes: number; }[]; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly channel_points_voting_enabled: boolean; readonly channel_points_per_vote: number; readonly duration: number; readonly ended_at?: Date | null | undefined; }[]; }>; readonly createPrediction: HelixRequest<{ readonly broadcaster_id: string; readonly title: string; readonly outcomes: readonly { readonly title: string; }[]; readonly prediction_window: number; }, { readonly data: readonly { readonly created_at: Date; readonly id: string; readonly status: "CANCELED" | "ACTIVE" | "LOCKED" | "RESOLVED"; readonly title: string; readonly outcomes: readonly { readonly id: string; readonly title: string; readonly color: "BLUE" | "PINK"; readonly users: number; readonly channel_points: number; readonly top_predictors?: readonly { readonly user_id: string; readonly user_name: string; readonly user_login: string; readonly channel_points_used: number; readonly channel_points_won: number; }[] | null | undefined; }[]; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly prediction_window: number; readonly ended_at?: Date | null | undefined; readonly winning_outcome_id?: string | null | undefined; readonly locked_at?: Date | null | undefined; }[]; }>; readonly getPredictions: HelixRequest<{ readonly broadcaster_id: string; readonly id?: string | undefined; readonly after?: string | undefined; readonly first?: number | undefined; }, { readonly data: readonly { readonly created_at: Date; readonly id: string; readonly status: "CANCELED" | "ACTIVE" | "LOCKED" | "RESOLVED"; readonly title: string; readonly outcomes: readonly { readonly id: string; readonly title: string; readonly color: "BLUE" | "PINK"; readonly users: number; readonly channel_points: number; readonly top_predictors?: readonly { readonly user_id: string; readonly user_name: string; readonly user_login: string; readonly channel_points_used: number; readonly channel_points_won: number; }[] | null | undefined; }[]; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly prediction_window: number; readonly ended_at?: Date | null | undefined; readonly winning_outcome_id?: string | null | undefined; readonly locked_at?: Date | null | undefined; }[]; readonly pagination?: Pagination | undefined; readonly total?: number | undefined; readonly points?: number | undefined; }>; readonly endPrediction: HelixRequest<{ readonly id: string; readonly status: "CANCELED" | "RESOLVED"; readonly broadcaster_id: string; readonly winning_outcome_id?: string | undefined; }, { readonly data: readonly { readonly created_at: Date; readonly id: string; readonly status: "CANCELED" | "ACTIVE" | "LOCKED" | "RESOLVED"; readonly title: string; readonly outcomes: readonly { readonly id: string; readonly title: string; readonly color: "BLUE" | "PINK"; readonly users: number; readonly channel_points: number; readonly top_predictors?: readonly { readonly user_id: string; readonly user_name: string; readonly user_login: string; readonly channel_points_used: number; readonly channel_points_won: number; }[] | null | undefined; }[]; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly prediction_window: number; readonly ended_at?: Date | null | undefined; readonly winning_outcome_id?: string | null | undefined; readonly locked_at?: Date | null | undefined; }[]; }>; readonly getBroadcasterSubscriptions: HelixRequest<{ readonly broadcaster_id: string; readonly user_id?: string | undefined; readonly after?: string | undefined; readonly first?: number | undefined; readonly before?: string | undefined; }, { readonly data: readonly { readonly user_id: string; readonly user_login: string; readonly user_name: string; readonly tier: "1000" | "2000" | "3000"; readonly is_gift: boolean; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly plan_name: string; readonly gifter_id?: string | undefined; readonly gifter_login?: string | undefined; readonly gifter_name?: string | undefined; }[]; readonly pagination?: Pagination | undefined; readonly total?: number | undefined; readonly points?: number | undefined; }>; readonly checkUserSubscription: HelixRequest<{ readonly broadcaster_id: string; readonly user_id: string; }, { readonly data: readonly { readonly user_id: string; readonly user_login: string; readonly user_name: string; readonly tier: "1000" | "2000" | "3000"; readonly is_gift: boolean; readonly broadcaster_id: string; readonly broadcaster_login: string; readonly broadcaster_name: string; readonly plan_name: string; readonly gifter_id?: string | undefined; readonly gifter_login?: string | undefined; readonly gifter_name?: string | undefined; }[]; }>; readonly getStreams: HelixRequest<{ readonly type?: "live" | undefined; readonly user_id?: string | undefined; readonly user_login?: string | undefined; readonly game_id?: string | undefined; readonly after?: string | undefined; readonly first?: number | undefined; readonly before?: string | undefined; }, { readonly data: readonly { readonly id: string; readonly type: "live"; readonly title: string; readonly user_id: string; readonly user_login: string; readonly user_name: string; readonly started_at: Date; readonly language: string; readonly game_id: string; readonly game_name: string; readonly viewer_count: number; readonly thumbnail_url: string; readonly is_mature: boolean; readonly tags?: readonly string[] | null | undefined; readonly tag_ids?: readonly string[] | undefined; }[]; readonly pagination?: Pagination | undefined; readonly total?: number | undefined; readonly points?: number | undefined; }>; readonly getChatters: HelixRequest<{ readonly broadcaster_id: string; readonly moderator_id: string; readonly after?: string | undefined; readonly first?: number | undefined; }, { readonly data: readonly { readonly user_id: string; readonly user_login: string; readonly user_name: string; }[]; readonly pagination?: Pagination | undefined; readonly total?: number | undefined; readonly points?: number | undefined; }>; readonly getChatSettings: HelixRequest<{ readonly broadcaster_id: string; readonly moderator_id?: string | undefined; }, { readonly data: readonly { readonly broadcaster_id: string; readonly emote_mode: boolean; readonly follower_mode: boolean; readonly slow_mode: boolean; readonly subscriber_mode: boolean; readonly unique_chat_mode: boolean; readonly moderator_id?: string | undefined; readonly follower_mode_duration?: number | null | undefined; readonly non_moderator_chat_delay?: boolean | undefined; readonly non_moderator_chat_delay_duration?: number | null | undefined; readonly slow_mode_wait_time?: number | null | undefined; }[]; }>; readonly updateChatSettings: HelixRequest<{ readonly broadcaster_id: string; readonly moderator_id: string; readonly follower_mode_duration?: number | undefined; readonly non_moderator_chat_delay?: boolean | undefined; readonly non_moderator_chat_delay_duration?: number | undefined; readonly slow_mode_wait_time?: number | undefined; readonly emote_mode?: boolean | undefined; readonly follower_mode?: boolean | undefined; readonly slow_mode?: boolean | undefined; readonly subscriber_mode?: boolean | undefined; readonly unique_chat_mode?: boolean | undefined; }, { readonly data: readonly { readonly broadcaster_id: string; readonly emote_mode: boolean; readonly follower_mode: boolean; readonly slow_mode: boolean; readonly subscriber_mode: boolean; readonly unique_chat_mode: boolean; readonly moderator_id?: string | undefined; readonly follower_mode_duration?: number | null | undefined; readonly non_moderator_chat_delay?: boolean | undefined; readonly non_moderator_chat_delay_duration?: number | null | undefined; readonly slow_mode_wait_time?: number | null | undefined; }[]; }>; readonly sendAnnouncement: HelixRequest<{ readonly message: string; readonly broadcaster_id: string; readonly moderator_id: string; readonly color?: "blue" | "green" | "orange" | "purple" | "primary" | undefined; readonly for_source_only?: boolean | undefined; }, void>; readonly banUser: HelixRequest<{ readonly user_id: string; readonly broadcaster_id: string; readonly moderator_id: string; readonly reason?: string | undefined; readonly duration?: number | undefined; }, { readonly data: readonly { readonly created_at: Date; readonly user_id: string; readonly broadcaster_id: string; readonly moderator_id: string; readonly end_time?: Date | null | undefined; }[]; }>; readonly unbanUser: HelixRequest<{ readonly broadcaster_id: string; readonly moderator_id: string; readonly user_id: string; }, void>; readonly getChannelVips: HelixRequest<{ readonly broadcaster_id: string; readonly user_id?: string | undefined; readonly after?: string | undefined; readonly first?: number | undefined; }, { readonly data: readonly { readonly user_id: string; readonly user_name: string; readonly user_login: string; }[]; readonly pagination?: Pagination | undefined; readonly total?: number | undefined; readonly points?: number | undefined; }>; readonly addChannelVip: HelixRequest<{ readonly broadcaster_id: string; readonly user_id: string; }, void>; readonly removeChannelVip: HelixRequest<{ readonly broadcaster_id: string; readonly user_id: string; }, void>; } = {
   getUsers: defineRequest({
     name: "getUsers",
     method: "GET",

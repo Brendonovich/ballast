@@ -7,7 +7,7 @@
 Upgrade the CLI and run install in each project:
 
 ```sh
-ballast upgrade --version 0.5.0
+ballast upgrade --version 0.5.1
 ballast install
 ```
 
@@ -20,7 +20,7 @@ Ballast no longer includes a bundled SDK directory or resolves packages from the
 Add integrations with pnpm using JSR:
 
 ```sh
-pnpm add jsr:@ballast/lifx
+pnpm add jsr:@ballast/lifx@^0.5.0
 ```
 
 Scripts keep importing `effect`, `@ballast/core` and the integration packages by their normal names. Package discovery, resource loading and `ballast check` use the project's installed dependencies only.

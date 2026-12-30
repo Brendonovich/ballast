@@ -10,14 +10,14 @@ import {
   type NotificationFor,
 } from "./subscriptions.ts";
 
-export const EventSubTransport = Schema.Union([
+export const EventSubTransport: Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]> = Schema.Union([
   Schema.Struct({ method: Schema.Literal("webhook"), callback: Schema.String }),
   Schema.Struct({ method: Schema.Literal("websocket"), session_id: Schema.String }),
   Schema.Struct({ method: Schema.Literal("conduit"), conduit_id: Schema.String }),
 ]);
 export type EventSubTransport = Schema.Schema.Type<typeof EventSubTransport>;
 
-export const EventSubSubscription = Schema.Struct({
+export const EventSubSubscription: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly type: Schema.String; readonly version: Schema.String; readonly condition: Schema.$Record<Schema.String, Schema.String>; readonly created_at: Schema.optional<Schema.DateFromString>; readonly transport: Schema.optional<Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]>>; readonly cost: Schema.optional<Schema.Number>; }> = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   type: Schema.String,
@@ -30,7 +30,7 @@ export const EventSubSubscription = Schema.Struct({
 });
 export type EventSubSubscription = Schema.Schema.Type<typeof EventSubSubscription>;
 
-export const EventSubSession = Schema.Struct({
+export const EventSubSession: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly connected_at: Schema.DateFromString; readonly keepalive_timeout_seconds: Schema.optional<Schema.NullOr<Schema.Number>>; readonly reconnect_url: Schema.optional<Schema.NullOr<Schema.String>>; }> = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   connected_at: Schema.DateFromString,
@@ -39,7 +39,26 @@ export const EventSubSession = Schema.Struct({
 });
 export type EventSubSession = Schema.Schema.Type<typeof EventSubSession>;
 
-const metadata = <Type extends string>(type: Type) =>
+const metadata = <Type extends string>(
+  type: Type,
+): Schema.Codec<
+  {
+    readonly message_id: string;
+    readonly message_timestamp: Date;
+    readonly message_type: Type;
+    readonly subscription_type?: string | undefined;
+    readonly subscription_version?: string | undefined;
+  },
+  {
+    readonly message_id: string;
+    readonly message_timestamp: string;
+    readonly message_type: Type;
+    readonly subscription_type?: string | undefined;
+    readonly subscription_version?: string | undefined;
+  },
+  never,
+  never
+> =>
   Schema.Struct({
     message_id: Schema.String,
     message_timestamp: Schema.DateFromString,
@@ -48,7 +67,7 @@ const metadata = <Type extends string>(type: Type) =>
     subscription_version: Schema.optional(Schema.String),
   });
 
-export const EventSubWebSocketMessage = Schema.Union([
+export const EventSubWebSocketMessage: Schema.Union<readonly [Schema.Struct<{ readonly metadata: Schema.Codec<{ readonly message_id: string; readonly message_timestamp: Date; readonly message_type: "session_welcome"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, { readonly message_id: string; readonly message_timestamp: string; readonly message_type: "session_welcome"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, never, never>; readonly payload: Schema.Struct<{ readonly session: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly connected_at: Schema.DateFromString; readonly keepalive_timeout_seconds: Schema.optional<Schema.NullOr<Schema.Number>>; readonly reconnect_url: Schema.optional<Schema.NullOr<Schema.String>>; }>; }>; }>, Schema.Struct<{ readonly metadata: Schema.Codec<{ readonly message_id: string; readonly message_timestamp: Date; readonly message_type: "session_keepalive"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, { readonly message_id: string; readonly message_timestamp: string; readonly message_type: "session_keepalive"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, never, never>; readonly payload: Schema.Struct<{}>; }>, Schema.Struct<{ readonly metadata: Schema.Codec<{ readonly message_id: string; readonly message_timestamp: Date; readonly message_type: "notification"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, { readonly message_id: string; readonly message_timestamp: string; readonly message_type: "notification"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, never, never>; readonly payload: Schema.Struct<{ readonly subscription: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly type: Schema.String; readonly version: Schema.String; readonly condition: Schema.$Record<Schema.String, Schema.String>; readonly created_at: Schema.optional<Schema.DateFromString>; readonly transport: Schema.optional<Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]>>; readonly cost: Schema.optional<Schema.Number>; }>; readonly event: Schema.Unknown; }>; }>, Schema.Struct<{ readonly metadata: Schema.Codec<{ readonly message_id: string; readonly message_timestamp: Date; readonly message_type: "session_reconnect"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, { readonly message_id: string; readonly message_timestamp: string; readonly message_type: "session_reconnect"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, never, never>; readonly payload: Schema.Struct<{ readonly session: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly connected_at: Schema.DateFromString; readonly keepalive_timeout_seconds: Schema.optional<Schema.NullOr<Schema.Number>>; readonly reconnect_url: Schema.optional<Schema.NullOr<Schema.String>>; }>; }>; }>, Schema.Struct<{ readonly metadata: Schema.Codec<{ readonly message_id: string; readonly message_timestamp: Date; readonly message_type: "revocation"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, { readonly message_id: string; readonly message_timestamp: string; readonly message_type: "revocation"; readonly subscription_type?: string | undefined; readonly subscription_version?: string | undefined; }, never, never>; readonly payload: Schema.Struct<{ readonly subscription: Schema.Struct<{ readonly id: Schema.String; readonly status: Schema.String; readonly type: Schema.String; readonly version: Schema.String; readonly condition: Schema.$Record<Schema.String, Schema.String>; readonly created_at: Schema.optional<Schema.DateFromString>; readonly transport: Schema.optional<Schema.Union<readonly [Schema.Struct<{ readonly method: Schema.Literal<"webhook">; readonly callback: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"websocket">; readonly session_id: Schema.String; }>, Schema.Struct<{ readonly method: Schema.Literal<"conduit">; readonly conduit_id: Schema.String; }>]>>; readonly cost: Schema.optional<Schema.Number>; }>; }>; }>]> = Schema.Union([
   Schema.Struct({
     metadata: metadata("session_welcome"),
     payload: Schema.Struct({ session: EventSubSession }),
@@ -97,11 +116,15 @@ export const EventSubWebhookMessage = Schema.Union([
 ]);
 export type EventSubWebhookMessage = Schema.Schema.Type<typeof EventSubWebhookMessage>;
 
-export const decodeWebSocketMessage = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(EventSubWebSocketMessage),
-);
+export const decodeWebSocketMessage: (
+  input: unknown,
+) => Effect.Effect<EventSubWebSocketMessage, Schema.SchemaError> =
+  Schema.decodeUnknownEffect(Schema.fromJsonString(EventSubWebSocketMessage));
 
-export const parseWebSocketMessage = (raw: string) => decodeWebSocketMessage(raw);
+export const parseWebSocketMessage: (
+  raw: string,
+) => Effect.Effect<EventSubWebSocketMessage, Schema.SchemaError> = (raw) =>
+  decodeWebSocketMessage(raw);
 
 export const decodeWebhookMessage = Schema.decodeUnknownEffect(
   Schema.fromJsonString(EventSubWebhookMessage),

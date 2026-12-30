@@ -5,6 +5,7 @@ import {
   Runtime,
   ScriptHost,
   type PackageDescriptor,
+  type PackageInfo,
   type ResourceDefinition,
 } from "@ballast/core";
 import { Effect, Schema } from "effect";
@@ -12,7 +13,7 @@ import { Socket, SocketServer } from "effect/socket";
 
 export const webSocketServerKind = "websocket.server";
 
-export const WebSocketServerConfigSchema = Schema.Struct({
+export const WebSocketServerConfigSchema: Schema.Struct<{ readonly host: Schema.optional<Schema.String>; readonly port: Schema.Number; }> = Schema.Struct({
   host: Schema.optional(Schema.String),
   port: Schema.Number,
 });
@@ -74,4 +75,4 @@ export const ballastPackage: PackageDescriptor = {
   exports: ["WebSocketServer"],
 };
 
-export const websocketPackage = describePackage(ballastPackage);
+export const websocketPackage: PackageInfo = describePackage(ballastPackage);

@@ -1,10 +1,20 @@
+import type { YieldableError } from "effect/Cause";
 import * as Schema from "effect/Schema";
 
 /**
  * Twitch Helix failure. `status` and `code` are present when Twitch answered;
  * `transient` marks transport errors and retryable statuses.
  */
-export class HelixError extends Schema.TaggedError<HelixError>()("HelixError", {
+interface HelixErrorFields {
+  readonly reason: string;
+  readonly status?: number | undefined;
+  readonly code?: string | undefined;
+  readonly transient?: boolean | undefined;
+  readonly rateLimit?: number | undefined;
+  readonly rateLimitRemaining?: number | undefined;
+  readonly rateLimitReset?: number | undefined;
+}
+const HelixErrorBase: Schema.Class<HelixErrorFields, Schema.TaggedStruct<"HelixError", { readonly reason: Schema.String; readonly status: Schema.optional<Schema.Number>; readonly code: Schema.optional<Schema.String>; readonly transient: Schema.optional<Schema.Boolean>; readonly rateLimit: Schema.optional<Schema.Number>; readonly rateLimitRemaining: Schema.optional<Schema.Number>; readonly rateLimitReset: Schema.optional<Schema.Number>; }>, YieldableError> = Schema.TaggedError<HelixErrorFields>()("HelixError", {
   reason: Schema.String,
   status: Schema.optional(Schema.Number),
   code: Schema.optional(Schema.String),
@@ -12,8 +22,9 @@ export class HelixError extends Schema.TaggedError<HelixError>()("HelixError", {
   rateLimit: Schema.optional(Schema.Number),
   rateLimitRemaining: Schema.optional(Schema.Number),
   rateLimitReset: Schema.optional(Schema.Number),
-}) {
-  override get message() {
+});
+export class HelixError extends HelixErrorBase {
+  override get message(): string {
     return this.reason;
   }
 }

@@ -1,4 +1,4 @@
-import { describePackage, type PackageDescriptor } from "@ballast/core";
+import { describePackage, type PackageDescriptor, type PackageInfo } from "@ballast/core";
 
 import { subscriptions } from "./eventsub/subscriptions.ts";
 import { requests } from "./helix/requests.ts";
@@ -32,4 +32,4 @@ export const ballastPackage: PackageDescriptor = {
   ],
 };
 
-export const twitchPackage = describePackage(ballastPackage);
+export const twitchPackage: PackageInfo = describePackage(ballastPackage);

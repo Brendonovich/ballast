@@ -228,7 +228,7 @@ mkdirSync(path.dirname(rolldownOut), { recursive: true });
 cpSync(rolldownBinding, rolldownOut, { recursive: true, dereference: true });
 
 // Oxlint and its native binding for `ballast check`.
-const oxlintDir = path.join(repoRoot, "node_modules", "oxlint");
+const oxlintDir = findPnpmPackage("oxlint");
 const oxlintHost =
   process.platform === "darwin"
     ? `darwin-${process.arch}`
@@ -394,7 +394,7 @@ if (windows) {
       "New-Item -ItemType Directory -Force -Path $bin | Out-Null",
       '$launcher = Join-Path $bin "ballast.cmd"',
       '$script = @("@echo off", "rem Installed by Ballast CLI $version. Re-run install.cmd to update.", \'call "%~dp0..\\\' + $version + \'\\bin\\ballast.cmd" %*\')',
-      '[IO.File]::WriteAllText($launcher, ($script -join "\\r\\n") + "\\r\\n", [Text.Encoding]::ASCII)',
+      '[IO.File]::WriteAllLines($launcher, $script, [Text.Encoding]::ASCII)',
       '$userPath = [Environment]::GetEnvironmentVariable("Path", "User")',
       '$entries = @($userPath -split ";" | Where-Object { $_ -ne "" })',
       'if ($entries -notcontains $bin) { [Environment]::SetEnvironmentVariable("Path", (($entries + $bin) -join ";"), "User"); Write-Host "added $bin to the user PATH; open a new terminal to use it" }',

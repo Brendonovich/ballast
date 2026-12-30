@@ -34,6 +34,7 @@ import {
   type ExistingTwitchAuthorization,
 } from "./oauth/index.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
+import { cliVersion } from "./version.ts";
 import { discoverPackages } from "./packages.ts";
 import { baseProjectPackagesToAdd, ensureProjectSetup } from "./project-setup.ts";
 import { runTui } from "./tui.ts";
@@ -649,7 +650,7 @@ const installCommand = Command.make(
         const projectRoot = yield* findProjectDirectory(Option.getOrUndefined(directory));
         const pnpm = yield* resolvePnpm(path);
         const basePackages = yield* Effect.try({
-          try: () => baseProjectPackagesToAdd(projectRoot),
+          try: () => baseProjectPackagesToAdd(projectRoot, cliVersion),
           catch: (error) => (error instanceof Error ? error : new Error(String(error))),
         });
         const pnpmArgs = basePackages.length > 0 ? ["add", ...basePackages] : ["install"];
@@ -690,7 +691,7 @@ const cli = Command.make("ballast").pipe(
 );
 
 cli.pipe(
-  Command.run({ version: "0.5.0" }),
+  Command.run({ version: cliVersion }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 );

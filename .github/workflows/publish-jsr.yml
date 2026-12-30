@@ -100,5 +100,5 @@ jobs:
               continue
             fi
             echo "publishing $name@$version"
-            (cd "$dir" && deno publish --allow-slow-types --allow-dirty --token "$JSR_TOKEN")
+            (cd "$dir" && deno publish --allow-dirty --token "$JSR_TOKEN")
           done < package-order.txt

@@ -5,6 +5,7 @@ import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type { YieldableError } from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -22,11 +23,16 @@ import type { SubscriptionRequest } from "./subscriptions.ts";
 
 export const DEFAULT_EVENTSUB_WEBSOCKET_URL = "wss://eventsub.wss.twitch.tv/ws";
 
-export class EventSubSocketError extends Schema.TaggedError<EventSubSocketError>()(
+interface EventSubSocketErrorFields {
+  readonly reason: string;
+  readonly cause?: unknown;
+}
+const EventSubSocketErrorBase: Schema.Class<EventSubSocketErrorFields, Schema.TaggedStruct<"EventSubSocketError", { readonly reason: Schema.String; readonly cause: Schema.optional<Schema.Unknown>; }>, YieldableError> = Schema.TaggedError<EventSubSocketErrorFields>()(
   "EventSubSocketError",
   { reason: Schema.String, cause: Schema.optional(Schema.Unknown) },
-) {
-  override get message() {
+);
+export class EventSubSocketError extends EventSubSocketErrorBase {
+  override get message(): string {
     return this.reason;
   }
 }
@@ -71,9 +77,10 @@ export interface EventSubSocketService {
   ) => Effect.Effect<void, E | EventSubSocketError, R>;
 }
 
-export class EventSubSocket extends Context.Service<EventSubSocket, EventSubSocketService>()(
+const EventSubSocketBase: Context.ServiceClass<EventSubSocket, "Twitch/EventSubSocket", EventSubSocketService> = Context.Service<EventSubSocket, EventSubSocketService>()(
   "Twitch/EventSubSocket",
-) {}
+);
+export class EventSubSocket extends EventSubSocketBase {}
 
 const durationMillis = (input: Duration.Input): number => Duration.toMillis(input);
 

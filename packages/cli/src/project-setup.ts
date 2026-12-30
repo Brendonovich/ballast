@@ -163,6 +163,7 @@ const BASE_EFFECT_VERSION = "4.1.7";
  */
 export const baseProjectPackagesToAdd = (
   projectRoot: string,
+  coreVersion: string,
 ): ReadonlyArray<string> => {
   const file = join(projectRoot, "package.json");
   const manifest = readJson(file);
@@ -185,7 +186,7 @@ export const baseProjectPackagesToAdd = (
     for (const name of Object.keys(value as Record<string, unknown>)) declared.add(name);
   }
   const missing: Array<string> = [];
-  if (!declared.has("@ballast/core")) missing.push("jsr:@ballast/core");
+  if (!declared.has("@ballast/core")) missing.push(`jsr:@ballast/core@${coreVersion}`);
   if (!declared.has("effect")) missing.push(`effect@${BASE_EFFECT_VERSION}`);
   return missing;
 };

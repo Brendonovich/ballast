@@ -6,6 +6,7 @@ import {
   describePackage,
   resourceRuntimeKey,
   type PackageDescriptor,
+  type PackageInfo,
   type ResourceDefinition,
 } from "@ballast/core";
 import { Runtime } from "@ballast/core";
@@ -18,7 +19,7 @@ import {
 
 export const obsConnectionKind = "obs.connection";
 
-export const OBSConfigSchema = Schema.Struct({
+export const OBSConfigSchema: Schema.Struct<{ readonly url: Schema.String; readonly password: Schema.optional<Schema.String>; }> = Schema.Struct({
   url: Schema.String,
   password: Schema.optional(Schema.String),
 });
@@ -48,7 +49,7 @@ export const makeOBSConnectionResource = (
     ),
 });
 
-export const obsConnectionResource = makeOBSConnectionResource();
+export const obsConnectionResource: ResourceDefinition<OBSConfig, OBSSocket.OBSSocket> = makeOBSConnectionResource();
 
 export const obsResources = [obsConnectionResource] as const;
 
@@ -61,7 +62,7 @@ export const ballastPackage: PackageDescriptor = {
   exports: ["OBS"],
 };
 
-export const obsPackage = describePackage(ballastPackage);
+export const obsPackage: PackageInfo = describePackage(ballastPackage);
 
 export interface OBSEvent<Type extends keyof OBSSocket.OBSEventTypes> {
   readonly type: Type;

@@ -1,16 +1,21 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { YieldableError } from "effect/Cause";
 import * as Schema from "effect/Schema";
 
 import { HelixClient } from "../helix/client.ts";
 import type { SubscriptionRequest } from "./subscriptions.ts";
 
-export class EventSubSubscriptionError extends Schema.TaggedError<EventSubSubscriptionError>()(
+interface EventSubSubscriptionErrorFields {
+  readonly reason: string;
+}
+const EventSubSubscriptionErrorBase: Schema.Class<EventSubSubscriptionErrorFields, Schema.TaggedStruct<"EventSubSubscriptionError", { readonly reason: Schema.String; }>, YieldableError> = Schema.TaggedError<EventSubSubscriptionErrorFields>()(
   "EventSubSubscriptionError",
   { reason: Schema.String },
-) {
-  override get message() {
+);
+export class EventSubSubscriptionError extends EventSubSubscriptionErrorBase {
+  override get message(): string {
     return this.reason;
   }
 }
@@ -27,10 +32,10 @@ export interface EventSubRegistrarService {
 }
 
 /** Transport seam between the WebSocket client and Helix (or a test double). */
-export class EventSubRegistrar extends Context.Service<
-  EventSubRegistrar,
-  EventSubRegistrarService
->()("Twitch/EventSubRegistrar") {}
+const EventSubRegistrarBase: Context.ServiceClass<EventSubRegistrar, "Twitch/EventSubRegistrar", EventSubRegistrarService> = Context.Service<EventSubRegistrar, EventSubRegistrarService>()(
+  "Twitch/EventSubRegistrar",
+);
+export class EventSubRegistrar extends EventSubRegistrarBase {}
 
 export const layerHelix: Layer.Layer<EventSubRegistrar, never, HelixClient> = Layer.effect(
   EventSubRegistrar,

@@ -1,4 +1,4 @@
-import { describePackage, type PackageDescriptor } from "@ballast/core";
+import { describePackage, type PackageDescriptor, type PackageInfo } from "@ballast/core";
 import { lifxResources } from "./resource.ts";
 
 export const ballastPackage: PackageDescriptor = {
@@ -8,4 +8,4 @@ export const ballastPackage: PackageDescriptor = {
   exports: ["LIFX", "Color"],
 };
 
-export const lifxPackage = describePackage(ballastPackage);
+export const lifxPackage: PackageInfo = describePackage(ballastPackage);

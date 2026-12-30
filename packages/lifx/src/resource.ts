@@ -13,10 +13,10 @@ import type { LifxBindOptions } from "./transport.ts";
 export const lifxSocketKind = "lifx.socket";
 export const lifxBulbKind = "lifx.bulb";
 
-export const LifxSocketConfigSchema = Schema.Struct({});
+export const LifxSocketConfigSchema: Schema.Struct<{}> = Schema.Struct({});
 export type LifxSocketConfig = Schema.Schema.Type<typeof LifxSocketConfigSchema>;
 
-export const LifxBulbConfigSchema = Schema.Struct({
+export const LifxBulbConfigSchema: Schema.Struct<{ readonly host: Schema.String; readonly port: Schema.optional<Schema.Int>; readonly timeoutMs: Schema.optional<Schema.Int>; readonly attempts: Schema.optional<Schema.Int>; readonly retryDelayMs: Schema.optional<Schema.Int>; readonly quiesceMs: Schema.optional<Schema.Int>; }> = Schema.Struct({
   host: Schema.String,
   port: Schema.optional(Schema.Int),
   timeoutMs: Schema.optional(Schema.Int),
@@ -60,7 +60,7 @@ export const makeLifxSocketResource = (
   connect: (_config, context) => connectLifxSocket(context, options),
 });
 
-export const lifxSocketResource = makeLifxSocketResource();
+export const lifxSocketResource: ResourceDefinition<{}, LifxSocketCapability> = makeLifxSocketResource();
 
 export const lifxBulbResource: ResourceDefinition<LifxBulbConfig, LifxBulbDriver> = {
   kind: lifxBulbKind,

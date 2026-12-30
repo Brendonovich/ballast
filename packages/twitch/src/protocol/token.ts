@@ -36,9 +36,10 @@ export interface TokenProviderService {
  * same request definitions run against a local token store, the cloud vault,
  * or a test double.
  */
-export class TokenProvider extends Context.Service<TokenProvider, TokenProviderService>()(
+const TokenProviderBase: Context.ServiceClass<TokenProvider, "Twitch/TokenProvider", TokenProviderService> = Context.Service<TokenProvider, TokenProviderService>()(
   "Twitch/TokenProvider",
-) {}
+);
+export class TokenProvider extends TokenProviderBase {}
 
 export const staticTokenProvider = (token: HelixToken): Layer.Layer<TokenProvider> =>
   Layer.succeed(TokenProvider, {
