@@ -2,10 +2,12 @@
   "workspace": [
     "./packages/artifact",
     "./packages/core",
+    "./packages/effect-elgato-keylight",
     "./packages/effect-lifx",
     "./packages/effect-twitch",
     "./packages/obs",
     "./packages/twitch",
+    "./packages/elgato-keylight",
     "./packages/lifx",
     "./packages/websocket",
     "./packages/cli"

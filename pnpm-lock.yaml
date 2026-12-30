@@ -197,12 +197,18 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:packages/core
+      '@ballast/effect-elgato-keylight':
+        specifier: workspace:*
+        version: link:packages/effect-elgato-keylight
       '@ballast/effect-lifx':
         specifier: workspace:*
         version: link:packages/effect-lifx
       '@ballast/effect-twitch':
         specifier: workspace:*
         version: link:packages/effect-twitch
+      '@ballast/elgato-keylight':
+        specifier: workspace:*
+        version: link:packages/elgato-keylight
       '@ballast/lifx':
         specifier: workspace:*
         version: link:packages/lifx
@@ -300,6 +306,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
+      '@ballast/elgato-keylight':
+        specifier: workspace:*
+        version: link:../elgato-keylight
       '@ballast/lifx':
         specifier: workspace:*
         version: link:../lifx
@@ -343,6 +352,12 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
+  packages/effect-elgato-keylight:
+    dependencies:
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
   packages/effect-lifx:
     dependencies:
       '@effect/platform-node':
@@ -354,6 +369,18 @@ importers:
 
   packages/effect-twitch:
     dependencies:
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/elgato-keylight:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ballast/effect-elgato-keylight':
+        specifier: workspace:*
+        version: link:../effect-elgato-keylight
       effect:
         specifier: 4.1.7
         version: 4.1.7
