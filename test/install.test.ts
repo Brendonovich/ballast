@@ -150,7 +150,7 @@ test("plan reports missing package.json dependencies and suggests ballast instal
   });
 });
 
-test("ballast-owned package imports do not require project install", () => {
+test("ballast packages are ordinary project dependencies", () => {
   withTempProject((directory) => {
     writeFileSync(
       join(directory, "package.json"),
@@ -159,6 +159,6 @@ test("ballast-owned package imports do not require project install", () => {
     writeFileSync(join(directory, "index.ts"), "export default null;\n");
     const result = runCli(["plan", join(directory, "index.ts")]);
     const output = `${result.stdout}${result.stderr}`;
-    assert.doesNotMatch(output, /Missing project dependencies/);
+    assert.match(output, /Missing project dependencies: @ballast\/core/);
   });
 });

@@ -88,21 +88,6 @@ fn self_dir() -> Option<str> needs { std.sys.Process } {
     }
 }
 
-fn bridge_hook() -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.FsSys } {
-    match self_dir() {
-        .Some(sp) => {
-            let dir: str = path_dirname(sp)
-            let base: str = path_dirname(dir)
-            let hook: str = "${base}/sdk-hook.mjs"
-            if path_exists(hook.clone()) {
-                return .Some(hook)
-            };
-            .None
-        },
-        .None => .None,
-    }
-}
-
 fn node_binary() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.FsSys } {
     match std.sys.Env.var("BALLAST_NODE") {
         .Some(path) => if path.len > 0u64 { return path.clone() },
@@ -204,14 +189,7 @@ pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool
     let entry: str = bridge_entry()
     let node: str = node_binary()
     let cmd: std.sys.Command = std.sys.command(node)
-    match bridge_hook() {
-        .Some(hook) => {
-            std.sys.arg(mut cmd, "--no-warnings=ExperimentalWarning")
-            std.sys.arg(mut cmd, "--import")
-            std.sys.arg(mut cmd, hook)
-        },
-        .None => (),
-    };
+    std.sys.arg(mut cmd, "--no-warnings=ExperimentalWarning")
     std.sys.arg(mut cmd, entry)
     std.sys.arg(mut cmd, "${port}")
     std.sys.arg(mut cmd, command)

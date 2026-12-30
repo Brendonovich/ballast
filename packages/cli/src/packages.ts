@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   describePackage,
   type PackageDescriptor,
@@ -90,20 +90,6 @@ const candidatePackageDirs = (scriptPath: string | undefined): ReadonlyArray<str
       if (existsSync(join(directory, "package.json"))) add(directory);
     }
     for (const directory of scopedPackageDirs(projectModules)) add(directory);
-  }
-
-  const sdkDir = process.env.BALLAST_SDK_DIR;
-  if (sdkDir !== undefined && sdkDir.length > 0) {
-    for (const directory of scopedPackageDirs(join(sdkDir, "node_modules"))) add(directory);
-  }
-
-  // Source checkout fallback: walk up from this module to find workspace node_modules.
-  let current = dirname(fileURLToPath(import.meta.url));
-  while (true) {
-    for (const directory of scopedPackageDirs(join(current, "node_modules"))) add(directory);
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
   }
 
   return dirs;

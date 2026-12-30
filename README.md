@@ -141,8 +141,9 @@ Every script command takes an explicit script path resolved from the current
 working directory; there is no default entrypoint filename. `install
 [directory]` runs the bundled pnpm in the nearest project `package.json`
 directory (from the current directory walking up, or an explicit directory).
-Add third-party packages to a project with `pnpm add` in that directory; Ballast
-never edits `package.json` dependencies itself. `ballast install` writes and
+Add packages to a project with `pnpm add` in that directory, including Ballast
+packages from JSR (`pnpm add jsr:@ballast/core jsr:@ballast/lifx effect`).
+Ballast never edits `package.json` dependencies itself. `ballast install` writes and
 uses the project's `pnpm-lock.yaml` and `node_modules`, like a normal pnpm
 project, and refreshes the project files: `.ballast/tsconfig.generated.json`
 with the root `tsconfig.json` extending it, plus `.ballast/AGENTS.md` with
@@ -150,14 +151,14 @@ the root `AGENTS.md` referencing it. Existing project-level `AGENTS.md` content
 is preserved (only the reference is appended), and generated files are safe to
 regenerate. In a source checkout without a bundled pnpm it falls back to `pnpm` on
 `PATH`; `BALLAST_PNPM` overrides the binary. Commands that load a script fail
-before running if its nearest `package.json` declares third-party dependencies
-that are not installed, with a hint to run `ballast install` (`@ballast/*`
-packages stay provided by the CLI). Resource declarations carry their
+before running if its nearest `package.json` declares dependencies that are not
+installed, with a hint to run `ballast install`. Ballast does not bundle or
+provide packages at runtime: `effect`, `@ballast/core` and every integration
+are ordinary project dependencies. Resource declarations carry their
 `ResourceDefinition`, so `plan`, `preflight`, `schema` and `run` only collect the
 definitions for resources the script actually declares. `inspect [package] [--json]` discovers installed packages at runtime
-from a `"ballast"` entry point in `package.json` whose module exports
-`ballastPackage` (built-in SDK packages plus project dependencies that opt in),
-and lists them with the resources they provide (kind plus config fields), their
+from project `node_modules`, looking for a `"ballast"` entry point in
+`package.json` whose module exports `ballastPackage`, and lists them with the resources they provide (kind plus config fields), their
 subscriptions/events with required scopes, and their request/action names; a
 package can be selected by full or short name. `plan` prints the manifest
 declarations and a combined config JSON schema without opening a socket. Resource
@@ -623,17 +624,19 @@ The workspace packages are published to JSR under the `@ballast` scope:
 
 - `@ballast/artifact`
 - `@ballast/core`
+- `@ballast/lifx`
 - `@ballast/obs`
 - `@ballast/twitch`
 - `@ballast/websocket`
 - `@ballast/cli`
 
 Each package has a `deno.json` with its JSR name, exports, publish files and
-npm dependencies; the root `deno.json` is the Deno workspace. Pushing a `v*`
-tag or dispatching `.github/workflows/publish-jsr.yml` with a version stamps
-the package versions and runs `deno publish`. Set the `JSR_TOKEN` repository
-secret (or link the repository to the JSR scope for OIDC publishing). To check
-the package graph locally:
+npm dependencies; the root `deno.json` is the Deno workspace. Packages are
+versioned independently in their own `deno.json`. Pushing a `v*` tag or
+dispatching `.github/workflows/publish-jsr.yml` checks each package's version
+and publishes only versions not already on JSR; unchanged packages are skipped.
+Set the `JSR_TOKEN` repository secret (or link the repository to the JSR scope
+for OIDC publishing). To check the package graph locally:
 
 ```sh
 deno publish --dry-run --allow-dirty --allow-slow-types
@@ -653,8 +656,7 @@ Each archive is self-contained: the native Blood runner
 (`bridge/main.mjs`), OpenTUI's native library (`libs/opentui/libopentui.dylib`,
 `opentui.dll` or `libopentui.so`), bundled Node runtime, `main.mjs` (used by
 `check`, `install` and other commands not yet ported to Blood), launchers (`bin/ballast`,
-`bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`, the bundled
-SDK packages (`@ballast/*`, `effect`, `@sceneify/*`, `solid-js`),
+`bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`,
 Rolldown's native binding, the bundled pnpm binary used by `ballast install`,
 and the bundled `tsgo`/`oxlint` used by `ballast
 check`. Pushing a `v*` tag or dispatching the workflow with a version creates

@@ -78,7 +78,6 @@ const writeCheckConfig = (
   entry: string,
   cwd: string,
   dir: string,
-  paths?: Record<string, ReadonlyArray<string>>,
   artifacts?: boolean,
 ): Effect.Effect<string, unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
@@ -87,17 +86,8 @@ const writeCheckConfig = (
     const configPath = path.join(dir, artifacts === true ? "tsconfig.artifacts.json" : "tsconfig.json");
     const baseConfig = path.join(cwd, "tsconfig.json");
     const typeRoots = path.join(cwd, "node_modules", "@types");
-    const sdkDir = process.env.BALLAST_SDK_DIR;
-    const bundledTypes =
-      sdkDir === undefined ? undefined : path.join(sdkDir, "node_modules", "@types");
     const hasBaseConfig = yield* fs.exists(baseConfig);
     const hasTypeRoots = yield* fs.exists(typeRoots);
-    const hasBundledTypes =
-      bundledTypes !== undefined && (yield* fs.exists(path.join(bundledTypes, "node")));
-    const roots = [
-      ...(hasTypeRoots ? [typeRoots] : []),
-      ...(hasBundledTypes ? [bundledTypes] : []),
-    ];
     const defaults = hasBaseConfig
       ? {}
       : {
@@ -124,8 +114,7 @@ const writeCheckConfig = (
             jsxImportSource: "@solidjs/web",
           }
         : {}),
-      ...(roots.length > 0 ? { typeRoots: roots, types: ["node"] } : {}),
-      ...(paths === undefined ? {} : { paths }),
+      ...(hasTypeRoots ? { typeRoots: [typeRoots], types: ["node"] } : {}),
     };
     const config: Record<string, unknown> = {
       ...(hasBaseConfig ? { extends: baseConfig } : {}),
@@ -207,40 +196,8 @@ export const checkScript = (
       const workspaceSourceDir = `${path.resolve(moduleDir, "..", "..")}${path.sep}`;
 
       const toolsDir = process.env.BALLAST_TOOLS_DIR;
-      const sdkDir = process.env.BALLAST_SDK_DIR;
-      const sdkModules = sdkDir === undefined ? undefined : path.join(sdkDir, "node_modules");
-      const paths: Record<string, ReadonlyArray<string>> = {};
-      if (sdkModules !== undefined) {
-        const candidates: ReadonlyArray<readonly [string, string]> = [
-          ["@ballast/core", path.join(sdkModules, "@ballast", "core", "src", "index.ts")],
-          ["@ballast/obs", path.join(sdkModules, "@ballast", "obs", "src", "index.ts")],
-          ["@ballast/twitch", path.join(sdkModules, "@ballast", "twitch", "src", "index.ts")],
-          [
-            "@ballast/websocket",
-            path.join(sdkModules, "@ballast", "websocket", "src", "index.ts"),
-          ],
-          ["@ballast/artifact", path.join(sdkModules, "@ballast", "artifact", "src", "index.ts")],
-          [
-            "@ballast/artifact/protocol",
-            path.join(sdkModules, "@ballast", "artifact", "src", "protocol.ts"),
-          ],
-          ["@ballast/artifact/solid", path.join(sdkModules, "@ballast", "artifact", "src", "solid.ts")],
-          ["effect", path.join(sdkModules, "effect", "dist", "index.d.ts")],
-          ["@sceneify/core", path.join(sdkModules, "@sceneify", "core", "dist", "index.d.ts")],
-          ["@sceneify/sources", path.join(sdkModules, "@sceneify", "sources", "dist", "index.d.ts")],
-        ];
-        for (const [specifier, file] of candidates) {
-          if (yield* fs.exists(file)) paths[specifier] = [file];
-        }
-      }
-
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "ballast-2-check-" });
-      const configPath = yield* writeCheckConfig(
-        entry,
-        resolvedCwd,
-        tempDir,
-        Object.keys(paths).length > 0 ? paths : undefined,
-      );
+      const configPath = yield* writeCheckConfig(entry, resolvedCwd, tempDir);
 
       const localTsgo = localBin(path, resolvedCwd, "tsgo");
       const localOxlint = localBin(path, resolvedCwd, "oxlint");
@@ -291,7 +248,6 @@ export const checkScript = (
           artifactFiles.join("\n"),
           resolvedCwd,
           tempDir,
-          Object.keys(paths).length > 0 ? paths : undefined,
           true,
         );
         artifactTypecheck = yield* runCommand(

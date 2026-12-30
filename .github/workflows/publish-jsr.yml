@@ -2,11 +2,6 @@ name: Publish JSR
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: Package version (X.Y.Z)
-        required: true
-        type: string
   push:
     tags: ["v*"]
 
@@ -25,34 +20,9 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Resolve version
-        run: |
-          set -euo pipefail
-          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="${{ inputs.version }}"
-          fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid version: $version" >&2
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Stamp package versions
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const version = process.env.VERSION;
-            for (const pkg of ["artifact", "core", "lifx", "obs", "twitch", "websocket", "cli"]) {
-              const path = "packages/" + pkg + "/deno.json";
-              const config = JSON.parse(fs.readFileSync(path, "utf8"));
-              config.version = version;
-              fs.writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
-            }
-          '
       - name: Install dependencies
         run: deno install
-      - name: Ensure JSR packages exist
+      - name: Publish changed package versions to JSR
         env:
           JSR_TOKEN: ${{ secrets.JSR_TOKEN }}
         run: |
@@ -61,26 +31,39 @@ jobs:
             echo "JSR_TOKEN secret is required to create missing JSR packages" >&2
             exit 1
           fi
-          for pkg in artifact core lifx obs twitch websocket cli; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" "https://api.jsr.io/scopes/ballast/packages/$pkg")
+          for dir in packages/*; do
+            config="$dir/deno.json"
+            [ -f "$config" ] || continue
+            name=$(node -p "require('./$config').name")
+            version=$(node -p "require('./$config').version")
+            scope=$(node -p "require('./$config').name.split('/')[0].slice(1)")
+            pkg=$(node -p "require('./$config').name.split('/')[1]")
+            meta="https://jsr.io/@$scope/$pkg/meta.json"
+            status=$(curl -s -o /dev/null -w "%{http_code}" "$meta")
             if [ "$status" = "404" ]; then
-              echo "creating @ballast/$pkg on JSR"
-              curl -fsS -X POST "https://api.jsr.io/scopes/ballast/packages" \
+              echo "creating @$scope/$pkg on JSR"
+              curl -fsS -X POST "https://api.jsr.io/scopes/$scope/packages" \
                 -H "Authorization: Bearer $JSR_TOKEN" \
                 -H "Content-Type: application/json" \
                 -d "{\"package\":\"$pkg\"}"
               echo
-            elif [ "$status" != "200" ]; then
-              echo "unexpected status $status checking @ballast/$pkg" >&2
+              status=200
+            fi
+            if [ "$status" != "200" ]; then
+              echo "unexpected status $status checking $name" >&2
               exit 1
             fi
+            if curl -fsS "$meta" | node -e '
+              let input = "";
+              process.stdin.on("data", (chunk) => (input += chunk));
+              process.stdin.on("end", () => {
+                const meta = JSON.parse(input);
+                process.exit((meta.versions ?? []).includes(process.argv[1]) ? 0 : 1);
+              });
+            ' "$version"; then
+              echo "skipping $name@$version (already published)"
+              continue
+            fi
+            echo "publishing $name@$version"
+            (cd "$dir" && deno publish --allow-slow-types --allow-dirty --token "$JSR_TOKEN")
           done
-      - name: Publish to JSR
-        run: |
-          if [ -n "${JSR_TOKEN:-}" ]; then
-            deno publish --allow-slow-types --allow-dirty --token "$JSR_TOKEN"
-          else
-            deno publish --allow-slow-types --allow-dirty
-          fi
-        env:
-          JSR_TOKEN: ${{ secrets.JSR_TOKEN }}

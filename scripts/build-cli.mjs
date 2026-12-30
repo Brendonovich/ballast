@@ -7,8 +7,8 @@
 // The archive contains the native Blood runner (libexec/ballast), the bundled
 // script bridge (bridge/main.mjs), the bundled CLI (main.mjs) for commands not
 // yet ported to Blood, the bundled Node runtime, OpenTUI's native library,
-// launchers and installers, the SDK packages for user scripts, and the oxlint
-// configuration used by `ballast check`.
+// launchers, installers and CLI tools (pnpm, tsgo, oxlint). Script packages
+// are never bundled; projects install the JSR packages they import.
 //
 // Usage:
 //   node scripts/build-cli.mjs [--version X.Y.Z] [--target TARGET] [--out DIR]
@@ -131,8 +131,6 @@ if (!windows) requireTool("tar");
 rmSync(work, { recursive: true, force: true });
 mkdirSync(path.join(stage, "bin"), { recursive: true });
 mkdirSync(path.join(stage, "bridge"), { recursive: true });
-mkdirSync(path.join(stage, "sdk", "node_modules", "@ballast"), { recursive: true });
-mkdirSync(path.join(stage, "sdk", "node_modules", "@sceneify"), { recursive: true });
 
 // 1. Bundle the CLI into one Node ESM file.
 run("bun", [
@@ -144,139 +142,19 @@ run("bun", [
   path.join(stage, "main.mjs"),
 ]);
 
-const workspacePackages = readdirSync(path.join(repoRoot, "packages"), { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => {
-    const dir = path.join("packages", entry.name);
-    const manifestPath = path.join(repoRoot, dir, "package.json");
-    if (!existsSync(manifestPath)) return undefined;
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    return typeof manifest.name === "string" ? { dir, manifest } : undefined;
-  })
-  .filter((pkg) => pkg !== undefined)
-  .sort((left, right) => left.manifest.name.localeCompare(right.manifest.name));
-
-const exportTarget = (value) => {
-  if (typeof value === "string") return value;
-  if (typeof value === "object" && value !== null) {
-    if (typeof value.default === "string") return value.default;
-    if (typeof value.types === "string") return value.types;
-  }
-  return undefined;
-};
-const relativeTarget = (target) => target.replace(/^\.\//, "");
-const builtTarget = (sourceRel) =>
-  sourceRel.replace(/^src\//, "").replace(/\.[cm]?tsx?$/, ".js");
-
-// 1b. Bundle the Node script bridge spawned by the Blood binary. Effect and
-//     the workspace packages stay external so user scripts and the bridge share
-//     one module instance from sdk/node_modules via sdk-hook.mjs.
-const bridgeExternals = [
-  "effect",
-  "effect/*",
-  ...workspacePackages.map((pkg) => pkg.manifest.name),
-  "@sceneify/core",
-  "@sceneify/sources",
-];
+// 1b. Bundle the Node script bridge spawned by the Blood binary. Its own
+//     implementation dependencies are bundled; script packages are resolved
+//     from the project's node_modules, never from copies shipped with Ballast.
 run("bun", [
   "build",
   "bridge/main.ts",
   "--target=node",
   "--format=esm",
-  ...bridgeExternals.flatMap((name) => ["--external", name]),
   "--outfile",
   path.join(stage, "bridge", "main.mjs"),
 ]);
 
-// 2. Build the script-facing SDK packages as ESM and include their TS sources
-//    for type resolution. The CLI's resolver hook falls back to these copies
-//    when the user project has not installed them. Packages are discovered
-//    from the workspace manifests; a package opts into runtime discovery with
-//    a `ballast` entry point.
-const sdkPackages = workspacePackages.filter((pkg) => pkg.manifest.name !== "@ballast/cli");
-for (const pkg of sdkPackages) {
-  const pkgName = pkg.manifest.name.startsWith("@ballast/")
-    ? pkg.manifest.name.slice("@ballast/".length)
-    : pkg.manifest.name;
-  const pkgDir = path.join(stage, "sdk", "node_modules", "@ballast", pkgName);
-  mkdirSync(pkgDir, { recursive: true });
-  const sourceExports = pkg.manifest.exports ?? { ".": pkg.manifest.main ?? "./src/index.ts" };
-  const entries = [];
-  for (const [subpath, value] of Object.entries(sourceExports)) {
-    const target = exportTarget(value);
-    if (target === undefined) continue;
-    const sourceRel = relativeTarget(target);
-    entries.push({ subpath, sourceRel, outRel: builtTarget(sourceRel) });
-  }
-  const rawBallast = typeof pkg.manifest.ballast === "string" ? pkg.manifest.ballast : undefined;
-  let ballastOut;
-  if (rawBallast !== undefined) {
-    const sourceRel = relativeTarget(rawBallast);
-    const existing = entries.find((entry) => entry.sourceRel === sourceRel);
-    if (existing !== undefined) {
-      ballastOut = existing.outRel;
-    } else {
-      ballastOut = builtTarget(sourceRel);
-      entries.push({ subpath: undefined, sourceRel, outRel: ballastOut });
-    }
-  }
-  for (const entry of entries) {
-    run("bun", [
-      "build",
-      path.join(pkg.dir, entry.sourceRel),
-      "--target=node",
-      "--format=esm",
-      "--packages=external",
-      "--outfile",
-      path.join(pkgDir, entry.outRel),
-    ]);
-  }
-  cpSync(path.join(repoRoot, pkg.dir, "src"), path.join(pkgDir, "src"), {
-    recursive: true,
-  });
-  const exports = {};
-  for (const entry of entries) {
-    if (entry.subpath === undefined) continue;
-    exports[entry.subpath] = {
-      types: `./${entry.sourceRel}`,
-      default: `./${entry.outRel}`,
-    };
-  }
-  writeFileSync(
-    path.join(pkgDir, "package.json"),
-    JSON.stringify(
-      {
-        name: `@ballast/${pkgName}`,
-        version,
-        type: "module",
-        types: "./src/index.ts",
-        ...(ballastOut === undefined ? {} : { ballast: `./${ballastOut}` }),
-        exports,
-      },
-      null,
-      2,
-    ) + "\n",
-  );
-}
-
-// Node type declarations for user-script typechecking in `ballast check`.
-const nodeTypesSource = path.join(repoRoot, "node_modules", "@types", "node");
-if (existsSync(nodeTypesSource)) {
-  cpSync(realpathSync(nodeTypesSource), path.join(stage, "sdk", "node_modules", "@types", "node"), {
-    recursive: true,
-    dereference: true,
-  });
-  const undiciTypesSource = path.join(repoRoot, "node_modules", "undici-types");
-  if (existsSync(undiciTypesSource)) {
-    cpSync(
-      realpathSync(undiciTypesSource),
-      path.join(stage, "sdk", "node_modules", "undici-types"),
-      { recursive: true, dereference: true },
-    );
-  }
-}
-
-// Runtime dependencies user scripts import directly.
+// Locate packages used to build bundled tools (pnpm, tsgo, oxlint, rolldown).
 const pnpmDir = path.join(repoRoot, "node_modules", ".pnpm");
 const findPnpmPackage = (packageName) => {
   const prefix = packageName.replace("/", "+") + "@";
@@ -286,50 +164,6 @@ const findPnpmPackage = (packageName) => {
   }
   return path.join(pnpmDir, match, "node_modules", packageName);
 };
-const copyPackage = (from, to) => {
-  const direct = path.join(repoRoot, "node_modules", from);
-  const source = existsSync(direct) ? realpathSync(direct) : findPnpmPackage(from);
-  cpSync(source, path.join(stage, "sdk", "node_modules", to), {
-    recursive: true,
-    dereference: true,
-  });
-};
-copyPackage("effect", "effect");
-copyPackage("solid-js", "solid-js");
-copyPackage("@solidjs/web", "@solidjs/web");
-copyPackage("@sceneify/core", "@sceneify/core");
-copyPackage("@sceneify/sources", "@sceneify/sources");
-copyPackage("@effect/platform-node", "@effect/platform-node");
-copyPackage("@effect/platform-node-shared", "@effect/platform-node-shared");
-copyPackage("undici", "undici");
-copyPackage("ws", "ws");
-writeFileSync(path.join(stage, "sdk", "entry.mjs"), "export {};\n");
-
-writeFileSync(
-  path.join(stage, "sdk-hook.mjs"),
-  [
-    'import { registerHooks } from "node:module";',
-    'import { fileURLToPath, pathToFileURL } from "node:url";',
-    'import path from "node:path";',
-    'const root = path.dirname(fileURLToPath(import.meta.url));',
-    'const sdkEntry = pathToFileURL(path.join(root, "sdk", "entry.mjs")).href;',
-    "registerHooks({",
-    "  resolve(specifier, context, nextResolve) {",
-    "    try {",
-    "      return nextResolve(specifier, context);",
-    "    } catch (error) {",
-    '      if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("file:") || specifier.startsWith("node:") || specifier.startsWith("data:")) throw error;',
-    "      try {",
-    "        return nextResolve(specifier, { ...context, parentURL: sdkEntry });",
-    "      } catch {",
-    "        throw error;",
-    "      }",
-    "    }",
-    "  },",
-    "});",
-    "",
-  ].join("\n"),
-);
 
 cpSync(
   path.join(repoRoot, "packages", "core", "oxlint.scripts.json"),
@@ -457,7 +291,6 @@ if (bundleBlood) {
       "done",
       'root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)',
       'export BALLAST_TOOLS_DIR="$root/tools"',
-      'export BALLAST_SDK_DIR="$root/sdk"',
       'case "${1:-}" in',
       "  inspect|plan|preflight|schema|run|start)",
       '    if [ -x "$root/libexec/ballast" ]; then',
@@ -466,7 +299,7 @@ if (bundleBlood) {
       "    ;;",
       "esac",
       'if [ -x "$root/runtime/node" ]; then node="$root/runtime/node"; else node=node; fi',
-      'exec "$node" --no-warnings=ExperimentalWarning --import "$root/sdk-hook.mjs" "$root/main.mjs" "$@"',
+      'exec "$node" --no-warnings=ExperimentalWarning "$root/main.mjs" "$@"',
       "",
     ].join("\n"),
   );
@@ -480,7 +313,6 @@ if (bundleBlood) {
       "rem the bundled Node CLI for check and other CLI commands.",
       "setlocal",
       'set "BALLAST_TOOLS_DIR=%~dp0..\\tools"',
-      'set "BALLAST_SDK_DIR=%~dp0..\\sdk"',
       'if /I "%~1"=="inspect" goto native',
       'if /I "%~1"=="plan" goto native',
       'if /I "%~1"=="preflight" goto native',
@@ -495,7 +327,7 @@ if (bundleBlood) {
       ":node",
       'set "BALLAST_NODE=node"',
       'if exist "%~dp0..\\runtime\\node.exe" set "BALLAST_NODE=%~dp0..\\runtime\\node.exe"',
-      '"%BALLAST_NODE%" --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
+      '"%BALLAST_NODE%" --no-warnings=ExperimentalWarning "%~dp0..\\main.mjs" %*',
       "exit /b %ERRORLEVEL%",
       "",
     ].join("\r\n"),
@@ -517,8 +349,7 @@ if (bundleBlood) {
       'root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)',
       'if [ -x "$root/runtime/node" ]; then node="$root/runtime/node"; else node=node; fi',
       'export BALLAST_TOOLS_DIR="$root/tools"',
-      'export BALLAST_SDK_DIR="$root/sdk"',
-      'exec "$node" --no-warnings=ExperimentalWarning --import "$root/sdk-hook.mjs" "$root/main.mjs" "$@"',
+      'exec "$node" --no-warnings=ExperimentalWarning "$root/main.mjs" "$@"',
       "",
     ].join("\n"),
   );
@@ -530,11 +361,10 @@ if (bundleBlood) {
       "@echo off",
       "rem Ballast CLI launcher: runs the bundled CLI next to this file's parent.",
       'set "BALLAST_TOOLS_DIR=%~dp0..\\tools"',
-      'set "BALLAST_SDK_DIR=%~dp0..\\sdk"',
       'if exist "%~dp0..\\runtime\\node.exe" (',
-      '  "%~dp0..\\runtime\\node.exe" --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
+      '  "%~dp0..\\runtime\\node.exe" --no-warnings=ExperimentalWarning "%~dp0..\\main.mjs" %*',
       ") else (",
-      '  node --no-warnings=ExperimentalWarning --import "%~dp0..\\sdk-hook.mjs" "%~dp0..\\main.mjs" %*',
+      '  node --no-warnings=ExperimentalWarning "%~dp0..\\main.mjs" %*',
       ")",
       "",
     ].join("\r\n"),
