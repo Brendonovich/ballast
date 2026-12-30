@@ -311,7 +311,9 @@ const schemaCommand = Command.make(
           }
           current = parsed as Record<string, unknown>;
         }
-        const relative = path.relative(path.dirname(configPath), schemaPath);
+        const relative = path
+          .relative(path.dirname(configPath), schemaPath)
+          .replaceAll("\\", "/");
         const schemaRef =
           relative === "." || relative.startsWith("./") || relative.startsWith("../")
             ? relative

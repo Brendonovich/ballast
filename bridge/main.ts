@@ -427,7 +427,7 @@ const main = async (): Promise<void> => {
       }
       current = parsed as Record<string, unknown>;
     }
-    const rel = relative(dirname(configPath), schemaPath);
+    const rel = relative(dirname(configPath), schemaPath).replaceAll("\\", "/");
     const schemaRef =
       rel === "." || rel.startsWith("./") || rel.startsWith("../") ? rel : "./" + rel;
     const next = Object.fromEntries([
