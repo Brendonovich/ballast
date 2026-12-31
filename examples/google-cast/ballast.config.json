@@ -1,0 +1,6 @@
+{
+  "$schema": "./.ballast/ballast.config.schema.json",
+  "tv": {
+    "host": "192.168.0.7"
+  }
+}

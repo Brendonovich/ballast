@@ -78,8 +78,9 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
 
 ## Current packages
 
-- **Effect logic:** `@ballast/effect-lifx`, `@ballast/effect-twitch` and
-  `@ballast/effect-elgato-keylight` hold the Ballast-free logic used by the
+- **Effect logic:** `@ballast/effect-lifx`, `@ballast/effect-twitch`,
+  `@ballast/effect-elgato-keylight`, `@ballast/effect-adb` and
+  `@ballast/effect-google-cast` hold the Ballast-free logic used by the
   integration packages below. OBS uses
   Sceneify's `OBSSocket` directly; WebSocket uses Effect's `SocketServer`
   directly. Their reconnect/setup helpers remain private inside `@ballast/obs`
@@ -96,6 +97,14 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
   `fallbackHost` for Windows `.local` resolution flakiness; the initial probe
   reports `disconnected` without failing connect. Transitions and
   provider-neutral light abstractions stay outside both packages.
+- **ADB:** `@ballast/effect-adb` wraps the runtime `ChildProcessSpawner` for
+  `adb connect/get-state/shell`, foreground activity and media-session parsing;
+  `@ballast/adb` exposes `.handle` and direct methods on `AdbDeviceHandle`.
+  Network serials auto-connect and retry once after an unreachable result.
+- **Google Cast:** `@ballast/effect-google-cast` implements Cast v2 TLS
+  transport, framing, protobuf codec and `GET_STATUS`; `@ballast/google-cast`
+  exposes `.handle` and direct `getStatus` on `GoogleCastHandle`. Connections are
+  lazy and reused; failures/timeouts close the connection for the next query.
 - **WebSocket:** expose a plain resolved server API (address/run) via
   `.handle`, keeping direct convenience methods.
 - **Twitch:** `helix(request)` stays bind-and-use with Runtime for permission

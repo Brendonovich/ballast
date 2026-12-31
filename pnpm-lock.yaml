@@ -188,6 +188,9 @@ importers:
       '@babel/core':
         specifier: 7.29.13
         version: 7.29.13
+      '@ballast/adb':
+        specifier: workspace:*
+        version: link:packages/adb
       '@ballast/artifact':
         specifier: workspace:*
         version: link:packages/artifact
@@ -197,9 +200,15 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:packages/core
+      '@ballast/effect-adb':
+        specifier: workspace:*
+        version: link:packages/effect-adb
       '@ballast/effect-elgato-keylight':
         specifier: workspace:*
         version: link:packages/effect-elgato-keylight
+      '@ballast/effect-google-cast':
+        specifier: workspace:*
+        version: link:packages/effect-google-cast
       '@ballast/effect-lifx':
         specifier: workspace:*
         version: link:packages/effect-lifx
@@ -209,6 +218,9 @@ importers:
       '@ballast/elgato-keylight':
         specifier: workspace:*
         version: link:packages/elgato-keylight
+      '@ballast/google-cast':
+        specifier: workspace:*
+        version: link:packages/google-cast
       '@ballast/lifx':
         specifier: workspace:*
         version: link:packages/lifx
@@ -283,6 +295,18 @@ importers:
         specifier: 12.31.0
         version: 12.31.0
 
+  packages/adb:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ballast/effect-adb':
+        specifier: workspace:*
+        version: link:../effect-adb
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
   packages/artifact:
     dependencies:
       '@solidjs/web':
@@ -352,8 +376,23 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
+  packages/effect-adb:
+    dependencies:
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
   packages/effect-elgato-keylight:
     dependencies:
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/effect-google-cast:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
       effect:
         specifier: 4.1.7
         version: 4.1.7
@@ -381,6 +420,18 @@ importers:
       '@ballast/effect-elgato-keylight':
         specifier: workspace:*
         version: link:../effect-elgato-keylight
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/google-cast:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ballast/effect-google-cast':
+        specifier: workspace:*
+        version: link:../effect-google-cast
       effect:
         specifier: 4.1.7
         version: 4.1.7
