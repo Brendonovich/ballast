@@ -11,6 +11,6 @@ ballast run index.ts
 
 `port` accepts a serial path (`COM8`, `/dev/serial/by-id/...`), `tcp://host:port`, or `mdns://<service>`; `adapter` selects the coordinator protocol (`ember` for the Sonoff ZBDongle-E). Omit `port` and/or `adapter` to let zigbee-herdsman auto-detect USB coordinators (explicit config is recommended on Windows). `tcp://` ports require an explicit `adapter`.
 
-`databaseDirectory` is required persistent storage for the coordinator backup and device database. Point it at the existing data directory (or copy `database.db` and `coordinator_backup.json`) to keep already-paired devices.
+`databaseDirectory` is persistent storage for the coordinator backup and device database. It defaults to `.ballast/zigbee/<resource-id>` relative to the working directory (normally the project root); set it explicitly to override. To keep already-paired devices, either copy `database.db` and `coordinator_backup.json` into that default directory or point `databaseDirectory` at the existing data directory.
 
 Only one process can own the coordinator serial port at a time. Button mapping, double-tap synthesis and lighting rules belong in the project script; the package exposes decoded device events, `devices()` and `permitJoin(seconds)`.

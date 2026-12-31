@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { NodePath } from "@effect/platform-node";
 import { Effect, Exit, Fiber } from "effect";
@@ -135,4 +135,39 @@ test("keeps running when coordinator startup fails and rejects invalid config", 
   );
   assert.equal(Exit.isFailure(invalid), true);
   assert.equal(created, 0);
+});
+
+test("defaults databaseDirectory under .ballast/zigbee/<id> and allows override", async () => {
+  const capture = async (config: Record<string, unknown>): Promise<string | undefined> => {
+    resetFixtureState();
+    zigbeeFixtureState.exercise = false;
+    let seen: string | undefined;
+    const fake = new FakeZigbeeController();
+    const fiber = Effect.runFork(
+      runScript(
+        fixture,
+        [
+          makeZigbeeNetworkResource({
+            createController: (received) => {
+              seen = received.databaseDirectory;
+              return fake;
+            },
+          }),
+        ],
+        config,
+      ).pipe(Effect.provide(NodePath.layer)),
+    );
+    await Effect.runPromise(waitFor(() => zigbeeFixtureState.ready).pipe(Effect.timeout("2 seconds")));
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    return seen;
+  };
+
+  assert.equal(
+    await capture({ zigbee: { reconnectDelayMs: 10 } }),
+    join(".ballast", "zigbee", "zigbee"),
+  );
+  assert.equal(
+    await capture({ zigbee: { databaseDirectory: "custom/zigbee", reconnectDelayMs: 10 } }),
+    "custom/zigbee",
+  );
 });

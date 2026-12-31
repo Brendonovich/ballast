@@ -2,7 +2,6 @@
   "$schema": "./.ballast/ballast.config.schema.json",
   "zigbee": {
     "port": "COM8",
-    "adapter": "ember",
-    "databaseDirectory": "./data/zigbee"
+    "adapter": "ember"
   }
 }

@@ -107,7 +107,8 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
   lazy and reused; failures/timeouts close the connection for the next query.
 - **Zigbee:** `@ballast/effect-zigbee` wraps `zigbee-herdsman` and
   `zigbee-herdsman-converters` as a coordinator network driver with USB adapter
-  autodetection, database/backup directory configuration, background
+  autodetection, database/backup persistence defaulting to
+  `.ballast/zigbee/<resource-id>` (overridable via `databaseDirectory`), background
   reconnect/retry, decoded device events, `devices()` and `permitJoin()`.
   `@ballast/zigbee` exposes `Zigbee.Network` (handle, direct
   `events`/`devices`/`permitJoin`) and `Zigbee.Events.subscribe`.

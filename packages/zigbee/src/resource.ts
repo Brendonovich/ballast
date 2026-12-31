@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { ResourceDefinition } from "@ballast/core";
 import { Effect, Schema } from "effect";
 import {
@@ -21,7 +22,7 @@ export const ZigbeeNetworkConfigSchema: Schema.Struct<{
       readonly ["deconz", "ember", "zstack", "zboss", "zigate", "ezsp", "zoh"]
     >
   >;
-  readonly databaseDirectory: Schema.String;
+  readonly databaseDirectory: Schema.optional<Schema.String>;
   readonly baudRate: Schema.optional<Schema.Int>;
   readonly rtscts: Schema.optional<Schema.Boolean>;
   readonly channel: Schema.optional<Schema.Int>;
@@ -35,7 +36,7 @@ export const ZigbeeNetworkConfigSchema: Schema.Struct<{
 }> = Schema.Struct({
   port: Schema.optional(Schema.String),
   adapter: Schema.optional(ZigbeeAdapterSchema),
-  databaseDirectory: Schema.String,
+  databaseDirectory: Schema.optional(Schema.String),
   baudRate: Schema.optional(Schema.Int),
   rtscts: Schema.optional(Schema.Boolean),
   channel: Schema.optional(Schema.Int),
@@ -52,6 +53,10 @@ export type ZigbeeNetworkConfigType = Schema.Schema.Type<
   typeof ZigbeeNetworkConfigSchema
 >;
 
+/** Default persistent Zigbee data directory, relative to the current working directory. */
+export const defaultZigbeeDatabaseDirectory = (networkId: string): string =>
+  join(".ballast", "zigbee", networkId);
+
 export interface MakeZigbeeNetworkResourceOptions {
   readonly createController?: ZigbeeConnectOptions["createController"];
 }
@@ -61,17 +66,28 @@ export const makeZigbeeNetworkResource = (
 ): ResourceDefinition<ZigbeeNetworkConfigType, ZigbeeNetworkApi> => ({
   kind: zigbeeNetworkKind,
   config: ZigbeeNetworkConfigSchema,
-  validate: (config) =>
-    validateZigbeeNetworkConfig(config as ZigbeeNetworkConfig).pipe(
+  validate: (config) => {
+    const input: ZigbeeNetworkConfig = {
+      ...config,
+      databaseDirectory: config.databaseDirectory ?? defaultZigbeeDatabaseDirectory("validate"),
+    };
+    return validateZigbeeNetworkConfig(input).pipe(
       Effect.mapError((error) => new Error(error.message)),
-    ),
-  connect: (config, context) =>
-    connectZigbeeNetwork(config, {
-      ...(options.createController === undefined
-        ? {}
-        : { createController: options.createController }),
-      onStatus: (status, detail) => context.reportStatus(status, detail),
-    }),
+    );
+  },
+  connect: (config, context) => {
+    const databaseDirectory =
+      config.databaseDirectory ?? defaultZigbeeDatabaseDirectory(context.id);
+    return connectZigbeeNetwork(
+      { ...config, databaseDirectory },
+      {
+        ...(options.createController === undefined
+          ? {}
+          : { createController: options.createController }),
+        onStatus: (status, detail) => context.reportStatus(status, detail),
+      },
+    );
+  },
 });
 
 export const zigbeeNetworkResource: ResourceDefinition<
