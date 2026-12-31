@@ -95,11 +95,26 @@ export interface ZigbeeControllerEventMap {
 }
 
 /** Minimal controller surface consumed by the network driver; the default implementation wraps zigbee-herdsman. */
+export interface ZigbeeSetupResult {
+  readonly ieee: string;
+  readonly ok: boolean;
+  readonly errors: ReadonlyArray<string>;
+}
+
 export interface ZigbeeController {
   start(): Promise<unknown>;
   stop(): Promise<void>;
   permitJoin(seconds: number): Promise<void>;
   getDevices(): ReadonlyArray<ZigbeeDeviceRecord>;
+  /** Optional startup setup for all loaded devices (definition onEvent hooks). */
+  setupDevices?: () => Promise<ReadonlyArray<ZigbeeSetupResult>>;
+  /** Optional setup/configure hook for a single device, e.g. after interview. */
+  setupDevice?: (
+    device: unknown,
+    options?: { readonly configure?: boolean },
+  ) => Promise<ZigbeeSetupResult>;
+  /** Optional configure/bind operation for one or all devices. */
+  configureDevice?: (ieee?: string) => Promise<ReadonlyArray<ZigbeeSetupResult>>;
   on<K extends keyof ZigbeeControllerEventMap>(
     event: K,
     listener: ZigbeeControllerEventMap[K],
@@ -160,6 +175,10 @@ export interface ZigbeeNetworkApi {
   readonly devices: () => Effect.Effect<ReadonlyArray<ZigbeeDeviceInfo>, ZigbeeError>;
   /** Open the network for joining for the given number of seconds. */
   readonly permitJoin: (seconds: number) => Effect.Effect<void, ZigbeeError>;
+  /** Run definition startup/setup for all devices, or configure/bind one device by IEEE. */
+  readonly configure: (
+    ieee?: string,
+  ) => Effect.Effect<ReadonlyArray<ZigbeeSetupResult>, ZigbeeError>;
 }
 
 export interface ZigbeeConnectOptions {

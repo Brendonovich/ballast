@@ -5,6 +5,7 @@ import {
   PubSub,
   Queue,
   Ref,
+  Semaphore,
   Stream,
 } from "effect";
 import * as Scope from "effect/Scope";
@@ -23,11 +24,17 @@ import type {
   ZigbeeMessagePayload,
   ZigbeeNetworkApi,
   ZigbeeNetworkConfig,
+  ZigbeeSetupResult,
 } from "./types.ts";
 
 type QueuedZigbeeEvent =
   | { readonly kind: "message"; readonly message: ZigbeeMessagePayload }
-  | { readonly kind: "event"; readonly event: ZigbeeEvent };
+  | { readonly kind: "event"; readonly event: ZigbeeEvent }
+  | {
+      readonly kind: "setup";
+      readonly controller: ZigbeeController;
+      readonly device: unknown;
+    };
 
 interface StartedController {
   readonly controller: ZigbeeController;
@@ -112,6 +119,31 @@ export const connectZigbeeNetwork = (
 
     const processQueueItem = (item: QueuedZigbeeEvent): Effect.Effect<void> =>
       Effect.gen(function* () {
+        if (item.kind === "setup") {
+          if (item.controller.setupDevice !== undefined) {
+            const result = yield* Effect.tryPromise({
+              try: () =>
+                item.controller.setupDevice?.(item.device, { configure: true }) ??
+                Promise.resolve({ ieee: "unknown", ok: true, errors: [] }),
+              catch: (error) => describeZigbeeError(error),
+            }).pipe(
+              Effect.match({
+                onFailure: (reason): ZigbeeSetupResult => ({
+                  ieee: "unknown",
+                  ok: false,
+                  errors: [reason],
+                }),
+                onSuccess: (value) => value,
+              }),
+            );
+            if (!result.ok) {
+              yield* Effect.logWarning(
+                "Zigbee setup " + result.ieee + ": " + result.errors.join("; "),
+              );
+            }
+          }
+          return;
+        }
         if (item.kind === "event") {
           if (item.event.type === "deviceLeave" && item.event.ieee !== undefined) {
             const ieee = item.event.ieee;
@@ -158,12 +190,14 @@ export const connectZigbeeNetwork = (
         yield* PubSub.publish(pubsub, event).pipe(Effect.asVoid);
       });
 
+    const processingGate = yield* Semaphore.make(1);
+
     yield* Effect.addFinalizer(() => PubSub.shutdown(pubsub));
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         while (true) {
           const item = yield* Queue.take(queue);
-          yield* processQueueItem(item);
+          yield* processingGate.withPermits(1)(processQueueItem(item));
         }
       }),
     );
@@ -213,6 +247,13 @@ export const connectZigbeeNetwork = (
           });
         });
         attach("deviceInterview", (payload) => {
+          if (payload.status === "successful") {
+            Queue.offerUnsafe(queue, {
+              kind: "setup",
+              controller,
+              device: payload.device,
+            });
+          }
           Queue.offerUnsafe(queue, {
             kind: "event",
             event: {
@@ -257,13 +298,40 @@ export const connectZigbeeNetwork = (
           Deferred.doneUnsafe(disconnect, Effect.void);
         });
 
-        const started = yield* Effect.tryPromise({
-          try: () => controller.start(),
-          catch: (error) => describeZigbeeError(error),
-        }).pipe(
-          Effect.match({
-            onFailure: (reason) => ({ ok: false as const, reason }),
-            onSuccess: () => ({ ok: true as const }),
+        const started = yield* processingGate.withPermits(1)(
+          Effect.gen(function* () {
+            const result = yield* Effect.tryPromise({
+              try: () => controller.start(),
+              catch: (error) => describeZigbeeError(error),
+            }).pipe(
+              Effect.match({
+                onFailure: (reason) => ({ ok: false as const, reason }),
+                onSuccess: () => ({ ok: true as const }),
+              }),
+            );
+            if (result.ok && controller.setupDevices !== undefined) {
+              const setupResults = yield* Effect.tryPromise({
+                try: () =>
+                  controller.setupDevices?.() ??
+                  Promise.resolve([] as ReadonlyArray<ZigbeeSetupResult>),
+                catch: (error) => describeZigbeeError(error),
+              }).pipe(
+                Effect.match({
+                  onFailure: (reason): ReadonlyArray<ZigbeeSetupResult> => [
+                    { ieee: "unknown", ok: false, errors: [reason] },
+                  ],
+                  onSuccess: (results) => results,
+                }),
+              );
+              for (const setupResult of setupResults) {
+                if (!setupResult.ok) {
+                  yield* Effect.logWarning(
+                    "Zigbee setup " + setupResult.ieee + ": " + setupResult.errors.join("; "),
+                  );
+                }
+              }
+            }
+            return result;
           }),
         );
         if (!started.ok) {
@@ -390,9 +458,43 @@ export const connectZigbeeNetwork = (
         });
       });
 
+    const configure = (
+      ieee?: string,
+    ): Effect.Effect<
+      ReadonlyArray<ZigbeeSetupResult>,
+      ZigbeeUnavailable | ZigbeeCommandFailed
+    > =>
+      Effect.gen(function* () {
+        const controller = yield* requireController("configure device");
+        if (controller.configureDevice === undefined) {
+          return yield* Effect.fail(
+            new ZigbeeUnavailable({
+              reason: "controller does not support device configuration",
+            }),
+          );
+        }
+        const results = yield* Effect.tryPromise({
+          try: () => controller.configureDevice?.(ieee) ?? Promise.resolve([]),
+          catch: (error) =>
+            new ZigbeeCommandFailed({
+              operation: "configure device",
+              reason: describeZigbeeError(error),
+            }),
+        });
+        for (const result of results) {
+          if (!result.ok) {
+            yield* Effect.logWarning(
+              "Zigbee configure " + result.ieee + ": " + result.errors.join("; "),
+            );
+          }
+        }
+        return results;
+      });
+
     return {
       events: Stream.fromPubSub(pubsub),
       devices,
       permitJoin,
+      configure,
     } satisfies ZigbeeNetworkApi;
   });

@@ -14,6 +14,7 @@ import type {
   ZigbeeError,
   ZigbeeEvent,
   ZigbeeNetworkApi,
+  ZigbeeSetupResult,
 } from "@ballast/effect-zigbee";
 import {
   zigbeeDeviceKind,
@@ -52,6 +53,10 @@ export interface ZigbeeNetworkHandle {
   readonly devices: () => Effect.Effect<ReadonlyArray<ZigbeeDeviceInfo>, ZigbeeError, Runtime>;
   /** Open the network for joining for the given number of seconds. */
   readonly permitJoin: (seconds: number) => Effect.Effect<void, ZigbeeError, Runtime>;
+  /** Run definition setup for all devices, or configure/bind one device by IEEE. */
+  readonly configure: (
+    ieee?: string,
+  ) => Effect.Effect<ReadonlyArray<ZigbeeSetupResult>, ZigbeeError, Runtime>;
 }
 
 export interface ZigbeeDeviceHandle {
@@ -86,6 +91,8 @@ const declareNetwork = (
       devices: () => api.pipe(Effect.flatMap((network) => network.devices())),
       permitJoin: (seconds) =>
         api.pipe(Effect.flatMap((network) => network.permitJoin(seconds))),
+      configure: (ieee) =>
+        api.pipe(Effect.flatMap((network) => network.configure(ieee))),
     };
   });
 

@@ -2,7 +2,13 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Controller } from "zigbee-herdsman";
 import type { AdapterTypes, Models } from "zigbee-herdsman";
-import type { ZigbeeController, ZigbeeDeviceRecord, ZigbeeNetworkConfig } from "./types.ts";
+import { setupZigbeeDevice } from "./setup.ts";
+import type {
+  ZigbeeController,
+  ZigbeeDeviceRecord,
+  ZigbeeNetworkConfig,
+  ZigbeeSetupResult,
+} from "./types.ts";
 
 const defaultPanId = 0x1a62;
 const defaultChannel = 11;
@@ -72,11 +78,45 @@ export const createZigbeeController = (
     acceptJoiningDeviceHandler: async () => true,
   });
 
+  const coordinatorEndpoint = () =>
+    controller.getDevicesByType("Coordinator")[0]?.getEndpoint(1);
+
+  const setupDevice = (
+    device: unknown,
+    options: { readonly configure?: boolean } = {},
+  ): Promise<ZigbeeSetupResult> =>
+    setupZigbeeDevice(device, {
+      configure: options.configure ?? false,
+      coordinatorEndpoint: coordinatorEndpoint(),
+    });
+
   return {
     start: () => controller.start(),
     stop: () => controller.stop(),
     permitJoin: (seconds) => controller.permitJoin(seconds),
     getDevices: () => controller.getDevices().map(mapDevice),
+    setupDevices: async () => {
+      const results: Array<ZigbeeSetupResult> = [];
+      for (const device of controller.getDevices()) {
+        if (device.type === "Coordinator") continue;
+        results.push(await setupDevice(device));
+      }
+      return results;
+    },
+    setupDevice,
+    configureDevice: async (ieee) => {
+      const devices =
+        ieee === undefined
+          ? controller.getDevices().filter((device) => device.type !== "Coordinator")
+          : [controller.getDeviceByIeeeAddr(ieee)].filter(
+              (device): device is Models.Device => device !== undefined,
+            );
+      const results: Array<ZigbeeSetupResult> = [];
+      for (const device of devices) {
+        results.push(await setupDevice(device, { configure: true }));
+      }
+      return results;
+    },
     on: (event, listener) => {
       controller.on(event as never, listener as never);
       return controller;

@@ -233,3 +233,37 @@ test("keeps running when the coordinator cannot start and rejects bad config bef
   assert.equal(result._tag, "Failure");
   assert.equal(createdOnInvalid, 0);
 });
+
+test("runs startup device setup and configures devices after successful interview", async () => {
+  const fake = new FakeZigbeeController({ devices: [ikeaRemoteDevice] });
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const network = yield* connectZigbeeNetwork(config(), {
+          createController: () => fake,
+        });
+        assert.equal(fake.setupDevicesCalls, 1);
+
+        const events = yield* Queue.unbounded<ZigbeeEvent>();
+        yield* Effect.forkScoped(
+          Stream.runForEach(network.events, (event) =>
+            Queue.offer(events, event).pipe(Effect.asVoid),
+          ),
+        );
+        yield* Effect.sleep("5 millis");
+
+        fake.emit("deviceInterview", {
+          status: "successful",
+          device: ikeaRemoteDevice,
+        });
+        const event = yield* Queue.take(events).pipe(Effect.timeout("1 second"));
+        assert.equal(event.type, "deviceInterview");
+        assert.equal(fake.setupDeviceCalls.length, 1);
+        assert.equal(fake.setupDeviceCalls[0]?.configure, true);
+
+        yield* network.configure("0xbc33acfffe1edb9b");
+        assert.deepEqual(fake.configureDeviceCalls, ["0xbc33acfffe1edb9b"]);
+      }),
+    ),
+  );
+});

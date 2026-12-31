@@ -3,6 +3,7 @@ import type {
   ZigbeeControllerEventMap,
   ZigbeeDeviceRecord,
   ZigbeeMessagePayload,
+  ZigbeeSetupResult,
 } from "../packages/effect-zigbee/src/index.ts";
 
 type Listener = (...args: ReadonlyArray<unknown>) => void;
@@ -19,6 +20,9 @@ export class FakeZigbeeController implements ZigbeeController {
   readonly permitJoinCalls: Array<number> = [];
   startCalls = 0;
   stopCalls = 0;
+  setupDevicesCalls = 0;
+  readonly setupDeviceCalls: Array<{ readonly device: unknown; readonly configure: boolean | undefined }> = [];
+  readonly configureDeviceCalls: Array<string | undefined> = [];
   private readonly listeners = new Map<keyof ZigbeeControllerEventMap, Set<Listener>>();
   private readonly startImpl: ((attempt: number) => Promise<unknown>) | undefined;
   private readonly onStart: ((controller: FakeZigbeeController) => void) | undefined;
@@ -53,6 +57,24 @@ export class FakeZigbeeController implements ZigbeeController {
 
   getDevices(): ReadonlyArray<ZigbeeDeviceRecord> {
     return this.devices;
+  }
+
+  setupDevices(): Promise<ReadonlyArray<ZigbeeSetupResult>> {
+    this.setupDevicesCalls += 1;
+    return Promise.resolve([]);
+  }
+
+  setupDevice(
+    device: unknown,
+    options?: { readonly configure?: boolean },
+  ): Promise<ZigbeeSetupResult> {
+    this.setupDeviceCalls.push({ device, configure: options?.configure });
+    return Promise.resolve({ ieee: "0xbc33acfffe1edb9b", ok: true, errors: [] });
+  }
+
+  configureDevice(ieee?: string): Promise<ReadonlyArray<ZigbeeSetupResult>> {
+    this.configureDeviceCalls.push(ieee);
+    return Promise.resolve([]);
   }
 
   on<K extends keyof ZigbeeControllerEventMap>(
