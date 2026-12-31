@@ -9,12 +9,14 @@
     "./packages/effect-google-cast",
     "./packages/effect-lifx",
     "./packages/effect-twitch",
+    "./packages/effect-zigbee",
     "./packages/elgato-keylight",
     "./packages/google-cast",
     "./packages/lifx",
     "./packages/obs",
     "./packages/twitch",
-    "./packages/websocket"
+    "./packages/websocket",
+    "./packages/zigbee"
   ],
   "nodeModulesDir": "auto"
 }

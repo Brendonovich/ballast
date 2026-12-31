@@ -64,6 +64,8 @@
 		"rolldown": "1.2.19",
 		"solid-js": "2.0.3",
 		"typescript": "^5.9.3",
-		"ws": "8.23.3"
+		"ws": "8.23.3",
+		"@ballast/effect-zigbee": "workspace:*",
+		"@ballast/zigbee": "workspace:*"
 	}
 }

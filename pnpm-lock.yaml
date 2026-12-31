@@ -215,6 +215,9 @@ importers:
       '@ballast/effect-twitch':
         specifier: workspace:*
         version: link:packages/effect-twitch
+      '@ballast/effect-zigbee':
+        specifier: workspace:*
+        version: link:packages/effect-zigbee
       '@ballast/elgato-keylight':
         specifier: workspace:*
         version: link:packages/elgato-keylight
@@ -233,6 +236,9 @@ importers:
       '@ballast/websocket':
         specifier: workspace:*
         version: link:packages/websocket
+      '@ballast/zigbee':
+        specifier: workspace:*
+        version: link:packages/zigbee
       '@effect/platform-node':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
@@ -412,6 +418,18 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
+  packages/effect-zigbee:
+    dependencies:
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+      zigbee-herdsman:
+        specifier: 11.4.3
+        version: 11.4.3
+      zigbee-herdsman-converters:
+        specifier: 26.148.0
+        version: 26.148.0
+
   packages/elgato-keylight:
     dependencies:
       '@ballast/core':
@@ -480,6 +498,18 @@ importers:
       '@effect/platform-node':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/zigbee:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ballast/effect-zigbee':
+        specifier: workspace:*
+        version: link:../effect-zigbee
       effect:
         specifier: 4.1.7
         version: 4.1.7
@@ -567,6 +597,9 @@ packages:
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
 
+  '@date-fns/tz@1.5.0':
+    resolution: {integrity: sha512-lwYN/vDPeNRULcepoE/LO2Pgx+7/RV+S9ARfbc9lr2DtGkOD7pAiruHvbR1RX3Qyf6ja47EWJDMsNK5vK08DJg==}
+
   '@effect/platform-node-shared@4.1.7':
     resolution: {integrity: sha512-EDnlB5zL6EW0ahVAeQAUtpuMHc/0yruMLKBsX3nC4Zn3PuG4McWv2A6Rvdk2OUSFM/OFTCclt3sKWNCvk3pEUw==}
     engines: {node: '>=22.19.0'}
@@ -604,6 +637,9 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@leichtgewicht/ip-codec@2.0.5':
+    resolution: {integrity: sha512-Vo+PSpZG2/fmgmiNzYK9qWRh8h/CHrwD0mo1h1DzL4yzHNSfWYujGTYsWGreD000gcgmZ7K4Ys6Tx9TxtsKdDw==}
 
   '@napi-rs/wasm-runtime@1.2.6':
     resolution: {integrity: sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw==}
@@ -912,6 +948,26 @@ packages:
   '@sceneify/sources@0.1.1':
     resolution: {integrity: sha512-uMa9vuaITz4LGxcg/9NmOQYNBOgTUk+zuckIk9fxBUUdmEyOfTM7lEwFNyrzU9aCgdvw+WHhVmPIkHJRjEeG8w==}
 
+  '@serialport/bindings-cpp@13.0.1':
+    resolution: {integrity: sha512-j8nD5Om5MaQwzptncOiajIKj5RuMy7RiretZYmW4ZpaaLBc5XrapdojjL6AVwhpMWao8iSstlwEx/hpTIAp6mw==}
+    engines: {node: '>=18.0.0'}
+
+  '@serialport/bindings-interface@1.2.2':
+    resolution: {integrity: sha512-CJaUd5bLvtM9c5dmO9rPBHPXTa9R2UwpkJ0wdh9JCYcbrPWsKz+ErvR0hBLeo7NPeiFdjFO4sonRljiw4d2XiA==}
+    engines: {node: ^12.22 || ^14.13 || >=16}
+
+  '@serialport/parser-delimiter@13.0.0':
+    resolution: {integrity: sha512-Qqyb0FX1avs3XabQqNaZSivyVbl/yl0jywImp7ePvfZKLwx7jBZjvL+Hawt9wIG6tfq6zbFM24vzCCK7REMUig==}
+    engines: {node: '>=20.0.0'}
+
+  '@serialport/parser-readline@13.0.0':
+    resolution: {integrity: sha512-dov3zYoyf0dt1Sudd1q42VVYQ4WlliF0MYvAMA3MOyiU1IeG4hl0J6buBA2w4gl3DOCC05tGgLDN/3yIL81gsA==}
+    engines: {node: '>=20.0.0'}
+
+  '@serialport/stream@13.0.0':
+    resolution: {integrity: sha512-F7xLJKsjGo2WuEWMSEO1SimRcOA+WtWICsY13r0ahx8s2SecPQH06338g28OT7cW7uRXI7oEQAk62qh5gHJW3g==}
+    engines: {node: '>=20.0.0'}
+
   '@solidjs/babel-plugin@2.0.2':
     resolution: {integrity: sha512-hgJyF8tdoxEaj1sTvwvFIQHUQBMMnZTh1wfdK3wRq15wSyFnEQnoOhmZdm3Eix0Y4A4twxB38Lr68B13hclAJA==}
     peerDependencies:
@@ -1004,6 +1060,9 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
+  bonjour-service@1.4.4:
+    resolution: {integrity: sha512-jCZcVv7eoc4QesRscwEZtSROBen+6LpKAmBIsQYQrsAeVHLyMXWX/t6eIV5KiRZYNUBl8eVqImEEMQ8L5+c/Kw==}
+
   browserslist@4.30.0:
     resolution: {integrity: sha512-t4ozzUM4hG9tl8A7aKwCVFmXBSbKDkYeduivsnuYQ50ZremInN4uYkxAq4AnwqLxOp03cC4cMf3Dl2VkCxOUEQ==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
@@ -1018,6 +1077,19 @@ packages:
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
 
+  debounce@4.0.0:
+    resolution: {integrity: sha512-o6nMNFRtqLR6mRlyt0b21cgYPSKAEMZFpROIRS9ZRH6hhSJWvGErqeSCJnWyiwVQYMSw7f/DZLilF5YRDwFz7w==}
+    engines: {node: '>=22.2'}
+
+  debug@4.4.0:
+    resolution: {integrity: sha512-6WTZ/IxCY/T6BALoZHaE4ctp9xm+Z5kY/pzYaCHRFeyVhojxlrm+46y68HA6hr0TcwEssoxNiDEUJQjfPZ/RYA==}
+    engines: {node: '>=6.0'}
+    peerDependencies:
+      supports-color: '*'
+    peerDependenciesMeta:
+      supports-color:
+        optional: true
+
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
     engines: {node: '>=6.0'}
@@ -1026,6 +1098,10 @@ packages:
     peerDependenciesMeta:
       supports-color:
         optional: true
+
+  dns-packet@5.6.1:
+    resolution: {integrity: sha512-l4gcSouhcgIKRvyy99RNVOgxXiicE+2jZoNmaNmZ6JXiGajBOJAesk1OBlJuM5k2c+eudGdLxDqXuPCKIj6kpw==}
+    engines: {node: '>=6'}
 
   effect@4.1.7:
     resolution: {integrity: sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing==}
@@ -1041,12 +1117,19 @@ packages:
     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
     engines: {node: '>=6'}
 
+  fast-deep-equal@3.1.5:
+    resolution: {integrity: sha512-FtbypQDYF6ec2oKHa0VSv9i/6OLyorn5YhL0q72e4VVu8Inec6UaCbRBhvEVluXXr6JO3Y/612ajh9VnS1N2wQ==}
+
   gensync@1.0.0-beta.2:
     resolution: {integrity: sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==}
     engines: {node: '>=6.9.0'}
 
   html-entities@2.3.3:
     resolution: {integrity: sha512-DV5Ln36z34NNTDgnz0EWGBLZENelNAtkiFA4kyNOG2tDI6Mz1uSWiq1wAKdyjnJwyDiDO7Fa2SO1CTxPXL8VxA==}
+
+  iconv-lite@0.7.4:
+    resolution: {integrity: sha512-JIWRI772uq3lLY2dGXobofJrNapseScFiTWtnDpC4PP+QnoFjP6AFx0xgTofV5NWnK8U3ZxapTj7HV6jOumurA==}
+    engines: {node: '>=0.10.0'}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -1066,6 +1149,18 @@ packages:
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
+
+  multicast-dns@7.2.5:
+    resolution: {integrity: sha512-2eznPJP8z2BFLX50tf0LuODrpINqP1RVIm/CObbTcBRITQgmC/TjcREF1NeTBzIcR5XO/ukWo+YHOjBbFwIupg==}
+    hasBin: true
+
+  node-addon-api@8.3.0:
+    resolution: {integrity: sha512-8VOpLHFrOQlAH+qA0ZzuGRlALRA6/LVh8QJldbrC4DY0hXoMP0l4Acq8TzFC018HztWiRqyCEj2aTWY2UvnJUg==}
+    engines: {node: ^18 || ^20 || >= 21}
+
+  node-gyp-build@4.8.4:
+    resolution: {integrity: sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==}
+    hasBin: true
 
   node-releases@2.0.71:
     resolution: {integrity: sha512-cStaBkGexA4a3nKGgUOEwSMTmRkRtj6KQGFAPpa/erYWTA72Hkc63mAP1pAC+TA96cdXdGbX5mKDojzdqRR1Kg==}
@@ -1099,8 +1194,16 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
+  safer-buffer@2.1.2:
+    resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
+
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
+    hasBin: true
+
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
+    engines: {node: '>=10'}
     hasBin: true
 
   seroval-plugins@1.9.4:
@@ -1113,9 +1216,15 @@ packages:
     resolution: {integrity: sha512-SbDssz7shNyIpdgiXXoiJnnYhM20KZwtpcTmBHi0HeKfya/tZp7W37vKWZR8r6s+C9Poz8bf4jSkRFAuFZLMyQ==}
     engines: {node: '>=20'}
 
+  slip@1.0.2:
+    resolution: {integrity: sha512-XrcHe3NAcyD3wO+O4I13RcS4/3AF+S9RvGNj9JhJeS02HyImwD2E3QWLrmn9hBfL+fB6yapagwxRkeyYzhk98g==}
+
   solid-js@2.0.3:
     resolution: {integrity: sha512-XOHstv+GAJjfcSGZU9xfX5q6Mbqmv72IcdWh2JuMx3KvBbfpQPdy/Yl00A1ouk7A0etjqhNe799CPdr6i7koWg==}
     engines: {node: '>=22.12.0'}
+
+  thunky@1.1.0:
+    resolution: {integrity: sha512-eHY7nBftgThBqOyHGVN+l8gF0BucP09fMo0oO/Lb0w1OF80dJv+lDVpXG60WMQvkcxAkNybKsrEIE3ZtKGmPrA==}
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
@@ -1152,6 +1261,22 @@ packages:
 
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
+
+  zigbee-herdsman-converters@26.148.0:
+    resolution: {integrity: sha512-QBG69uCbJXmWHF39dqQ//wc2G8YUCaBm71hO/Hvskyxh2qWcAFQURPIZ7yuVcj6f6VETaFbCi/BTaZLh/PAJ7w==}
+    engines: {node: ^22.2.0 || ^24 || ^26.13}
+
+  zigbee-herdsman@11.4.2:
+    resolution: {integrity: sha512-FhG//pjjDNPKSjT4slyA8RkPX5Cxitu+EhVpjMU498XhmEqCzuiOxkF+3UUsYpctofmreHvR7mGOi5pNBhzlcw==}
+    engines: {node: ^22.2.0 || ^24 || ^26.13}
+
+  zigbee-herdsman@11.4.3:
+    resolution: {integrity: sha512-flI4SGJ19IT5Bf69h7Pf2ES0hKz+82JdhS/MW9euYbifVXWjLIjAPNK8ShvhRdc2vhaxx0yR0Sf3+J8vStVLLg==}
+    engines: {node: ^22.2.0 || ^24 || ^26.13}
+
+  zigbee-on-host@0.3.4:
+    resolution: {integrity: sha512-TLE8LsnBCrh6Rjzt8qRv5OLxBCqunIa7nNVyQNVkkQbAPMcy5CQj9LsINuffYka2q8T0C3ownAOwh7V9yxQ4aA==}
+    engines: {node: '>=22.12.0'}
 
 snapshots:
 
@@ -1266,6 +1391,8 @@ snapshots:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
 
+  '@date-fns/tz@1.5.0': {}
+
   '@effect/platform-node-shared@4.1.7(effect@4.1.7)':
     dependencies:
       '@types/ws': 8.18.2
@@ -1319,6 +1446,8 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@leichtgewicht/ip-codec@2.0.5': {}
 
   '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
     dependencies:
@@ -1483,6 +1612,31 @@ snapshots:
       effect: 4.1.7
       tsgo: '@typescript/native-preview@7.0.0-dev.20260707.2'
 
+  '@serialport/bindings-cpp@13.0.1':
+    dependencies:
+      '@serialport/bindings-interface': 1.2.2
+      '@serialport/parser-readline': 13.0.0
+      debug: 4.4.0
+      node-addon-api: 8.3.0
+      node-gyp-build: 4.8.4
+    transitivePeerDependencies:
+      - supports-color
+
+  '@serialport/bindings-interface@1.2.2': {}
+
+  '@serialport/parser-delimiter@13.0.0': {}
+
+  '@serialport/parser-readline@13.0.0':
+    dependencies:
+      '@serialport/parser-delimiter': 13.0.0
+
+  '@serialport/stream@13.0.0':
+    dependencies:
+      '@serialport/bindings-interface': 1.2.2
+      debug: 4.4.0
+    transitivePeerDependencies:
+      - supports-color
+
   '@solidjs/babel-plugin@2.0.2(@babel/core@7.29.13)':
     dependencies:
       '@babel/core': 7.29.13
@@ -1568,6 +1722,11 @@ snapshots:
 
   baseline-browser-mapping@2.11.46: {}
 
+  bonjour-service@1.4.4:
+    dependencies:
+      fast-deep-equal: 3.1.5
+      multicast-dns: 7.2.5
+
   browserslist@4.30.0:
     dependencies:
       baseline-browser-mapping: 2.11.46
@@ -1582,9 +1741,19 @@ snapshots:
 
   csstype@3.2.4: {}
 
+  debounce@4.0.0: {}
+
+  debug@4.4.0:
+    dependencies:
+      ms: 2.1.3
+
   debug@4.4.3:
     dependencies:
       ms: 2.1.3
+
+  dns-packet@5.6.1:
+    dependencies:
+      '@leichtgewicht/ip-codec': 2.0.5
 
   effect@4.1.7: {}
 
@@ -1594,9 +1763,15 @@ snapshots:
 
   escalade@3.2.0: {}
 
+  fast-deep-equal@3.1.5: {}
+
   gensync@1.0.0-beta.2: {}
 
   html-entities@2.3.3: {}
+
+  iconv-lite@0.7.4:
+    dependencies:
+      safer-buffer: 2.1.2
 
   js-tokens@4.0.0: {}
 
@@ -1609,6 +1784,15 @@ snapshots:
       yallist: 3.1.1
 
   ms@2.1.3: {}
+
+  multicast-dns@7.2.5:
+    dependencies:
+      dns-packet: 5.6.1
+      thunky: 1.1.0
+
+  node-addon-api@8.3.0: {}
+
+  node-gyp-build@4.8.4: {}
 
   node-releases@2.0.71: {}
 
@@ -1673,7 +1857,11 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.2.19
       '@rolldown/binding-win32-x64-msvc': 1.2.19
 
+  safer-buffer@2.1.2: {}
+
   semver@6.3.2: {}
+
+  semver@7.8.6: {}
 
   seroval-plugins@1.9.4(seroval@1.9.11):
     dependencies:
@@ -1681,11 +1869,15 @@ snapshots:
 
   seroval@1.9.11: {}
 
+  slip@1.0.2: {}
+
   solid-js@2.0.3:
     dependencies:
       '@solidjs/signals': 2.0.6
       seroval: 1.9.11
       seroval-plugins: 1.9.4(seroval@1.9.11)
+
+  thunky@1.1.0: {}
 
   tslib@2.9.1:
     optional: true
@@ -1705,3 +1897,41 @@ snapshots:
   ws@8.23.3: {}
 
   yallist@3.1.1: {}
+
+  zigbee-herdsman-converters@26.148.0:
+    dependencies:
+      iconv-lite: 0.7.4
+      semver: 7.8.6
+      zigbee-herdsman: 11.4.2
+    transitivePeerDependencies:
+      - supports-color
+
+  zigbee-herdsman@11.4.2:
+    dependencies:
+      '@date-fns/tz': 1.5.0
+      '@serialport/bindings-cpp': 13.0.1
+      '@serialport/parser-delimiter': 13.0.0
+      '@serialport/stream': 13.0.0
+      bonjour-service: 1.4.4
+      debounce: 4.0.0
+      fast-deep-equal: 3.1.5
+      slip: 1.0.2
+      zigbee-on-host: 0.3.4
+    transitivePeerDependencies:
+      - supports-color
+
+  zigbee-herdsman@11.4.3:
+    dependencies:
+      '@date-fns/tz': 1.5.0
+      '@serialport/bindings-cpp': 13.0.1
+      '@serialport/parser-delimiter': 13.0.0
+      '@serialport/stream': 13.0.0
+      bonjour-service: 1.4.4
+      debounce: 4.0.0
+      fast-deep-equal: 3.1.5
+      slip: 1.0.2
+      zigbee-on-host: 0.3.4
+    transitivePeerDependencies:
+      - supports-color
+
+  zigbee-on-host@0.3.4: {}

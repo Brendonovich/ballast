@@ -105,6 +105,12 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
   transport, framing, protobuf codec and `GET_STATUS`; `@ballast/google-cast`
   exposes `.handle` and direct `getStatus` on `GoogleCastHandle`. Connections are
   lazy and reused; failures/timeouts close the connection for the next query.
+- **Zigbee:** `@ballast/effect-zigbee` wraps `zigbee-herdsman` and
+  `zigbee-herdsman-converters` as a coordinator network driver with USB adapter
+  autodetection, database/backup directory configuration, background
+  reconnect/retry, decoded device events, `devices()` and `permitJoin()`.
+  `@ballast/zigbee` exposes `Zigbee.Network` (handle, direct
+  `events`/`devices`/`permitJoin`) and `Zigbee.Events.subscribe`.
 - **WebSocket:** expose a plain resolved server API (address/run) via
   `.handle`, keeping direct convenience methods.
 - **Twitch:** `helix(request)` stays bind-and-use with Runtime for permission
