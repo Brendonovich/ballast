@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type { ResourceDefinition } from "@ballast/core";
 import { Effect, Schema } from "effect";
 import {
@@ -53,10 +52,6 @@ export type ZigbeeNetworkConfigType = Schema.Schema.Type<
   typeof ZigbeeNetworkConfigSchema
 >;
 
-/** Default persistent Zigbee data directory, relative to the current working directory. */
-export const defaultZigbeeDatabaseDirectory = (networkId: string): string =>
-  join(".ballast", "zigbee", networkId);
-
 export interface MakeZigbeeNetworkResourceOptions {
   readonly createController?: ZigbeeConnectOptions["createController"];
 }
@@ -69,15 +64,14 @@ export const makeZigbeeNetworkResource = (
   validate: (config) => {
     const input: ZigbeeNetworkConfig = {
       ...config,
-      databaseDirectory: config.databaseDirectory ?? defaultZigbeeDatabaseDirectory("validate"),
+      databaseDirectory: config.databaseDirectory ?? ".ballast",
     };
     return validateZigbeeNetworkConfig(input).pipe(
       Effect.mapError((error) => new Error(error.message)),
     );
   },
   connect: (config, context) => {
-    const databaseDirectory =
-      config.databaseDirectory ?? defaultZigbeeDatabaseDirectory(context.id);
+    const databaseDirectory = config.databaseDirectory ?? context.dataDirectory;
     return connectZigbeeNetwork(
       { ...config, databaseDirectory },
       {

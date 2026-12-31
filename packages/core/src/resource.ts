@@ -36,6 +36,12 @@ export interface ResourceConnectContext {
   readonly credentialFields?: ReadonlyArray<ResourceCredentialFieldReference>;
   /** Capabilities of already-connected resource dependencies. */
   readonly resources?: ResourceCapabilities;
+  /**
+   * Persistent directory reserved for this resource under
+   * `<projectRoot>/.ballast/resources/<encoded resource id>`. Reading the
+   * property creates the directory on first access.
+   */
+  readonly dataDirectory: string;
   /** Report a later connection lifecycle change, e.g. reconnecting after a dropped socket. */
   readonly reportStatus: (status: ResourceStatus, detail?: string) => void;
 }

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { NodePath } from "@effect/platform-node";
@@ -137,8 +139,11 @@ test("keeps running when coordinator startup fails and rejects invalid config", 
   assert.equal(created, 0);
 });
 
-test("defaults databaseDirectory under .ballast/zigbee/<id> and allows override", async () => {
-  const capture = async (config: Record<string, unknown>): Promise<string | undefined> => {
+test("defaults databaseDirectory to the core resource data directory and allows override", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "ballast-zigbee-data-"));
+  const capture = async (
+    config: Record<string, unknown>,
+  ): Promise<string | undefined> => {
     resetFixtureState();
     zigbeeFixtureState.exercise = false;
     let seen: string | undefined;
@@ -155,6 +160,7 @@ test("defaults databaseDirectory under .ballast/zigbee/<id> and allows override"
           }),
         ],
         config,
+        { dataRoot },
       ).pipe(Effect.provide(NodePath.layer)),
     );
     await Effect.runPromise(waitFor(() => zigbeeFixtureState.ready).pipe(Effect.timeout("2 seconds")));
@@ -162,12 +168,15 @@ test("defaults databaseDirectory under .ballast/zigbee/<id> and allows override"
     return seen;
   };
 
-  assert.equal(
-    await capture({ zigbee: { reconnectDelayMs: 10 } }),
-    join(".ballast", "zigbee", "zigbee"),
-  );
-  assert.equal(
-    await capture({ zigbee: { databaseDirectory: "custom/zigbee", reconnectDelayMs: 10 } }),
-    "custom/zigbee",
-  );
+  try {
+    const defaultPath = join(dataRoot, "zigbee");
+    assert.equal(await capture({ zigbee: { reconnectDelayMs: 10 } }), defaultPath);
+    assert.equal(existsSync(defaultPath), true);
+    assert.equal(
+      await capture({ zigbee: { databaseDirectory: "custom/zigbee", reconnectDelayMs: 10 } }),
+      "custom/zigbee",
+    );
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
 });

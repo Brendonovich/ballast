@@ -592,7 +592,10 @@ pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
   an Effect Schema for its JSON config, and a scoped `connect` function that
   builds its runtime capability. Core `ScriptHost` records generic
   `{ kind, name }` declarations; core `Runtime` resolves capabilities by stable
-  resource identity. Core has no OBS imports, names or methods.
+  resource identity. Each resource's connect context also exposes a persistent
+  `dataDirectory` under `<script directory>/.ballast/resources/<encoded resource id>`
+  (created lazily when read; `runScript`'s `dataRoot` option overrides the root).
+  Core has no OBS imports, names or methods.
 - **Isolated OBS package.** `packages/obs/` owns the `obs.connection` kind, its
   `OBSConfigSchema`, `OBS.connection`, per-resource runtime keys, and Sceneify
   live-socket wiring. The default OBS connection is a stable reconnecting
