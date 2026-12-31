@@ -2,3 +2,10 @@ packages:
   - "packages/*"
 minimumReleaseAgeExclude:
   - zigbee-herdsman@11.4.3
+allowBuilds:
+  "@serialport/bindings-cpp": true
+permissions:
+  solid-js:
+    skills: []
+  "@solidjs/web":
+    skills: []
