@@ -4,7 +4,8 @@ import { Zigbee } from "@ballast/zigbee";
 
 export default Ballast.script(function* () {
   const zigbee = yield* Zigbee.Network("zigbee");
-  const events = yield* Zigbee.Events.subscribe(zigbee, { id: "zigbee-events" });
+  const remote = yield* Zigbee.Device("remote", { network: zigbee });
+  const events = yield* Zigbee.Events.subscribe(remote, { id: "remote-events" });
 
   return events.forEach((event) => {
     if (event.type !== "message" || event.action === undefined) return Effect.void;

@@ -1,9 +1,17 @@
-import type { ResourceDefinition } from "@ballast/core";
+import {
+  isResourceDependencyRequirement,
+  requireResourceCapability,
+  type ResourceDefinition,
+} from "@ballast/core";
 import { Effect, Schema } from "effect";
 import {
   connectZigbeeNetwork,
+  isValidZigbeeIeee,
+  makeZigbeeDevice,
   validateZigbeeNetworkConfig,
+  ZigbeeUnavailable,
   type ZigbeeConnectOptions,
+  type ZigbeeDeviceApi,
   type ZigbeeNetworkApi,
   type ZigbeeNetworkConfig,
 } from "@ballast/effect-zigbee";
@@ -52,6 +60,56 @@ export type ZigbeeNetworkConfigType = Schema.Schema.Type<
   typeof ZigbeeNetworkConfigSchema
 >;
 
+export const zigbeeDeviceKind = "zigbee.device";
+
+export const ZigbeeDeviceConfigSchema: Schema.Struct<{
+  readonly ieee: Schema.String;
+}> = Schema.Struct({
+  ieee: Schema.String,
+});
+
+export type ZigbeeDeviceConfigType = Schema.Schema.Type<
+  typeof ZigbeeDeviceConfigSchema
+>;
+
+const validateZigbeeDeviceConfig = (
+  config: ZigbeeDeviceConfigType,
+): Effect.Effect<void, Error> =>
+  Effect.gen(function* () {
+    if (!isValidZigbeeIeee(config.ieee)) {
+      return yield* Effect.fail(
+        new Error("ieee must be a 16-digit hex address prefixed with 0x"),
+      );
+    }
+  });
+
+export const zigbeeDeviceResource: ResourceDefinition<
+  ZigbeeDeviceConfigType,
+  ZigbeeDeviceApi
+> = {
+  kind: zigbeeDeviceKind,
+  config: ZigbeeDeviceConfigSchema,
+  validate: validateZigbeeDeviceConfig,
+  connect: (config, context) =>
+    Effect.gen(function* () {
+      const dependency = (context.requirements ?? []).find(
+        isResourceDependencyRequirement,
+      );
+      if (dependency === undefined) {
+        return yield* Effect.fail(
+          new ZigbeeUnavailable({
+            reason: `Device resource "${context.id}" was not declared with a Zigbee network dependency`,
+          }),
+        );
+      }
+      const network = requireResourceCapability<ZigbeeNetworkApi>(
+        context,
+        dependency.id,
+      );
+      return makeZigbeeDevice(network, config.ieee);
+    }),
+};
+
 export interface MakeZigbeeNetworkResourceOptions {
   readonly createController?: ZigbeeConnectOptions["createController"];
 }
@@ -89,4 +147,4 @@ export const zigbeeNetworkResource: ResourceDefinition<
   ZigbeeNetworkApi
 > = makeZigbeeNetworkResource();
 
-export const zigbeeResources = [zigbeeNetworkResource] as const;
+export const zigbeeResources = [zigbeeNetworkResource, zigbeeDeviceResource] as const;

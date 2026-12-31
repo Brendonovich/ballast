@@ -111,7 +111,9 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
   resource data directory (overridable via `databaseDirectory`), background
   reconnect/retry, decoded device events, `devices()` and `permitJoin()`.
   `@ballast/zigbee` exposes `Zigbee.Network` (handle, direct
-  `events`/`devices`/`permitJoin`) and `Zigbee.Events.subscribe`.
+  `events`/`devices`/`permitJoin`), light-weight `Zigbee.Device` views
+  (non-owning, IEEE selected in config, filtered events/info), and
+  `Zigbee.Events.subscribe` for either source.
 - **WebSocket:** expose a plain resolved server API (address/run) via
   `.handle`, keeping direct convenience methods.
 - **Twitch:** `helix(request)` stays bind-and-use with Runtime for permission
