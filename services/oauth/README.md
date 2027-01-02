@@ -5,11 +5,12 @@ A small stateless OAuth relay for Cloudflare Workers, written in Blood with
 authenticate with OAuth services such as Twitch without shipping the provider's
 client secret to every machine.
 
-The Worker holds provider client ids/secrets (from Worker secrets read through
-`artery.Vars`) and a single registered HTTPS callback URL per provider. A
-provider id is the normalized OAuth domain/subpath (for example `twitch.tv`
-or `twitch.tv/bot`; the latter is URL-encoded as `twitch.tv%2Fbot` in relay
-paths). The local process starts a loopback HTTP server, opens the browser at
+The Worker holds provider client ids/secrets in the `OAUTH_PROVIDERS` JSON
+secret (read through `artery.Vars`) and a single registered HTTPS callback URL
+per provider. A provider id is the normalized OAuth domain/subpath (for example
+`twitch.tv` or `twitch.tv/bot`; the latter is URL-encoded as `twitch.tv%2Fbot`
+in relay paths), and lookup is an exact match in the `OAUTH_PROVIDERS` map.
+The local process starts a loopback HTTP server, opens the browser at
 the relay's `/oauth/<provider>/authorize` endpoint, and receives the result
 back at its localhost callback. The relay exchanges the authorization code server-side
 through `artery.Fetch`, then delivers the tokens to the localhost callback in
@@ -56,13 +57,33 @@ pnpm oauth:deploy                    # build, then cf deploy
 ```
 
 `services/oauth/cloudflare.config.ts` names the Worker `ballast-oauth` and
-declares the secret bindings `OAUTH_STATE_SECRET`, `TWITCH_CLIENT_ID` and
-`TWITCH_CLIENT_SECRET`, plus optional text vars `PUBLIC_ORIGIN`,
-`TWITCH_AUTHORIZATION_URL` and `TWITCH_TOKEN_URL`. Register
-`https://<relay-host>/oauth/twitch.tv/callback` as the redirect URL in the
-Twitch developer console (subpath provider ids use their own URL-encoded
-callback path). Sign in with `npx cf auth login` and set the Worker secrets
-with `cf` before deploying.
+declares the secret bindings `OAUTH_STATE_SECRET` and `OAUTH_PROVIDERS`, plus
+the optional text var `PUBLIC_ORIGIN`. `OAUTH_PROVIDERS` is a JSON object
+keyed by exact provider id (domain/subpath), for example:
+
+```json
+{
+  "twitch.tv": {
+    "client_id": "...",
+    "client_secret": "...",
+    "authorization_url": "https://id.twitch.tv/oauth2/authorize",
+    "token_url": "https://id.twitch.tv/oauth2/token"
+  },
+  "twitch.tv/bot": {
+    "client_id": "...",
+    "client_secret": "...",
+    "authorization_url": "https://id.twitch.tv/oauth2/authorize",
+    "token_url": "https://id.twitch.tv/oauth2/token"
+  }
+}
+```
+
+Register `https://<relay-host>/oauth/<provider>/callback` as the redirect URL
+for each configured provider id in the provider's developer console (for
+example `https://<relay-host>/oauth/twitch.tv/callback`, or the URL-encoded
+`https://<relay-host>/oauth/twitch.tv%2Fbot/callback` for `twitch.tv/bot`).
+Sign in with `npx cf auth login` and set the Worker secrets with `cf` before
+deploying.
 
 Ballast's local runtime defaults to
 `https://ballast-oauth.brendonovich.workers.dev`; override it per account with

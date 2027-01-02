@@ -2,10 +2,10 @@ namespace oauth.tests;
 
 fn configure_relay() needs { artery.VarsControl } {
     artery.VarsControl.set("OAUTH_STATE_SECRET", "test-state-secret")
-    artery.VarsControl.set("TWITCH_CLIENT_ID", "client-1")
-    artery.VarsControl.set("TWITCH_CLIENT_SECRET", "secret-1")
-    artery.VarsControl.set("TWITCH_AUTHORIZATION_URL", "https://id.twitch.tv/oauth2/authorize")
-    artery.VarsControl.set("TWITCH_TOKEN_URL", "https://id.twitch.tv/oauth2/token")
+    artery.VarsControl.set(
+        "OAUTH_PROVIDERS",
+        "{\"twitch.tv\":{\"client_id\":\"client-1\",\"client_secret\":\"secret-1\",\"authorization_url\":\"https://id.twitch.tv/oauth2/authorize\",\"token_url\":\"https://id.twitch.tv/oauth2/token\"},\"twitch.tv/bot\":{\"client_id\":\"bot-client\",\"client_secret\":\"bot-secret\",\"authorization_url\":\"https://id.twitch.tv/oauth2/authorize\",\"token_url\":\"https://id.twitch.tv/oauth2/token\"}}",
+    )
     artery.VarsControl.set("PUBLIC_ORIGIN", "https://relay.test")
 }
 
@@ -91,7 +91,7 @@ test "health and authorize routes redirect to the provider and reject non-loopba
     provide { artery.Testing, oauth.App.Live } {
         configure_relay()
         let health = oauth.App.handle(artery.Request.of("GET", "/health"))
-        assert health.status == 200 && health.text_body() == "{\"ok\":true,\"providers\":[\"twitch.tv\"]}"
+        assert health.status == 200 && health.text_body() == "{\"ok\":true,\"providers\":[\"twitch.tv\",\"twitch.tv/bot\"]}"
 
         let authorize = oauth.App.handle(
             artery.Request.of(
@@ -117,6 +117,7 @@ test "health and authorize routes redirect to the provider and reject non-loopba
         assert subpath.status == 302
         let subpath_location: str = subpath.headers.get("location") ?? ""
         assert subpath_location.starts_with("https://id.twitch.tv/oauth2/authorize?")
+        assert subpath_location.contains("client_id=bot-client")
         assert subpath_location.contains("redirect_uri=https%3A%2F%2Frelay.test%2Foauth%2Ftwitch.tv%252Fbot%2Fcallback")
 
         let bad = oauth.App.handle(

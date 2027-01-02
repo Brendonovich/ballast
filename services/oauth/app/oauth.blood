@@ -5,6 +5,7 @@ namespace oauth;
 // the caller's own state; tokens are exchanged with the provider's client
 // secret and posted straight to the localhost callback. Nothing is stored.
 
+@derive(std.Json)
 pub struct Provider {
     pub client_id: str,
     pub client_secret: str,
@@ -15,7 +16,7 @@ pub struct Provider {
 pub struct Config {
     pub state_secret: str,
     pub public_origin: str,
-    pub twitch: Option<Provider>,
+    pub providers: std.Map<str, Provider>,
 }
 
 @derive(std.Json)
@@ -379,49 +380,33 @@ fn env_or(name: str, fallback: str) -> str needs { artery.Vars } {
     }
 }
 
+fn load_providers(raw: str) -> std.Map<str, Provider> {
+    if raw.len == 0u64 { return std.Map.new<str, Provider>() }
+    try {
+        std.json.decode<std.Map<str, Provider>>(raw)?
+    } catch {
+        std.json.Bad { .. } => std.Map.new<str, Provider>(),
+    }
+}
+
 fn load_config() -> Config needs { artery.Vars } {
     let secret: str = env_or("OAUTH_STATE_SECRET", "")
     let public_origin: str = env_or("PUBLIC_ORIGIN", "")
-    let client_id: str = env_or("TWITCH_CLIENT_ID", "")
-    let client_secret: str = env_or("TWITCH_CLIENT_SECRET", "")
-    let twitch: Option<Provider> = if client_id.len > 0u64 && client_secret.len > 0u64 {
-        Option.Some {
-            value: Provider {
-                client_id,
-                client_secret,
-                authorization_url: env_or("TWITCH_AUTHORIZATION_URL", "https://id.twitch.tv/oauth2/authorize"),
-                token_url: env_or("TWITCH_TOKEN_URL", "https://id.twitch.tv/oauth2/token"),
-            },
-        }
-    } else {
-        Option.None
-    }
+    let providers: std.Map<str, Provider> = load_providers(env_or("OAUTH_PROVIDERS", ""))
     Config {
         state_secret: secret,
         public_origin,
-        twitch,
+        providers,
     }
-}
-
-fn is_twitch_provider(name: str) -> bool {
-    if name == "twitch.tv" { return true }
-    if name.starts_with("twitch.tv/") && name.len > 10u64 { return true }
-    false
 }
 
 fn provider_for(config: Config, name: str) -> Option<Provider> {
-    if !is_twitch_provider(name) { return Option.None }
-    match config.twitch {
-        Option.Some { value } => Option.Some { value: value.clone() },
-        Option.None => Option.None,
-    }
+    config.providers.lookup_str(name)
 }
 
 fn health_answer(config: Config) -> artery.Response {
-    let providers: str = match config.twitch {
-        Option.Some { .. } => "[\"twitch.tv\"]",
-        Option.None => "[]",
-    }
+    let names: Vec<str> = std.Map.keys(config.providers)
+    let providers: str = std.json.encode(names)
     let res: artery.Response = artery.Response.json(200, "{\"ok\":true,\"providers\":${providers}}")
     res.headers.set("cache-control", "no-store")
     res

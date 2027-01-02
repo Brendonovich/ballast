@@ -471,7 +471,8 @@ after validation and never connects resources.
 
 The relay lives in `services/oauth`, an `artery` Cloudflare Worker written in
 Blood. Provider ids are the normalized `oauth` domain/subpath (for Twitch,
-`twitch.tv`, with URL-encoded subpaths such as `twitch.tv%2Fbot`). Its
+`twitch.tv`, with URL-encoded subpaths such as `twitch.tv%2Fbot`), and the
+Worker resolves each id from its `OAUTH_PROVIDERS` JSON configuration. Its
 `GET /oauth/<provider>/authorize` endpoint only accepts loopback
 `http://localhost:port`, `http://127.0.0.1:port` or `http://[::1]:port`
 redirect URIs, signs its state with HMAC-SHA256, exchanges the provider
