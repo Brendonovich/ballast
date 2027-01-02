@@ -150,17 +150,25 @@ await check("plan matches the expected OBS manifest and opens no socket", async 
             ],
           },
         },
-        main: {
+        resources: {
           type: "object",
+          description: "Resource configs keyed by resource id",
           properties: {
-            url: { type: "string" },
-            password: { anyOf: [{ type: "string" }, { type: "null" }] },
+            main: {
+              type: "object",
+              properties: {
+                url: { type: "string" },
+                password: { anyOf: [{ type: "string" }, { type: "null" }] },
+              },
+              required: ["url"],
+              additionalProperties: true,
+            },
           },
-          required: ["url"],
-          additionalProperties: true,
+          required: ["main"],
+          additionalProperties: false,
         },
       },
-      required: ["main"],
+      required: ["resources"],
       additionalProperties: false,
     },
   });
@@ -173,30 +181,43 @@ await check("plan rejects a duplicate resource id across kinds", async () => {
 });
 
 await check("preflight validates config, env refs, and never connects", async () => {
-  const valid = tempConfig({ main: { url: "ws://localhost:4455" } });
+  const valid = tempConfig({ resources: { main: { url: "ws://localhost:4455" } } });
   const ok = await spawnCapture(["preflight", "examples/obs/index.ts", valid.path]);
   assert.equal(ok.code, 0, ok.stderr);
   assert.match(ok.stdout, /Resources/);
   assert.match(ok.stdout, /✓ main \(obs\.connection\)/);
   assert.match(ok.stdout, /preflight passed/);
 
-  const envConfig = tempConfig({ main: { url: "{env:BALLAST_BLOOD_TEST_URL}" } });
+  const envConfig = tempConfig({ resources: { main: { url: "{env:BALLAST_BLOOD_TEST_URL}" } } });
   const envOk = await spawnCapture(["preflight", "examples/obs/index.ts", envConfig.path], {
     env: { BALLAST_BLOOD_TEST_URL: "ws://localhost:4455" },
   });
   assert.equal(envOk.code, 0, envOk.stderr);
   assert.match(envOk.stdout, /preflight passed/);
 
-  const missingConfig = tempConfig({ main: { url: "{env:BALLAST_BLOOD_TEST_UNSET}" } });
+  const missingConfig = tempConfig({ resources: { main: { url: "{env:BALLAST_BLOOD_TEST_UNSET}" } } });
   const missing = await spawnCapture(["preflight", "examples/obs/index.ts", missingConfig.path]);
   assert.equal(missing.code, 1);
   assert.match(missing.stdout, /Environment variable "BALLAST_BLOOD_TEST_UNSET" is not set/);
   assert.match(missing.stdout, /main\.url/);
 
-  const invalidConfig = tempConfig({ main: { url: 123 } });
+  const invalidConfig = tempConfig({ resources: { main: { url: 123 } } });
   const invalid = await spawnCapture(["preflight", "examples/obs/index.ts", invalidConfig.path]);
   assert.equal(invalid.code, 1);
   assert.match(invalid.stdout, /Invalid config/);
+});
+
+await check("preflight auto-migrates a legacy config file", async () => {
+  const legacy = tempConfig({
+    $schema: "./.ballast/ballast.config.schema.json",
+    main: { url: "ws://localhost:4455" },
+  });
+  const result = await spawnCapture(["preflight", "examples/obs/index.ts", legacy.path]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(legacy.path, "utf8")), {
+    $schema: "./.ballast/ballast.config.schema.json",
+    resources: { main: { url: "ws://localhost:4455" } },
+  });
 });
 
 await check("schema writes the draft-07 config schema and sets $schema", async () => {
@@ -211,18 +232,18 @@ await check("schema writes the draft-07 config schema and sets $schema", async (
   assert.deepEqual(printedSchema, manifest.configSchema);
   const configText = readFileSync(path, "utf8");
   assert.ok(configText.includes('"$schema": "./.ballast/ballast.config.schema.json"'));
-  assert.ok(configText.indexOf('"$schema"') < configText.indexOf('"main"'));
+  assert.ok(configText.indexOf('"$schema"') < configText.indexOf('"resources"'));
   const config = JSON.parse(configText);
   assert.deepEqual(config, {
     $schema: "./.ballast/ballast.config.schema.json",
-    main: { url: "ws://localhost:4455" },
+    resources: { main: { url: "ws://localhost:4455" } },
   });
 });
 
 await check("run executes OBS calls and script logs in plain mode", async () => {
   const server = await startMockObs();
   try {
-    const { path } = tempConfig({ main: { url: `ws://127.0.0.1:${server.port}` } });
+    const { path } = tempConfig({ resources: { main: { url: `ws://127.0.0.1:${server.port}` } } });
     const result = await spawnCapture(["run", "blood/fixtures/run-calls.ts", path]);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /cycled 2 scenes/);
@@ -247,7 +268,7 @@ await check("run executes OBS calls and script logs in plain mode", async () => 
 await check("run delivers OBS events to top-level subscriptions", async () => {
   const server = await startMockObs();
   try {
-    const { path } = tempConfig({ main: { url: `ws://127.0.0.1:${server.port}` } });
+    const { path } = tempConfig({ resources: { main: { url: `ws://127.0.0.1:${server.port}` } } });
     const child = spawn(binary, ["run", "blood/fixtures/run-sub.ts", path], {
       cwd: root,
       env: { ...process.env, NO_COLOR: "1" },
@@ -272,7 +293,7 @@ await check("run delivers OBS events to top-level subscriptions", async () => {
 await check("run reconnects OBS and waiting calls continue", async () => {
   const server = await startMockObs({ dropAfterScene: "First", dropDelayMs: 40 });
   try {
-    const { path } = tempConfig({ main: { url: `ws://127.0.0.1:${server.port}` } });
+    const { path } = tempConfig({ resources: { main: { url: `ws://127.0.0.1:${server.port}` } } });
     const result = await spawnCapture(["run", "blood/fixtures/run-wait-reconnect.ts", path], { timeoutMs: 12000 });
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /second call ok/);
@@ -290,7 +311,7 @@ await check("run reconnects OBS and waiting calls continue", async () => {
 await check("run rejects invalid config before connecting", async () => {
   const server = await startMockObs();
   try {
-    const { path } = tempConfig({ main: { url: 42 } });
+    const { path } = tempConfig({ resources: { main: { url: 42 } } });
     const result = await spawnCapture(["run", "blood/fixtures/run-calls.ts", path]);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Invalid config for resource "main"/);

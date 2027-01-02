@@ -45,12 +45,23 @@ test("plan exposes generic declarations with OBS config schema and opens no sock
     },
     definitions: {},
   });
-  assert.deepEqual((manifest.configSchema as { required: Array<string> }).required, ["main"]);
-  const properties = (manifest.configSchema as {
-    properties: Record<string, unknown>;
-  }).properties;
-  assert.ok("$schema" in properties);
-  assert.deepEqual(properties.main, declaration.configSchema.schema);
+  const configSchema = manifest.configSchema as {
+    required: Array<string>;
+    properties: {
+      $schema: unknown;
+      resources: {
+        properties: Record<string, unknown>;
+        required: Array<string>;
+      };
+    };
+  };
+  assert.deepEqual(configSchema.required, ["resources"]);
+  assert.ok("$schema" in configSchema.properties);
+  assert.deepEqual(configSchema.properties.resources.required, ["main"]);
+  assert.deepEqual(
+    configSchema.properties.resources.properties.main,
+    declaration.configSchema.schema,
+  );
 });
 
 test("plan rejects a resource id reused by a different resource kind", async () => {
@@ -80,14 +91,14 @@ test("preflight validates config without connecting any resource", async () => {
     }),
   ];
   const results = await Effect.runPromise(
-    preflightScript(example, resources, { main: { url: "mock://main" } }).pipe(
+    preflightScript(example, resources, { resources: { main: { url: "mock://main" } } }).pipe(
       Effect.provide(NodePath.layer),
     ),
   );
   assert.deepEqual(results.credentials, []);
   assert.deepEqual(results.resources, [{ id: "main", kind: "obs.connection", ok: true }]);
   const failed = await Effect.runPromise(
-    preflightScript(example, resources, { main: { url: 123 } }).pipe(
+    preflightScript(example, resources, { resources: { main: { url: 123 } } }).pipe(
       Effect.provide(NodePath.layer),
     ),
   );
@@ -111,12 +122,38 @@ test("invalid config is rejected before any connection is opened", async () => {
     () =>
       Effect.runPromise(
         runScript(example, resources, {
-          main: { url: 123 },
+          resources: { main: { url: 123 } },
         }).pipe(Effect.provide(NodePath.layer)),
       ),
     /Invalid config for resource "main"/,
   );
   assert.equal(connectCalls, 0);
+});
+
+test("rejects resource config outside the resources section", async () => {
+  const resources = [
+    makeOBSConnectionResource({
+      createSocket: () => Effect.die(new Error("must not connect")),
+    }),
+  ];
+  await assert.rejects(
+    () =>
+      Effect.runPromise(
+        preflightScript(example, resources, { main: { url: "mock://main" } }).pipe(
+          Effect.provide(NodePath.layer),
+        ),
+      ),
+    /Top-level config key "main" is not allowed; put resource configs under "resources"/,
+  );
+  await assert.rejects(
+    () =>
+      Effect.runPromise(
+        runScript(example, resources, { main: { url: "mock://main" } }).pipe(
+          Effect.provide(NodePath.layer),
+        ),
+      ),
+    /Top-level config key "main" is not allowed; put resource configs under "resources"/,
+  );
 });
 
 test("config fields resolve {env:NAME} environment variables", async () => {
@@ -139,8 +176,10 @@ test("config fields resolve {env:NAME} environment variables", async () => {
   try {
     const results = await Effect.runPromise(
       preflightScript(twoConnections, resources, {
-        main: { url: `{env:${urlName}}`, password: `{env:${passwordName}}` },
-        secondary: { url: "mock://secondary" },
+        resources: {
+          main: { url: `{env:${urlName}}`, password: `{env:${passwordName}}` },
+          secondary: { url: "mock://secondary" },
+        },
       }).pipe(Effect.provide(NodePath.layer)),
     );
     assert.deepEqual(results.resources, [
@@ -150,15 +189,19 @@ test("config fields resolve {env:NAME} environment variables", async () => {
 
     await Effect.runPromise(
       runScript(twoConnections, resources, {
-        main: { url: `{env:${urlName}}`, password: `prefix-{env:${passwordName}}-suffix` },
-        secondary: { url: "mock://secondary" },
+        resources: {
+          main: { url: `{env:${urlName}}`, password: `prefix-{env:${passwordName}}-suffix` },
+          secondary: { url: "mock://secondary" },
+        },
       }).pipe(Effect.provide(NodePath.layer)),
     );
     assert.deepEqual(configs.get("mock://env-main"), { password: "prefix-env-secret-suffix" });
     assert.deepEqual(configs.get("mock://secondary"), {});
 
     const missing = await Effect.runPromise(
-      preflightScript(example, resources, { main: { url: "{env:BALLAST_TEST_UNSET_VAR}" } }).pipe(
+      preflightScript(example, resources, {
+        resources: { main: { url: "{env:BALLAST_TEST_UNSET_VAR}" } },
+      }).pipe(
         Effect.provide(NodePath.layer),
       ),
     );
@@ -172,7 +215,9 @@ test("config fields resolve {env:NAME} environment variables", async () => {
     await assert.rejects(
       () =>
         Effect.runPromise(
-          runScript(example, resources, { main: { url: "{env:BALLAST_TEST_UNSET_VAR}" } }).pipe(
+          runScript(example, resources, {
+            resources: { main: { url: "{env:BALLAST_TEST_UNSET_VAR}" } },
+          }).pipe(
             Effect.provide(NodePath.layer),
           ),
         ),
@@ -202,8 +247,10 @@ test("two named OBS connections resolve distinct configs via Sceneify MockOBSSoc
   ];
   await Effect.runPromise(
     runScript(twoConnections, resources, {
-      main: { url: "mock://main" },
-      secondary: { url: "mock://secondary", password: "secret" },
+      resources: {
+        main: { url: "mock://main" },
+        secondary: { url: "mock://secondary", password: "secret" },
+      },
     }).pipe(Effect.provide(NodePath.layer)),
   );
 
@@ -230,7 +277,7 @@ test("obs.layer composes with Sceneify.layer to sync and activate a scene", asyn
   ];
   await Effect.runPromise(
     runScript(sceneifyFixture, resources, {
-      "main": { url: "mock://main" },
+      resources: { "main": { url: "mock://main" } },
     }).pipe(Effect.provide(NodePath.layer)),
   );
   assert.equal(mock.snapshot().currentProgramSceneName, "Main");
@@ -254,11 +301,13 @@ test("the Sceneify example runs through a Sceneify MockOBSSocket", async () => {
   ];
   const fiber = Effect.runFork(
     runScript(sceneifyExample, resources, {
-      main: { url: "mock://main" },
-      broadcaster: {
-        clientId: "client-id",
-        userId: "1337",
-        auth: { type: "accessToken", accessToken: "token" },
+      resources: {
+        main: { url: "mock://main" },
+        broadcaster: {
+          clientId: "client-id",
+          userId: "1337",
+          auth: { type: "accessToken", accessToken: "token" },
+        },
       },
     }).pipe(Effect.provide(NodePath.layer)),
   );
@@ -283,7 +332,7 @@ test("a directly provided layer does not build during plan and is shared by the 
 
   const fiber = Effect.runFork(
     runScript(sharedLayerFixture, resources, {
-      "main": { url: "mock://main" },
+      resources: { "main": { url: "mock://main" } },
     }).pipe(Effect.provide(NodePath.layer)),
   );
 
@@ -324,7 +373,7 @@ test("top-level OBS event subscriptions handle events", async () => {
   });
   const fiber = Effect.runFork(
     runScript(example, resources, {
-      "main": { url: "mock://main" },
+      resources: { "main": { url: "mock://main" } },
     }).pipe(
       Effect.provide(NodePath.layer),
       Effect.provide(Logger.layer([logger])),
@@ -348,7 +397,7 @@ test("the existing example still runs through a Sceneify MockOBSSocket", async (
   ];
   const fiber = Effect.runFork(
     runScript(example, resources, {
-      "main": { url: "mock://main" },
+      resources: { "main": { url: "mock://main" } },
     }).pipe(Effect.provide(NodePath.layer)),
   );
 

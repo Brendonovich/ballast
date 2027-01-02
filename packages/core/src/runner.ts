@@ -23,6 +23,7 @@ import {
   configFileSchema,
   configSchemaMetadata,
   isResourceDependencyRequirement,
+  RESOURCES_CONFIG_KEY,
   resolveConfigEnv,
   resourceId,
   type ConfigSchemaDocument,
@@ -69,7 +70,7 @@ export interface ManifestDeclaration extends ResourceDeclaration {
 
 export interface Manifest {
   readonly declarations: readonly ManifestDeclaration[];
-  /** Combined JSON Schema for the config file, keyed by globally unique resource id. */
+  /** Combined JSON Schema for the config file, with resource configs under "resources". */
   readonly configSchema: Record<string, unknown>;
   readonly artifacts?: ReadonlyArray<ArtifactManifest>;
   readonly api?: ApiManifest;
@@ -287,13 +288,6 @@ const declareResource = (
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const id = resourceId(declaration);
-    if (id === CREDENTIALS_CONFIG_KEY) {
-      return yield* Effect.die(
-        new Error(
-          `Resource id "${CREDENTIALS_CONFIG_KEY}" is reserved for the credentials config section`,
-        ),
-      );
-    }
     const existing = declarations.find((item) => resourceId(item) === id);
     if (existing !== undefined) {
       if (existing.kind !== declaration.kind) {
@@ -418,6 +412,34 @@ export const planScript = (
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const readResourceConfigs = (
+  config: Record<string, unknown>,
+): Effect.Effect<Record<string, unknown>, Error> =>
+  Effect.gen(function* () {
+    for (const key of Object.keys(config)) {
+      if (
+        key === "$schema" ||
+        key === CREDENTIALS_CONFIG_KEY ||
+        key === RESOURCES_CONFIG_KEY
+      ) {
+        continue;
+      }
+      return yield* Effect.fail(
+        new Error(
+          `Top-level config key "${key}" is not allowed; put resource configs under "${RESOURCES_CONFIG_KEY}"`,
+        ),
+      );
+    }
+    const resources = config[RESOURCES_CONFIG_KEY];
+    if (resources === undefined) return {};
+    if (!isRecord(resources)) {
+      return yield* Effect.fail(
+        new Error(`Config "${RESOURCES_CONFIG_KEY}" must be an object keyed by resource id`),
+      );
+    }
+    return resources;
+  });
 
 interface ParsedCredentialConfig {
   readonly id: string;
@@ -712,7 +734,7 @@ const makeResourcePlan = (
       }
       const rawConfig = yield* resolveConfigEnv(
         id in config ? config[id] : {},
-        id,
+        `${RESOURCES_CONFIG_KEY}.${id}`,
       ).pipe(
         Effect.tapError((error) =>
           Effect.sync(() => observer?.resourceChanged?.(id, "failed", error.message)),
@@ -845,7 +867,7 @@ export const runScript = (
 
       if (!isRecord(config)) {
         return yield* Effect.fail(
-          new Error("Config file must contain a JSON object keyed by resource id"),
+          new Error("Config file must contain a JSON object"),
         );
       }
 
@@ -854,11 +876,12 @@ export const runScript = (
         config[CREDENTIALS_CONFIG_KEY],
         credentialDefinitions,
       );
+      const resourceConfigs = yield* readResourceConfigs(config);
       const resourcePlans = yield* makeResourcePlan(
         declarations,
         definitions,
         requirements,
-        config,
+        resourceConfigs,
         observer,
       );
       const usage = yield* collectCredentialUsage(resourcePlans);
@@ -1263,7 +1286,7 @@ export const preflightScript = (
 
       if (!isRecord(config)) {
         return yield* Effect.fail(
-          new Error("Config file must contain a JSON object keyed by resource id"),
+          new Error("Config file must contain a JSON object"),
         );
       }
 
@@ -1272,6 +1295,7 @@ export const preflightScript = (
         config[CREDENTIALS_CONFIG_KEY],
         credentialDefinitions,
       );
+      const resourceConfigs = yield* readResourceConfigs(config);
 
       const items: PreflightItem[] = [];
       for (const declaration of declarations) {
@@ -1292,13 +1316,13 @@ export const preflightScript = (
           item.error = `Unknown resource kind "${kind}"`;
           continue;
         }
-        if (!(id in config) && definition.configOptional !== true) {
+        if (!(id in resourceConfigs) && definition.configOptional !== true) {
           item.error = "Missing config";
           continue;
         }
         const rawResult = yield* resolveConfigEnv(
-          id in config ? config[id] : {},
-          id,
+          id in resourceConfigs ? resourceConfigs[id] : {},
+          `${RESOURCES_CONFIG_KEY}.${id}`,
         ).pipe(
           Effect.mapError((error) => (error instanceof Error ? error : new Error(String(error)))),
           Effect.match({

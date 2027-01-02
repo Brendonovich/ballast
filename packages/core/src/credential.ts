@@ -178,7 +178,7 @@ export interface CredentialFieldReference {
   readonly token: string;
 }
 
-const CREDENTIAL_FIELD_REFERENCE = /\{(?:oauth|credential):([^}]+)\}/g;
+const CREDENTIAL_FIELD_REFERENCE = /\{credential:([^}]+)\}/g;
 
 /** Parse `my-twitch.accessToken` (credential id and field are split at the last dot). */
 export const parseCredentialFieldReference = (
@@ -193,14 +193,14 @@ export const parseCredentialFieldReference = (
   return { id, field };
 };
 
-/** Find all `{oauth:<id>.<field>}` / `{credential:<id>.<field>}` references in a config value. */
+/** Find all `{credential:<id>.<field>}` references in a config value. */
 export const collectCredentialFieldReferences = (
   value: unknown,
   path = "",
 ): Effect.Effect<ReadonlyArray<CredentialFieldReference & { readonly path: string }>, Error> =>
   Effect.gen(function* () {
     if (typeof value === "string") {
-      if (!value.includes("{oauth:") && !value.includes("{credential:")) return [];
+      if (!value.includes("{credential:")) return [];
       const found: Array<CredentialFieldReference & { readonly path: string }> = [];
       for (const match of value.matchAll(CREDENTIAL_FIELD_REFERENCE)) {
         const token = match[1]!;
@@ -252,8 +252,8 @@ const formatCredentialField = (value: unknown): string | undefined => {
 };
 
 /**
- * Resolve `{oauth:<id>.<field>}` / `{credential:<id>.<field>}` references in
- * config values. References are substituted inline like `{env:NAME}`.
+ * Resolve `{credential:<id>.<field>}` references in config values. References
+ * are substituted inline like `{env:NAME}`.
  */
 export const resolveConfigCredentialFields = (
   value: unknown,
@@ -262,7 +262,7 @@ export const resolveConfigCredentialFields = (
 ): Effect.Effect<unknown, Error> =>
   Effect.gen(function* () {
     if (typeof value === "string") {
-      if (!value.includes("{oauth:") && !value.includes("{credential:")) return value;
+      if (!value.includes("{credential:")) return value;
       let resolvedValue = "";
       let cursor = 0;
       for (const match of value.matchAll(CREDENTIAL_FIELD_REFERENCE)) {

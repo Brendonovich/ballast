@@ -20,7 +20,9 @@ import {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
   checkScript,
+  describeConfigMigration,
   filterPackages,
+  migrateConfig,
   planScript,
   preflightScript,
   runScript,
@@ -128,6 +130,34 @@ const loadEnvForConfig = (
     });
   });
 
+const reportConfigMigration = (
+  configPath: string,
+  migration: ReturnType<typeof migrateConfig>,
+): Effect.Effect<void> =>
+  Console.error(
+    `Migrated ${configPath}: ${describeConfigMigration(migration)}`,
+  );
+
+const readConfig = (
+  configPath: string,
+): Effect.Effect<unknown, unknown, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString(configPath);
+    const parsed = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.Unknown),
+    )(text);
+    const migration = migrateConfig(parsed);
+    if (migration.changed) {
+      yield* fs.writeFileString(
+        configPath,
+        JSON.stringify(migration.config, null, 2) + "\n",
+      );
+      yield* reportConfigMigration(configPath, migration);
+    }
+    return migration.config;
+  });
+
 const reportFailure = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, ReportedFailure, R> =>
@@ -209,7 +239,6 @@ const preflightCommand = Command.make(
     yield* reportFailure(
       Effect.gen(function* () {
         yield* requireProjectDependencies(script);
-        const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
           Option.getOrElse(config, () =>
@@ -217,10 +246,7 @@ const preflightCommand = Command.make(
           ),
         );
         yield* loadEnvForConfig(configPath);
-        const text = yield* fs.readFileString(configPath);
-        const parsed = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(Schema.Unknown),
-        )(text);
+        const parsed = yield* readConfig(configPath);
         const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
         const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
         const credentials = yield* loadCredentialDefinitions(script);
@@ -309,10 +335,14 @@ const schemaCommand = Command.make(
           )(text);
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
             return yield* Effect.fail(
-              new Error("Config file must contain a JSON object keyed by resource id"),
+              new Error("Config file must contain a JSON object"),
             );
           }
-          current = parsed as Record<string, unknown>;
+          const migration = migrateConfig(parsed);
+          if (migration.changed) {
+            yield* reportConfigMigration(configPath, migration);
+          }
+          current = migration.config as Record<string, unknown>;
         }
         const relative = path
           .relative(path.dirname(configPath), schemaPath)
@@ -353,7 +383,6 @@ const runCommand = Command.make(
     yield* reportFailure(
       Effect.gen(function* () {
         yield* requireProjectDependencies(script);
-        const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
           Option.getOrElse(config, () =>
@@ -361,10 +390,7 @@ const runCommand = Command.make(
           ),
         );
         yield* loadEnvForConfig(configPath);
-        const text = yield* fs.readFileString(configPath);
-        const parsed = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(Schema.Unknown),
-        )(text);
+        const parsed = yield* readConfig(configPath);
         const resources = [] as const;
         let gateway: ArtifactGateway | undefined;
         let channel: MessageChannel | undefined;
