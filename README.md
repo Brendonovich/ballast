@@ -111,12 +111,13 @@ binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
-local artifact gateway), `@ballast/effect-lifx`, `@ballast/effect-twitch` and
-`@ballast/effect-elgato-keylight` (Ballast-free Effect logic), `@ballast/obs`
-(OBS connection and event subscriptions),
+local artifact gateway), `@ballast/effect-lifx`, `@ballast/effect-twitch`,
+`@ballast/effect-elgato-keylight` and `@ballast/effect-sqlite` (Ballast-free
+Effect logic), `@ballast/obs` (OBS connection and event subscriptions),
 `@ballast/twitch` (Twitch account, Helix and EventSub), `@ballast/lifx` (LIFX
 socket and bulb resources), `@ballast/elgato-keylight` (Elgato Key Light local
-HTTP resource), `@ballast/websocket` (top-level WebSocket server resource), and
+HTTP resource), `@ballast/sqlite` (local SQLite database resource),
+`@ballast/websocket` (top-level WebSocket server resource), and
 `@ballast/artifact` (browser-side artifact client and Solid helpers). User
 scripts import the packages they need.
 
@@ -583,6 +584,46 @@ pnpm check examples/artifact/index.ts
 pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
 ```
 
+## Databases
+
+`@ballast/sqlite` declares local SQLite databases in init. Each database is
+persisted as a SQLite file in its resource data directory, survives restarts
+and stays writable while the script runs. Queries use the regular `effect/sql`
+`SqlClient`, so tagged templates, `sql.withTransaction` and typed `SqlError`s
+work as usual.
+
+```ts
+import * as Ballast from "@ballast/core";
+import * as Sqlite from "@ballast/sqlite";
+import { Effect } from "effect";
+
+export default Ballast.script(function* () {
+  const db = yield* Sqlite.Database("main");
+
+  return Effect.gen(function* () {
+    const sql = yield* db.handle;
+    yield* sql`CREATE TABLE IF NOT EXISTS ticks (n INTEGER PRIMARY KEY, at INTEGER NOT NULL)`;
+    yield* sql`INSERT INTO ticks (n, at) VALUES (${1}, ${Date.now()})`;
+    const rows = yield* sql`SELECT n, at FROM ticks`;
+    yield* Effect.log(`ticks: ${rows.length}`);
+  });
+});
+```
+
+- `Sqlite.Database(name)` is an init declaration recorded as a
+  `sqlite.database` resource; names may contain letters, digits, `_` and `-`.
+  The resource is config-optional, so it needs no entry in
+  `ballast.config.json`. `plan` records it without opening any file.
+- `db.handle` resolves the plain `effect/sql` `SqlClient`. It requires
+  `Ballast.Runtime`, so it only works in the returned program, handlers or
+  subscriptions.
+- Schema creation and changes are the script's own business (`CREATE TABLE IF
+  NOT EXISTS` etc.). The package opens connections lazily, one per declared
+  database per run, enables SQLite WAL and busy timeout by default through
+  `@effect/sql-sqlite-node` (Node's built-in `node:sqlite`, no native
+  dependency), and closes them when the run scope closes. It never deletes
+  database files. Install it like any integration: `pnpm add jsr:@ballast/sqlite`.
+
 ## How it works
 
 - **One file, evaluated twice.** The runner imports the same module in plan
@@ -592,7 +633,10 @@ pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
   an Effect Schema for its JSON config, and a scoped `connect` function that
   builds its runtime capability. Core `ScriptHost` records generic
   `{ kind, name }` declarations; core `Runtime` resolves capabilities by stable
-  resource identity. Core has no OBS imports, names or methods.
+  resource identity. Each resource's connect context also exposes a persistent
+  `dataDirectory` under `<script directory>/.ballast/resources/<encoded resource id>`
+  (created lazily when read; `runScript`'s `dataRoot` option overrides the root).
+  Core has no OBS imports, names or methods.
 - **Isolated OBS package.** `packages/obs/` owns the `obs.connection` kind, its
   `OBSConfigSchema`, `OBS.connection`, per-resource runtime keys, and Sceneify
   live-socket wiring. The default OBS connection is a stable reconnecting
@@ -649,8 +693,10 @@ The workspace packages are published to JSR under the `@ballast` scope:
 - `@ballast/effect-lifx`
 - `@ballast/effect-twitch`
 - `@ballast/effect-elgato-keylight`
+- `@ballast/effect-sqlite`
 - `@ballast/lifx`
 - `@ballast/elgato-keylight`
+- `@ballast/sqlite`
 - `@ballast/obs`
 - `@ballast/twitch`
 - `@ballast/websocket`

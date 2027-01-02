@@ -1,0 +1,16 @@
+{
+	"name": "@ballast/sqlite",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"main": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@ballast/core": "workspace:*",
+		"@ballast/effect-sqlite": "workspace:*",
+		"effect": "4.1.7"
+	},
+	"ballast": "./src/catalog.ts"
+}

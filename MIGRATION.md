@@ -114,7 +114,7 @@ replaced by the user's chosen value. See "Removed features".
 | Runtime-cached layer registrations | `program.pipe(Effect.provide(layer))` | Provide once around the whole program to share one scoped instance. |
 | `Ballast.Param.string/number/boolean/strings/enum(...)` | removed | No script param surface yet. Inline values, split scripts, or use resource config fields where they exist. `OBS.scenes(obs)` dynamic options are also gone. |
 | `Ballast.Timer.subscribe` / `timer.after/cancel` | removed | Use `Effect.sleep`/`Schedule` inside the returned program for in-memory timing; not durable across restarts. |
-| `Ballast.Database("name")` / `db.client` | removed | No local SQLite replacement in this slice. |
+| `Ballast.Database("name")` / `db.client` | `Sqlite.Database("name")` / `db.handle` from `@ballast/sqlite` | Same declaration shape; query through the `effect/sql` `SqlClient` against the database's resource data directory. Schema setup stays in the script. |
 | `Ballast.Workflow` | removed | Not implemented in this runner. |
 | `Ballast.Topic`, `Ballast.Connection`, `Ballast.Request`, `Ballast.HistoryEntry`, `withUnit` | removed | Custom integrations use `ResourceDefinition`/`describePackage` from `@ballast/core` (see its exports), not old script primitives. |
 | `Ballast.Store.counter` | `Ballast.Store.counter` | Same declaration shape; `.get`, `.increment(by?)`, `.reset` require `Runtime`. |
@@ -360,7 +360,7 @@ needs a product decision.
 | --- | --- | --- |
 | Params/settings UI (`Ballast.Param.*`, `OBS.scenes`) | Removed in runner | Inline the value or split scripts. Do not leave references to `Ballast.Param`. |
 | Durable timers (`Ballast.Timer.subscribe/after/cancel`) | Not implemented | Replace with `Effect.sleep`/`Schedule` inside the returned program, and document that timing is lost on restart. |
-| Local SQLite databases (`Ballast.Database`) | Removed | Remove DB code; no in-run alternative exists. |
+| Local SQLite databases (`Ballast.Database`) | Restored in `@ballast/sqlite` | Declare the database with `Sqlite.Database(name)` in init and run SQL with `const sql = yield* db.handle` in the returned program or handlers. |
 | Workflows | Removed/deferred | Remove; use plain Effect loops/handlers. |
 | Durable event history (`query`/`watch`, history policies) | Removed | Use `subscription.list()` for session events and/or an in-memory `PubSub` stream. |
 | Cloud accounts, relay, Twitch cloud mode, webhooks, sharing | Removed | Use local Twitch config (`clientCredentials` or `credentials` OAuth). |
