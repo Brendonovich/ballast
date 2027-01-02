@@ -406,3 +406,72 @@ test("credential field references only accept the credential: prefix", async () 
     legacy: "{oauth:main.accessToken}",
   });
 });
+test("offline preflight validates credentials through the provider preflight hook without connect", async () => {
+  const validated: Array<ProbeConfig> = [];
+  const resource = makeProbeResource([], validated);
+  const definition: CredentialDefinition = {
+    domain: "example.com",
+    config: Schema.Struct({}),
+    preflight: (_config, context) =>
+      Effect.succeed({
+        fields: Effect.succeed({
+          accessToken: "offline:" + context.oauth,
+        }),
+        refresh: Effect.fail(new Error("offline preflight cannot refresh")),
+      }),
+    connect: () => Effect.die(new Error("offline preflight must not connect credentials")),
+  };
+  const report = await Effect.runPromise(
+    preflightScript(
+      fixture,
+      [resource],
+      {
+        credentials: { main: { oauth: "example.com" } },
+        resources: {
+          primary: { credential: "main", accessToken: "{credential:main.accessToken}" },
+          primarySub: { credential: "main", accessToken: "{credential:main.accessToken}" },
+          secondary: { credential: "main", accessToken: "{credential:main.accessToken}" },
+        },
+      },
+      { mode: "check", credentials: [definition] },
+    ).pipe(Effect.provide(NodePath.layer)),
+  );
+  assert.deepEqual(report.credentials, [
+    { id: "main", oauth: "example.com", ok: true },
+  ]);
+  assert.ok(report.resources.every((result) => result.ok));
+  assert.deepEqual(validated, [
+    { credential: "main", accessToken: "offline:example.com" },
+    { credential: "main", accessToken: "offline:example.com" },
+    { credential: "main", accessToken: "offline:example.com" },
+  ]);
+
+  const unsupported = await Effect.runPromise(
+    preflightScript(
+      fixture,
+      [resource],
+      {
+        credentials: { main: { oauth: "example.com" } },
+        resources: {
+          primary: { credential: "main", accessToken: "{credential:main.accessToken}" },
+          primarySub: { credential: "main", accessToken: "{credential:main.accessToken}" },
+          secondary: { credential: "main", accessToken: "{credential:main.accessToken}" },
+        },
+      },
+      {
+        mode: "check",
+        credentials: [
+          {
+            domain: "example.com",
+            config: Schema.Struct({}),
+            connect: () => Effect.die(new Error("must not connect")),
+          },
+        ],
+      },
+    ).pipe(Effect.provide(NodePath.layer)),
+  );
+  assert.equal(unsupported.credentials[0]?.ok, false);
+  assert.match(unsupported.credentials[0]?.error ?? "", /does not support offline preflight/);
+  assert.ok(unsupported.resources.every((result) => !result.ok));
+});
+

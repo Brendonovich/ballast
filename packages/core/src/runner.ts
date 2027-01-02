@@ -92,7 +92,11 @@ export interface CredentialAuthorizationInfo {
   readonly resourceIds: ReadonlyArray<string>;
 }
 
+export type PreflightMode = "authorize" | "check";
+
 export interface PreflightScriptOptions {
+  /** `check` validates stored credentials locally without network requests or prompts. Defaults to `authorize`. */
+  readonly mode?: PreflightMode;
   readonly credentials?: ReadonlyArray<CredentialDefinition<any, any>>;
   /** Host-provided OAuth flows, storage and prompts for credential providers. */
   readonly oauthHost?: CredentialOAuthHost;
@@ -918,7 +922,7 @@ export const runScript = (
       // Run every resource's preflight validation before opening any connection.
       for (const item of validated) {
         if (item.definition.validate !== undefined) {
-          yield* item.definition.validate(item.value, item.requirements).pipe(
+          yield* item.definition.validate(item.value, item.requirements, {}).pipe(
             Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
             Effect.mapError((error) =>
               new Error(
@@ -1247,9 +1251,9 @@ export const preflightScript = (
         }
       }
 
-      // Preflight authorizes referenced credentials (interactive OAuth for
-      // providers such as Twitch) so token/scope checks run without connecting
-      // any declared resource.
+      // Offline preflight (`check`) validates stored credentials without
+      // network requests or prompts. `authorize` runs the full OAuth flow.
+      const offline = options.mode === "check";
       const credentialResults: PreflightCredentialResult[] = [];
       const preparedCredentials = new Map<string, PreparedCredential>();
       const failedCredentials = new Map<string, string>();
@@ -1276,35 +1280,49 @@ export const preflightScript = (
           yield* options.onCredentialStarted(info);
         }
         yield* Effect.logInfo(
-          `Authorizing credential "${credential.id}" (${credential.oauth})`,
+          `${offline ? "Checking" : "Authorizing"} credential "${credential.id}" (${credential.oauth})`,
         );
-        const handlesPrompt = credential.definition.handlesAuthorizationPrompt === true;
-        if (!handlesPrompt && options.confirmCredentialAuthorization !== undefined) {
-          yield* options.confirmCredentialAuthorization(info);
-        }
-        const connectResult = yield* credential.definition
-          .connect(credential.value, {
-            id: credential.id,
-            oauth: credential.oauth,
-            resources: [...credentialResources],
-            confirmAuthorization:
-              handlesPrompt && options.confirmCredentialAuthorization !== undefined
-                ? options.confirmCredentialAuthorization(info)
-                : Effect.void,
-            ...(options.oauthHost === undefined ? {} : { oauthHost: options.oauthHost }),
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
+        const resultEffect = offline
+          ? credential.definition.preflight === undefined
+            ? Effect.fail(
                 new Error(
-                  `Credential "${credential.id}" authorization failed: ${errorMessage(cause)}`,
+                  `Credential provider "${credential.oauth}" does not support offline preflight`,
                 ),
-            ),
-            Effect.match({
-              onFailure: (error) => ({ ok: false as const, error: error.message }),
-              onSuccess: (capability) => ({ ok: true as const, capability }),
-            }),
-          );
+              )
+            : credential.definition.preflight(credential.value, {
+                id: credential.id,
+                oauth: credential.oauth,
+                resources: [...credentialResources],
+                ...(options.oauthHost === undefined ? {} : { oauthHost: options.oauthHost }),
+              })
+          : Effect.gen(function* () {
+              const handlesPrompt = credential.definition.handlesAuthorizationPrompt === true;
+              if (!handlesPrompt && options.confirmCredentialAuthorization !== undefined) {
+                yield* options.confirmCredentialAuthorization(info);
+              }
+              return yield* credential.definition.connect(credential.value, {
+                id: credential.id,
+                oauth: credential.oauth,
+                resources: [...credentialResources],
+                confirmAuthorization:
+                  handlesPrompt && options.confirmCredentialAuthorization !== undefined
+                    ? options.confirmCredentialAuthorization(info)
+                    : Effect.void,
+                ...(options.oauthHost === undefined ? {} : { oauthHost: options.oauthHost }),
+              });
+            });
+        const connectResult = yield* resultEffect.pipe(
+          Effect.mapError(
+            (cause) =>
+              new Error(
+                `Credential "${credential.id}" ${offline ? "preflight" : "authorization"} failed: ${errorMessage(cause)}`,
+              ),
+          ),
+          Effect.match({
+            onFailure: (error) => ({ ok: false as const, error: error.message }),
+            onSuccess: (capability) => ({ ok: true as const, capability }),
+          }),
+        );
         if (!connectResult.ok) {
           failedCredentials.set(credentialId, connectResult.error);
           const result: PreflightCredentialResult = {
@@ -1334,7 +1352,7 @@ export const preflightScript = (
           yield* options.onCredentialResult(result);
         }
         yield* Effect.logInfo(
-          `Credential "${credential.id}" (${credential.oauth}) authorized`,
+          `Credential "${credential.id}" (${credential.oauth}) ${offline ? "valid" : "authorized"}`,
         );
       }
       const credentialFields = yield* loadCredentialFields(preparedCredentials, [
@@ -1360,7 +1378,7 @@ export const preflightScript = (
             id: item.id,
             kind: item.kind,
             ok: false,
-            error: `Credential "${failedCredentialId}" authorization failed`,
+            error: `Credential "${failedCredentialId}" ${offline ? "preflight" : "authorization"} failed`,
           });
           continue;
         }
@@ -1372,10 +1390,13 @@ export const preflightScript = (
             item.id,
           );
           const value = yield* Schema.decodeUnknownEffect(definition.config)(resolved).pipe(
-            Effect.mapError((error) => new Error("Invalid config: " + error.message)),
+            Effect.mapError(
+              (error) =>
+                new Error(`Invalid config for resource "${item.id}": ${error.message}`),
+            ),
           );
           if (definition.validate !== undefined) {
-            yield* definition.validate(value, item.requirements).pipe(
+            yield* definition.validate(value, item.requirements, { offline }).pipe(
               Effect.mapError((error) =>
                 error instanceof Error ? error : new Error(String(error)),
               ),
