@@ -73,9 +73,11 @@ const makeRespondingTransport = (): Effect.Effect<CastTransport> =>
   });
 
 const config = {
-  tv: {
-    host: "127.0.0.1",
-    timeoutMs: 300,
+  resources: {
+    tv: {
+      host: "127.0.0.1",
+      timeoutMs: 300,
+    },
   },
 };
 
@@ -85,8 +87,12 @@ test("plans a google-cast.device resource with its config schema", async () => {
   );
   const declaration = manifest.declarations.find((item) => item.id === "tv");
   assert.equal(declaration?.kind, "google-cast.device");
-  const schema = manifest.configSchema as { required?: Array<string> };
-  assert.deepEqual(schema.required, ["tv"]);
+  const schema = manifest.configSchema as {
+    required?: Array<string>;
+    properties: { resources: { required?: Array<string> } };
+  };
+  assert.deepEqual(schema.required, ["resources"]);
+  assert.deepEqual(schema.properties.resources.required, ["tv"]);
 });
 
 test("runs a declared Google Cast device through direct methods and .handle", async () => {
@@ -143,7 +149,7 @@ test("rejects invalid config before connecting", async () => {
       runScript(
         fixture,
         [makeGoogleCastDeviceResource({ createTransport })],
-        { tv: { host: "http://192.168.0.7" } },
+        { resources: { tv: { host: "http://192.168.0.7" } } },
       ).pipe(Effect.provide(NodePath.layer)),
     ),
   );

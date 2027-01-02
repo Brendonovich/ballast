@@ -9,11 +9,7 @@ import test from "node:test";
 import { NodePath } from "@effect/platform-node";
 import { Effect, Logger } from "effect";
 
-import {
-  preflightScript,
-  runScript,
-  type ExistingCredentialAuthorization,
-} from "@ballast/core";
+import { preflightScript, runScript } from "@ballast/core";
 import { makeTwitchCredential, twitchCredential } from "@ballast/twitch";
 import { twitchAccountResource } from "../packages/twitch/src/resource.ts";
 import { makeCredentialOAuthHost } from "../packages/cli/src/oauth/index.ts";
@@ -499,7 +495,7 @@ test("twitch preflight rejects an undeclared credential before authorizing", asy
   assert.equal(undeclared.resources[0]?.ok, false);
   assert.match(undeclared.resources[0]?.error ?? "", /Credential "twitch" is not declared/);
 });
-test("twitch oauth offers stored authorization with captured account info and can re-authorize", async () => {
+test("twitch oauth reuses a valid stored authorization automatically", async () => {
   const relayServer = await startMockRelay();
   const validateServer = await startHttpServer((request, response) => {
     response.setHeader("Content-Type", "application/json");
@@ -554,43 +550,17 @@ test("twitch oauth offers stored authorization with captured account info and ca
     assert.equal(firstOpened.length, 1);
     assert.equal(authorizeCount(), 1);
 
-    const chosen: Array<ExistingCredentialAuthorization> = [];
     const second = await Effect.runPromise(
       preflightScript(helixFixture, [twitchAccountResource], config, {
         credentials: [makeTwitchCredential()],
         oauthHost: makeCredentialOAuthHost({
           storePath,
           openUrl: () => Effect.fail(new Error("browser should not open")),
-          chooseExistingAuthorization: (existing) =>
-            Effect.sync(() => {
-              chosen.push(existing);
-              return true;
-            }),
         }),
       }).pipe(Effect.provide(NodePath.layer)),
     );
     assert.equal(second.credentials[0]?.ok, true);
     assert.equal(authorizeCount(), 1);
-    assert.equal(chosen.length, 1);
-    assert.equal(chosen[0]?.description, "@streamer (user id 53168490)");
-    assert.equal(chosen[0]?.details?.login, "streamer");
-    assert.equal(chosen[0]?.details?.userId, "53168490");
-    assert.equal(chosen[0]?.details?.clientId, "cloud-client");
-
-    const reauthOpened: Array<string> = [];
-    const third = await Effect.runPromise(
-      preflightScript(helixFixture, [twitchAccountResource], config, {
-        credentials: [makeTwitchCredential()],
-        oauthHost: makeCredentialOAuthHost({
-          storePath,
-          chooseExistingAuthorization: () => Effect.succeed(false),
-          openUrl: simulateBrowser(relayServer.url, reauthOpened),
-        }),
-      }).pipe(Effect.provide(NodePath.layer)),
-    );
-    assert.equal(third.credentials[0]?.ok, true);
-    assert.equal(reauthOpened.length, 1);
-    assert.equal(authorizeCount(), 2);
   } finally {
     await closeServer(validateServer.server);
     await closeServer(relayServer.server);
@@ -642,7 +612,6 @@ test("stored twitch authorization missing required scopes requires re-authorizat
     }),
   );
   const openedUrls: Array<string> = [];
-  let existingOffered = 0;
   try {
     const report = await Effect.runPromise(
       preflightScript(
@@ -671,17 +640,11 @@ test("stored twitch authorization missing required scopes requires re-authorizat
           oauthHost: makeCredentialOAuthHost({
             storePath,
             openUrl: simulateBrowser(relayServer.url, openedUrls),
-            chooseExistingAuthorization: () =>
-              Effect.sync(() => {
-                existingOffered += 1;
-                return true;
-              }),
           }),
         },
       ).pipe(Effect.provide(NodePath.layer)),
     );
     assert.equal(report.credentials[0]?.ok, true);
-    assert.equal(existingOffered, 0);
     assert.equal(openedUrls.length, 1);
     assert.match(
       openedUrls[0] ?? "",
@@ -754,3 +717,137 @@ test("fresh twitch authorization missing required scopes fails the credential", 
     await closeServer(relayServer.server);
   }
 });
+
+const twitchOfflineConfig = (relayUrl: string, validateUrl: string) => ({
+  credentials: {
+    twitch: {
+      oauth: "twitch.tv",
+      serviceUrl: relayUrl,
+      validateUrl,
+    },
+  },
+  resources: {
+    broadcaster: {
+      auth: {
+        type: "accessToken",
+        accessToken: "{credential:twitch.accessToken}",
+      },
+      validateUrl,
+    },
+  },
+});
+
+const storedTwitchAuthorization = (overrides: Record<string, unknown> = {}) => ({
+  oauth: "twitch.tv",
+  serviceUrl: "http://127.0.0.1:1",
+  accessToken: "stored-token",
+  refreshToken: "refresh-token-1",
+  expiresAt: Date.now() + 3_600_000,
+  tokenType: "bearer",
+  scopes: ["user:write:chat"],
+  clientId: "cloud-client",
+  userId: "53168490",
+  login: "streamer",
+  ...overrides,
+});
+
+const writeStoredAuthorization = (
+  storePath: string,
+  authorization: Record<string, unknown> | undefined,
+): void => {
+  writeFileSync(
+    storePath,
+    JSON.stringify({
+      version: 1,
+      authorizations: authorization === undefined ? {} : { "twitch.tv": authorization },
+    }),
+  );
+};
+
+test("twitch offline preflight validates a stored token locally without network requests", async () => {
+  const relayServer = await startMockRelay();
+  const validateServer = await startHttpServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({}));
+  });
+  const storePath = tempStorePath();
+  writeStoredAuthorization(storePath, storedTwitchAuthorization());
+  try {
+    const report = await Effect.runPromise(
+      preflightScript(
+        helixFixture,
+        [twitchAccountResource],
+        twitchOfflineConfig(relayServer.url, validateServer.url + "/validate"),
+        {
+          mode: "check",
+          credentials: [makeTwitchCredential()],
+          oauthHost: makeCredentialOAuthHost({
+            storePath,
+            openUrl: () => Effect.fail(new Error("browser should not open")),
+          }),
+        },
+      ).pipe(Effect.provide(NodePath.layer)),
+    );
+    assert.deepEqual(report.credentials, [{ id: "twitch", oauth: "twitch.tv", ok: true }]);
+    assert.deepEqual(report.resources, [
+      { id: "broadcaster", kind: "twitch.account", ok: true },
+    ]);
+    assert.equal(relayServer.requests.length, 0);
+    assert.equal(validateServer.requests.length, 0);
+  } finally {
+    await closeServer(validateServer.server);
+    await closeServer(relayServer.server);
+  }
+});
+
+test("twitch offline preflight rejects missing, expired, or under-scoped stored tokens without network", async () => {
+  const relayServer = await startMockRelay();
+  const validateServer = await startHttpServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({}));
+  });
+  try {
+    const cases: Array<{
+      readonly authorization: Record<string, unknown> | undefined;
+      readonly pattern: RegExp;
+    }> = [
+      { authorization: undefined, pattern: /No stored Twitch authorization/ },
+      {
+        authorization: storedTwitchAuthorization({ expiresAt: Date.now() - 1_000 }),
+        pattern: /expired/,
+      },
+      {
+        authorization: storedTwitchAuthorization({ scopes: ["user:read:chat"] }),
+        pattern: /missing scopes/,
+      },
+    ];
+    for (const entry of cases) {
+      const storePath = tempStorePath();
+      writeStoredAuthorization(storePath, entry.authorization);
+      const report = await Effect.runPromise(
+        preflightScript(
+          helixFixture,
+          [twitchAccountResource],
+          twitchOfflineConfig(relayServer.url, validateServer.url + "/validate"),
+          {
+            mode: "check",
+            credentials: [makeTwitchCredential()],
+            oauthHost: makeCredentialOAuthHost({
+              storePath,
+              openUrl: () => Effect.fail(new Error("browser should not open")),
+            }),
+          },
+        ).pipe(Effect.provide(NodePath.layer)),
+      );
+      assert.equal(report.credentials[0]?.ok, false);
+      assert.match(report.credentials[0]?.error ?? "", entry.pattern);
+      assert.ok(report.resources.every((result) => !result.ok));
+    }
+    assert.equal(relayServer.requests.length, 0);
+    assert.equal(validateServer.requests.length, 0);
+  } finally {
+    await closeServer(validateServer.server);
+    await closeServer(relayServer.server);
+  }
+});
+

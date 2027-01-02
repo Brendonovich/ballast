@@ -21,12 +21,14 @@ const fixture = resolve(import.meta.dirname, "./zigbee-resource.fixture.ts");
 
 const installConfig = (overrides: Partial<ZigbeeNetworkConfigType> = {}) =>
   ({
-    zigbee: {
-      databaseDirectory: "/tmp/ballast-zigbee-resource-test",
-      reconnectDelayMs: 10,
-      ...overrides,
+    resources: {
+      zigbee: {
+        databaseDirectory: "/tmp/ballast-zigbee-resource-test",
+        reconnectDelayMs: 10,
+        ...overrides,
+      },
     },
-  }) satisfies Record<string, ZigbeeNetworkConfigType>;
+  }) satisfies { resources: Record<string, ZigbeeNetworkConfigType> };
 
 const waitFor = (predicate: () => boolean) =>
   Effect.gen(function* () {
@@ -52,8 +54,12 @@ test("plans a zigbee.network resource with its config schema", async () => {
   );
   const declaration = manifest.declarations.find((item) => item.id === "zigbee");
   assert.equal(declaration?.kind, "zigbee.network");
-  const schema = manifest.configSchema as { required?: Array<string> };
-  assert.deepEqual(schema.required, ["zigbee"]);
+  const schema = manifest.configSchema as {
+    required?: Array<string>;
+    properties: { resources: { required?: Array<string> } };
+  };
+  assert.deepEqual(schema.required, ["resources"]);
+  assert.deepEqual(schema.properties.resources.required, ["zigbee"]);
 });
 
 test("runs a network resource through direct methods, .handle and event subscription", async () => {
@@ -170,10 +176,12 @@ test("defaults databaseDirectory to the core resource data directory and allows 
 
   try {
     const defaultPath = join(dataRoot, "zigbee");
-    assert.equal(await capture({ zigbee: { reconnectDelayMs: 10 } }), defaultPath);
+    assert.equal(await capture({ resources: { zigbee: { reconnectDelayMs: 10 } } }), defaultPath);
     assert.equal(existsSync(defaultPath), true);
     assert.equal(
-      await capture({ zigbee: { databaseDirectory: "custom/zigbee", reconnectDelayMs: 10 } }),
+      await capture({
+        resources: { zigbee: { databaseDirectory: "custom/zigbee", reconnectDelayMs: 10 } },
+      }),
       "custom/zigbee",
     );
   } finally {

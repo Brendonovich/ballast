@@ -1,10 +1,12 @@
 {
   "$schema": "./.ballast/ballast.config.schema.json",
-  "zigbee": {
-    "port": "COM8",
-    "adapter": "ember"
-  },
-  "remote": {
-    "ieee": "0xbc33acfffe1edb9b"
+  "resources": {
+    "zigbee": {
+      "port": "COM8",
+      "adapter": "ember"
+    },
+    "remote": {
+      "ieee": "0xbc33acfffe1edb9b"
+    }
   }
 }

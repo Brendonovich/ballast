@@ -27,8 +27,8 @@ import {
   preflightScript,
   runScript,
   type CredentialAuthorizationInfo,
-  type ExistingCredentialAuthorization,
   type PackageInfo,
+  type PreflightReport,
   type PackageResourceField,
 } from "@ballast/core";
 import { makeCredentialOAuthHost } from "./oauth/index.ts";
@@ -78,33 +78,6 @@ const makeCredentialAuthorizationPrompt: Effect.Effect<
       );
     });
 });
-type ChooseExistingAuthorization = (
-  existing: ExistingCredentialAuthorization,
-) => Effect.Effect<boolean, unknown>;
-
-/** Offer a previously stored OAuth authorization before opening the browser. */
-const makeExistingAuthorizationPrompt: Effect.Effect<
-  ChooseExistingAuthorization,
-  unknown,
-  Terminal.Terminal
-> = Effect.gen(function* () {
-  if (!interactiveTerminal()) {
-    return () => Effect.succeed(true);
-  }
-  const terminal = yield* Terminal.Terminal;
-  return (existing: ExistingCredentialAuthorization): Effect.Effect<boolean, unknown> =>
-    Effect.gen(function* () {
-      yield* terminal.display(
-        `Existing authorization: ${existing.description}. Use it? [Y/n] `,
-      );
-      const line = yield* terminal.readLine.pipe(
-        Effect.mapError(() => new Error("Credential authorization cancelled")),
-      );
-      const answer = line.trim().toLowerCase();
-      return !(answer === "n" || answer === "no" || answer === "r" || answer === "reauth");
-    });
-});
-
 const color = (code: number, text: string): string =>
   colorEnabled ? `\x1b[${code}m${text}\x1b[0m` : text;
 const red = (text: string) => color(31, text);
@@ -247,18 +220,23 @@ const preflightCommand = Command.make(
         );
         yield* loadEnvForConfig(configPath);
         const parsed = yield* readConfig(configPath);
-        const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
-        const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
+        const interactive = interactiveTerminal();
+        const confirmCredentialAuthorization = interactive
+          ? yield* makeCredentialAuthorizationPrompt
+          : undefined;
         const credentials = yield* loadCredentialDefinitions(script);
-        const oauthHost = makeCredentialOAuthHost({ chooseExistingAuthorization });
+        const oauthHost = makeCredentialOAuthHost();
         const report = yield* preflightScript(
           script,
           [],
           parsed,
           {
+            mode: interactive ? "authorize" : "check",
             credentials,
             oauthHost,
-            confirmCredentialAuthorization,
+            ...(confirmCredentialAuthorization === undefined
+              ? {}
+              : { confirmCredentialAuthorization }),
           },
         );
         yield* Console.log(bold("Credentials"));
@@ -363,6 +341,26 @@ const schemaCommand = Command.make(
   }),
 );
 
+const preflightFailureMessage = (report: PreflightReport): string | undefined => {
+  const lines: string[] = [];
+  for (const result of report.credentials) {
+    if (!result.ok) {
+      lines.push(
+        `credential "${result.id}" (${result.oauth}): ${result.error ?? "failed"}`,
+      );
+    }
+  }
+  for (const result of report.resources) {
+    if (!result.ok) {
+      lines.push(
+        `resource "${result.id}" (${result.kind}): ${result.error ?? "failed"}`,
+      );
+    }
+  }
+  if (lines.length === 0) return undefined;
+  return "Preflight failed:\n" + lines.map((line) => "  - " + line).join("\n");
+};
+
 const runCommand = Command.make(
   "run",
   {
@@ -396,6 +394,15 @@ const runCommand = Command.make(
         let channel: MessageChannel | undefined;
         const run = Effect.gen(function* () {
           const credentials = yield* loadCredentialDefinitions(script);
+          const preflight = yield* preflightScript(script, resources, parsed, {
+            mode: "check",
+            credentials,
+            oauthHost: makeCredentialOAuthHost(),
+          });
+          const preflightFailure = preflightFailureMessage(preflight);
+          if (preflightFailure !== undefined) {
+            return yield* Effect.fail(new Error(preflightFailure));
+          }
           const manifest = yield* planScript(script, resources, { credentials });
           const artifacts = manifest.artifacts ?? [];
           if (artifacts.length > 0) {
@@ -445,10 +452,9 @@ const runCommand = Command.make(
             });
           } else {
             const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
-            const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
             const run = runScript(script, resources, parsed, {
               credentials,
-              oauthHost: makeCredentialOAuthHost({ chooseExistingAuthorization }),
+              oauthHost: makeCredentialOAuthHost(),
               confirmCredentialAuthorization,
               failFast,
               ...artifactOptions,

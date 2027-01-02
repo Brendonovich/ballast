@@ -32,11 +32,13 @@ const adbRespond = (args: ReadonlyArray<string>): FakeCommandResult => {
 };
 
 const config = {
-  tv: {
-    serial: "192.168.0.7:5555",
-    timeoutMs: 200,
+  resources: {
+    tv: {
+      serial: "192.168.0.7:5555",
+      timeoutMs: 200,
+    },
   },
-} satisfies Record<string, AdbConfig>;
+} satisfies { resources: Record<string, AdbConfig> };
 
 test("plans an adb.device resource with its config schema", async () => {
   const manifest = await Effect.runPromise(
@@ -44,8 +46,12 @@ test("plans an adb.device resource with its config schema", async () => {
   );
   const declaration = manifest.declarations.find((item) => item.id === "tv");
   assert.equal(declaration?.kind, "adb.device");
-  const schema = manifest.configSchema as { required?: Array<string> };
-  assert.deepEqual(schema.required, ["tv"]);
+  const schema = manifest.configSchema as {
+    required?: Array<string>;
+    properties: { resources: { required?: Array<string> } };
+  };
+  assert.deepEqual(schema.required, ["resources"]);
+  assert.deepEqual(schema.properties.resources.required, ["tv"]);
 });
 
 test("runs a declared ADB device through direct methods and .handle", async () => {
@@ -87,7 +93,7 @@ test("rejects invalid config before connecting", async () => {
       runScript(
         fixture,
         [makeAdbDeviceResource({ spawner: fake.spawner })],
-        { tv: { serial: "192.168.0.7 5555" } },
+        { resources: { tv: { serial: "192.168.0.7 5555" } } },
       ).pipe(Effect.provide(NodePath.layer)),
     ),
   );

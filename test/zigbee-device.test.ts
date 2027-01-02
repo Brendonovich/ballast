@@ -43,8 +43,12 @@ test("plans zigbee.network and zigbee.device resources with config schemas", asy
     manifest.declarations.map((item) => item.id + ":" + item.kind).sort(),
     ["remote:zigbee.device", "zigbee:zigbee.network"],
   );
-  const schema = manifest.configSchema as { required?: Array<string> };
-  assert.deepEqual(schema.required, ["zigbee", "remote"]);
+  const schema = manifest.configSchema as {
+    required?: Array<string>;
+    properties: { resources: { required?: Array<string> } };
+  };
+  assert.deepEqual(schema.required, ["resources"]);
+  assert.deepEqual(schema.properties.resources.required, ["zigbee", "remote"]);
 });
 
 test("device handles filter network events and resolve info through the network", async () => {
@@ -64,8 +68,10 @@ test("device handles filter network events and resolve info through the network"
       fixture,
       [makeZigbeeNetworkResource({ createController: () => fake }), zigbeeDeviceResource],
       {
-        zigbee: { reconnectDelayMs: 10 },
-        remote: { ieee: "0XBC33ACFFFE1EDB9B" },
+        resources: {
+          zigbee: { reconnectDelayMs: 10 },
+          remote: { ieee: "0XBC33ACFFFE1EDB9B" },
+        },
       },
       { dataRoot },
     ).pipe(Effect.provide(NodePath.layer)),
@@ -120,8 +126,10 @@ test("rejects an invalid device ieee before connecting any resource", async () =
           zigbeeDeviceResource,
         ],
         {
-          zigbee: { reconnectDelayMs: 10 },
-          remote: { ieee: "bc33acfffe1edb9b" },
+          resources: {
+            zigbee: { reconnectDelayMs: 10 },
+            remote: { ieee: "bc33acfffe1edb9b" },
+          },
         },
       ).pipe(Effect.provide(NodePath.layer)),
     ),
