@@ -6,6 +6,7 @@
     "./packages/effect-lifx",
     "./packages/effect-twitch",
     "./packages/obs",
+    "./packages/sqlite",
     "./packages/twitch",
     "./packages/elgato-keylight",
     "./packages/lifx",

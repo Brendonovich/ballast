@@ -44,6 +44,7 @@
 		"@ballast/elgato-keylight": "workspace:*",
 		"@ballast/lifx": "workspace:*",
 		"@ballast/obs": "workspace:*",
+		"@ballast/sqlite": "workspace:*",
 		"@ballast/twitch": "workspace:*",
 		"@ballast/websocket": "workspace:*",
 		"@effect/platform-node": "4.1.7",

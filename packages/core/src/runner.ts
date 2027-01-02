@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import type { MessagePort } from "node:worker_threads";
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Cause, Context, Deferred, Duration, Effect, Exit, Layer, Path, PubSub, Ref, Schema, Scope } from "effect";
@@ -120,6 +121,11 @@ export interface RunScriptOptions {
   readonly artifactPort?: MessagePort;
   /** Counter persistence host; defaults to in-memory. */
   readonly storeHost?: StoreHostService;
+  /**
+   * Root for per-resource persistent data directories. Defaults to
+   * `<script directory>/.ballast/resources`.
+   */
+  readonly dataRoot?: string;
   /**
    * Abort the run on the first resource connection failure during startup.
    * Defaults to false: failed resources report the failure and retry in the
@@ -716,6 +722,11 @@ const makeResourcePlan = (
   });
 
 /** Evaluate a script in runtime mode: validate all configs, connect resources, then execute the returned program. */
+const resourceDataSegment = (id: string): string => {
+  const encoded = encodeURIComponent(id).replaceAll(".", "%2E");
+  return encoded.length === 0 ? "%00" : encoded;
+};
+
 export const runScript = (
   path: string,
   resources: readonly ResourceDefinition<any, any>[],
@@ -725,6 +736,12 @@ export const runScript = (
   Effect.scoped(
     Effect.gen(function* () {
       const script = yield* loadScript(path);
+      const pathService = yield* Path.Path;
+      const projectRoot = pathService.dirname(pathService.resolve(path));
+      const dataRoot =
+        options.dataRoot === undefined
+          ? pathService.join(projectRoot, ".ballast", "resources")
+          : pathService.resolve(options.dataRoot);
       const declarations: ResourceDeclaration[] = [];
       const requirements = new Map<string, unknown[]>();
       const subscriptions: Array<{
@@ -937,12 +954,24 @@ export const runScript = (
         item: (typeof connectionOrder)[number],
       ): ResourceConnectContext => {
         const credentialFields = usage.fieldReferencesByResource.get(item.id);
+        const dataDirectory = pathService.join(
+          dataRoot,
+          resourceDataSegment(item.id),
+        );
+        let dataDirectoryReady = false;
         return {
           id: item.id,
           requirements: item.requirements,
           credentials,
           resources: {
             get: (id) => capabilities.get(id),
+          },
+          get dataDirectory(): string {
+            if (!dataDirectoryReady) {
+              mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+              dataDirectoryReady = true;
+            }
+            return dataDirectory;
           },
           ...(credentialFields === undefined || credentialFields.length === 0
             ? {}

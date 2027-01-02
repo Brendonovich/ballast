@@ -215,6 +215,9 @@ importers:
       '@ballast/obs':
         specifier: workspace:*
         version: link:packages/obs
+      '@ballast/sqlite':
+        specifier: workspace:*
+        version: link:packages/sqlite
       '@ballast/twitch':
         specifier: workspace:*
         version: link:packages/twitch
@@ -409,6 +412,18 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
+  packages/sqlite:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
+      '@effect/sql-sqlite-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
   packages/twitch:
     dependencies:
       '@ballast/core':
@@ -528,6 +543,11 @@ packages:
     peerDependencies:
       effect: ^4.1.7
       redis: '>=5.1.0 <7.0.0'
+
+  '@effect/sql-sqlite-node@4.1.7':
+    resolution: {integrity: sha512-xefsa1OXteTe4zJBFt0ze0B0lE7kHq6OYtyqqgACv8CzwEhuGw/0HDLrms3FbEr2ZDJn8t+HGtUQAjO5dvfcpA==}
+    peerDependencies:
+      effect: ^4.1.7
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -1233,6 +1253,10 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@effect/sql-sqlite-node@4.1.7(effect@4.1.7)':
+    dependencies:
+      effect: 4.1.7
 
   '@emnapi/core@2.0.0-beta.2':
     dependencies:

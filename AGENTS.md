@@ -102,6 +102,7 @@ init (for example Twitch Helix request scopes or EventSub topics). These are
   declarations and also exposes `.handle` for the already-declared plain
   callable; `Account.handle`/`client` resolve plain `{ clientId, userId }`, and
   the account capability contract has no accidental `Runtime` requirements.
+- **SQLite:** `@ballast/sqlite` wraps `@effect/sql-sqlite-node` with a lazily opened, scoped, shared `effect/sql` client; it declares `Sqlite.Database(name)` as a config-optional `sqlite.database` resource, stores it under the core resource data directory, and exposes `.handle` as the plain `effect/sql` `SqlClient`.
 - **Artifact:** pure non-Ballast package; no handle needed.
 - **Core:** owns `Runtime`/`ScriptHost`; its public handles may stay
   Runtime-bound.
