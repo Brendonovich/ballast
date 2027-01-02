@@ -29,7 +29,7 @@ class Term:
         directory = tempfile.mkdtemp(prefix="ballast-tui-")
         self.config = os.path.join(directory, "ballast.config.json")
         with open(self.config, "w") as f:
-            json.dump({"main": {"url": f"ws://127.0.0.1:{port}"}}, f)
+            json.dump({"resources": {"main": {"url": f"ws://127.0.0.1:{port}"}}}, f)
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1")

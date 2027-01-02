@@ -57,7 +57,12 @@ export const makeLifxSocketResource = (
   kind: lifxSocketKind,
   config: LifxSocketConfigSchema,
   configOptional: true,
-  connect: (_config, context) => connectLifxSocket(context, options),
+  connect: (_config, context) =>
+    connectLifxSocket({
+      id: context.id,
+      ...(options.bind === undefined ? {} : { bind: options.bind }),
+      onStatus: (status, detail) => context.reportStatus(status, detail),
+    }),
 });
 
 export const lifxSocketResource = makeLifxSocketResource();

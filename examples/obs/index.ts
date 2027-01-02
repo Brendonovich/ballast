@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 
 export default Ballast.script(function* () {
 	// Plan phase: records the OBS connection declaration without opening a socket.

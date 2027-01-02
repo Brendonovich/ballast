@@ -5,7 +5,7 @@ export const ballastPackage: PackageDescriptor = {
   name: "@ballast/lifx",
   description: "LIFX LAN lighting control over UDP with shared sockets and per-bulb ordering.",
   resources: lifxResources,
-  exports: ["LIFX", "Color"],
+  exports: ["Socket", "Bulb", "Color"],
 };
 
 export const lifxPackage = describePackage(ballastPackage);

@@ -43,10 +43,24 @@ test("check reports actionable Effect guidance for platform capabilities", () =>
   assert.match(output, /WebSocketStream.*effect\/socket.*SocketServer/);
   assert.match(output, /ws package\./);
   assert.match(output, /@effect\/platform-node.*SocketServer/);
-  assert.match(output, /fetch.*FetchHttpClient\.layer.*effect\/http/);
+  assert.match(output, /fetch.*HttpClient.*effect\/http/);
+  assert.match(output, /FetchHttpClient.*Ballast runtime provides HttpClient/);
+  assert.match(output, /layerWebSocketConstructorGlobal.*Ballast runtime provides Socket\.WebSocketConstructor/);
   assert.match(output, /globalThis\.fetch.*effect\/http/);
   assert.match(output, /setTimeout.*Effect\.sleep/);
   assert.match(output, /node:fs.*effect\/http.*Effect\.log/);
+});
+
+test("check rejects module-scope mutables, state ref params, and direct Effect runners", () => {
+  const result = runCheck("fixtures/check/lint-abstraction.ts");
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /typecheck: passed/);
+  assert.match(output, /lint: failed/);
+  assert.match(output, /ballast\(no-module-scope-let\).*Module-scope/);
+  assert.match(output, /ballast\(no-state-ref-params\).*Ref or SubscriptionRef/);
+  assert.match(output, /ballast\(no-effect-run\).*Effect\.fork/);
+  assert.match(output, /check failed/);
 });
 
 test("check guides direct logging and process stdout bypasses to Effect.log", () => {

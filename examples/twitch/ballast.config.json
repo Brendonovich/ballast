@@ -5,10 +5,12 @@
       "oauth": "twitch.tv"
     }
   },
-  "broadcaster": {
-    "auth": {
-      "type": "accessToken",
-      "accessToken": "{credential:twitch.accessToken}"
+  "resources": {
+    "broadcaster": {
+      "auth": {
+        "type": "accessToken",
+        "accessToken": "{credential:twitch.accessToken}"
+      }
     }
   }
 }

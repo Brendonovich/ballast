@@ -24,6 +24,13 @@ test "JSON helpers parse, read, and encode values" {
     }
 }
 
+test "bridge hook paths convert to file URLs" {
+    assert ballast.bridge.path_to_file_url("C:\\Users\\Jane Doe\\sdk-hook.mjs") == "file:///C:/Users/Jane%20Doe/sdk-hook.mjs"
+    assert ballast.bridge.path_to_file_url("/opt/ballast sdk/sdk-hook.mjs") == "file:///opt/ballast%20sdk/sdk-hook.mjs"
+    assert ballast.bridge.path_to_file_url("/tmp/a#b%c/sdk-hook.mjs") == "file:///tmp/a%23b%25c/sdk-hook.mjs"
+    assert ballast.bridge.path_to_file_url("sdk-hook.mjs") == "sdk-hook.mjs"
+}
+
 test "TUI state tracks resource and subscription lifecycle" {
     provide { std.sys.Clock.Live } {
         let state: ballast.tui.State = ballast.tui.new_state("demo")

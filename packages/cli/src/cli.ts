@@ -20,7 +20,9 @@ import {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
   checkScript,
+  describeConfigMigration,
   filterPackages,
+  migrateConfig,
   planScript,
   preflightScript,
   runScript,
@@ -30,9 +32,15 @@ import {
   type PackageResourceField,
 } from "@ballast/core";
 import { makeCredentialOAuthHost } from "./oauth/index.ts";
+import { guideForVersion, loadMigrationCatalog } from "./migrations.ts";
+import { cliVersion } from "./version.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
 import { discoverPackages } from "./packages.ts";
-import { ensureProjectSetup } from "./project-setup.ts";
+import {
+  ensureProjectSetup,
+  warnProjectVersionForScript,
+} from "./project-setup.ts";
+import { upgrade } from "./upgrade.ts";
 import { runTui } from "./tui.ts";
 import {
   bundleArtifacts,
@@ -127,6 +135,34 @@ const loadEnvForConfig = (
     });
   });
 
+const reportConfigMigration = (
+  configPath: string,
+  migration: ReturnType<typeof migrateConfig>,
+): Effect.Effect<void> =>
+  Console.error(
+    `Migrated ${configPath}: ${describeConfigMigration(migration)}`,
+  );
+
+const readConfig = (
+  configPath: string,
+): Effect.Effect<unknown, unknown, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString(configPath);
+    const parsed = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.Unknown),
+    )(text);
+    const migration = migrateConfig(parsed);
+    if (migration.changed) {
+      yield* fs.writeFileString(
+        configPath,
+        JSON.stringify(migration.config, null, 2) + "\n",
+      );
+      yield* reportConfigMigration(configPath, migration);
+    }
+    return migration.config;
+  });
+
 const reportFailure = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, ReportedFailure, R> =>
@@ -161,6 +197,7 @@ const checkCommand = Command.make(
     script: Argument.String("script").pipe(Argument.withDescription("Path to the script")),
   },
   Effect.fn(function* ({ script }) {
+    yield* Effect.sync(() => warnProjectVersionForScript(script));
     yield* reportFailure(requireProjectDependencies(script));
     const result = yield* checkScript(script);
     yield* Console.log("== tsgo typecheck ==");
@@ -184,6 +221,7 @@ const planCommand = Command.make(
     script: Argument.String("script").pipe(Argument.withDescription("Path to the script")),
   },
   Effect.fn(function* ({ script }) {
+    yield* Effect.sync(() => warnProjectVersionForScript(script));
     yield* reportFailure(requireProjectDependencies(script));
     const manifest = yield* reportFailure(
       Effect.gen(function* () {
@@ -205,10 +243,10 @@ const preflightCommand = Command.make(
     ),
   },
   Effect.fn(function* ({ script, config }) {
+    yield* Effect.sync(() => warnProjectVersionForScript(script));
     yield* reportFailure(
       Effect.gen(function* () {
         yield* requireProjectDependencies(script);
-        const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
           Option.getOrElse(config, () =>
@@ -216,10 +254,7 @@ const preflightCommand = Command.make(
           ),
         );
         yield* loadEnvForConfig(configPath);
-        const text = yield* fs.readFileString(configPath);
-        const parsed = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(Schema.Unknown),
-        )(text);
+        const parsed = yield* readConfig(configPath);
         const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
         const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
         const credentials = yield* loadCredentialDefinitions(script);
@@ -278,6 +313,7 @@ const schemaCommand = Command.make(
     ),
   },
   Effect.fn(function* ({ script, config }) {
+    yield* Effect.sync(() => warnProjectVersionForScript(script));
     yield* reportFailure(
       Effect.gen(function* () {
         yield* requireProjectDependencies(script);
@@ -306,10 +342,14 @@ const schemaCommand = Command.make(
           )(text);
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
             return yield* Effect.fail(
-              new Error("Config file must contain a JSON object keyed by resource id"),
+              new Error("Config file must contain a JSON object"),
             );
           }
-          current = parsed as Record<string, unknown>;
+          const migration = migrateConfig(parsed);
+          if (migration.changed) {
+            yield* reportConfigMigration(configPath, migration);
+          }
+          current = migration.config as Record<string, unknown>;
         }
         const relative = path.relative(path.dirname(configPath), schemaPath);
         const schemaRef = relative.startsWith(".") ? relative : "./" + relative;
@@ -335,11 +375,11 @@ const runCommand = Command.make(
     ),
   },
   Effect.fn(function* ({ script, config }) {
+    yield* Effect.sync(() => warnProjectVersionForScript(script));
     const interactive = interactiveTerminal();
     yield* reportFailure(
       Effect.gen(function* () {
         yield* requireProjectDependencies(script);
-        const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const configPath = path.resolve(
           Option.getOrElse(config, () =>
@@ -347,10 +387,7 @@ const runCommand = Command.make(
           ),
         );
         yield* loadEnvForConfig(configPath);
-        const text = yield* fs.readFileString(configPath);
-        const parsed = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(Schema.Unknown),
-        )(text);
+        const parsed = yield* readConfig(configPath);
         const resources = [] as const;
         let gateway: ArtifactGateway | undefined;
         let channel: MessageChannel | undefined;
@@ -584,6 +621,96 @@ const inspectCommand = Command.make(
   }),
 );
 
+const upgradeCommand = Command.make(
+  "upgrade",
+  {
+    check: Flag.Boolean("check").pipe(
+      Flag.withDescription(
+        "Check the release manifest and report whether an update is available without installing",
+      ),
+      Flag.withDefault(false),
+    ),
+    version: Flag.String("version").pipe(
+      Flag.withDescription(
+        "Install a specific release version (for example 0.4.0 or v0.4.0); also allows rollback",
+      ),
+      Flag.optional,
+    ),
+    channel: Flag.String("channel").pipe(
+      Flag.withDescription("Release channel to upgrade from: stable (default) or dev"),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ check, version, channel }) {
+    yield* reportFailure(
+      Effect.gen(function* () {
+        const lines = yield* Effect.tryPromise({
+          try: () =>
+            upgrade({
+              check,
+              version: Option.getOrUndefined(version),
+              channel: Option.getOrUndefined(channel),
+            }),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        });
+        for (const line of lines) yield* Console.log(line);
+      }),
+    );
+  }),
+).pipe(Command.withDescription("Upgrade the Ballast CLI from a GitHub release"));
+
+const migrateCommand = Command.make(
+  "migrate",
+  {
+    list: Flag.Boolean("list").pipe(
+      Flag.withDescription("List migration guides included with this CLI"),
+      Flag.withDefault(false),
+    ),
+    version: Flag.String("version").pipe(
+      Flag.withDescription("Print the migration guide for a specific version (for example 0.3.0)"),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ list, version }) {
+    yield* reportFailure(
+      Effect.gen(function* () {
+        const catalog = yield* Effect.try({
+          try: () => loadMigrationCatalog(),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        });
+        if (list) {
+          if (catalog.guides.length === 0) {
+            yield* Console.log("No migration guides are available in this Ballast build.");
+            return;
+          }
+          for (const guide of catalog.guides) {
+            yield* Console.log(guide);
+          }
+          return;
+        }
+        const requested = Option.getOrUndefined(version) ?? cliVersion;
+        const guide = yield* Effect.try({
+          try: () => guideForVersion(catalog, requested),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        });
+        if (guide !== undefined) {
+          yield* Console.log(guide.content.replace(/\r?\n$/, ""));
+          return;
+        }
+        yield* Console.log(`No migration guide for Ballast ${requested}.`);
+        if (catalog.guides.length === 0) {
+          yield* Console.log("No migration guides are available in this Ballast build.");
+          return;
+        }
+        yield* Console.log(`Available guides: ${catalog.guides.join(", ")}`);
+        yield* Console.log(
+          "Run `ballast migrate --version <version>` to print a guide for a specific version, or `ballast migrate --list` to list guides.",
+        );
+      }),
+    );
+  }),
+).pipe(Command.withDescription("Print the migration guide for this Ballast version"));
+
 const findProjectDirectory = (
   explicit: string | undefined,
 ): Effect.Effect<string, Error, FileSystem.FileSystem | Path.Path> =>
@@ -681,15 +808,17 @@ const cli = Command.make("ballast").pipe(
     checkCommand,
     installCommand,
     inspectCommand,
+    migrateCommand,
     planCommand,
     preflightCommand,
     runCommand,
     schemaCommand,
+    upgradeCommand,
   ]),
 );
 
 cli.pipe(
-  Command.run({ version: "0.3.0" }),
+  Command.run({ version: cliVersion }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 );

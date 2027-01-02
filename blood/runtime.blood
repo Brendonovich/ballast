@@ -88,7 +88,7 @@ fn apply_single(move b: ballast.bridge.Bridge, timeout_ns: u64, command: str) ->
     outcome
 }
 
-pub fn plan_manifest(script_path: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
+pub fn plan_manifest(script_path: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio, std.sys.Clock } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("plan", script_path, "", false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -135,7 +135,7 @@ fn parse_preflight_report(message: std.json.Value) -> Result<PreflightReport, st
     .Ok(PreflightReport { credentials, resources })
 }
 
-pub fn preflight(script_path: str, config_path: str) -> Result<PreflightReport, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
+pub fn preflight(script_path: str, config_path: str) -> Result<PreflightReport, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio, std.sys.Clock } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("preflight", script_path, config_path, false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -463,7 +463,7 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
     }
 }
 
-pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
+pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio, std.sys.Clock } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("schema", script_path, config_path, false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),
@@ -483,7 +483,7 @@ pub fn schema_command(script_path: str, config_path: str) -> Result<(str, str), 
     .Ok((schema_path, out_config_path))
 }
 
-pub fn inspect_packages(package_filter: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio } {
+pub fn inspect_packages(package_filter: str) -> Result<std.json.Value, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Stdio, std.sys.Clock } {
     let b: ballast.bridge.Bridge = match ballast.bridge.spawn("inspect", package_filter, "", false) {
         .Ok(b) => b,
         .Err(e) => return .Err(e),

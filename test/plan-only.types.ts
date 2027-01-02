@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 
 // Compile-time guard: plan/script init cannot obtain the runtime-only OBS client.
 // @ts-expect-error obs.client requires Runtime, which script init does not provide

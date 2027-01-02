@@ -1,6 +1,10 @@
 {
   "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "jsPlugins": ["./oxlint.plugin.js"],
   "rules": {
+    "ballast/no-effect-run": "error",
+    "ballast/no-module-scope-let": "error",
+    "ballast/no-state-ref-params": "error",
     "no-restricted-globals": [
       "error",
       {
@@ -15,11 +19,11 @@
           },
           {
             "name": "fetch",
-            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of the fetch global."
           },
           {
             "name": "XMLHttpRequest",
-            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of XMLHttpRequest."
           },
           {
             "name": "EventSource",
@@ -111,12 +115,12 @@
       {
         "object": "globalThis",
         "property": "fetch",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of the fetch global."
       },
       {
         "object": "globalThis",
         "property": "XMLHttpRequest",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of XMLHttpRequest."
       },
       {
         "object": "globalThis",
@@ -221,12 +225,12 @@
       {
         "object": "self",
         "property": "fetch",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of the fetch global."
       },
       {
         "object": "self",
         "property": "XMLHttpRequest",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of XMLHttpRequest."
       },
       {
         "object": "self",
@@ -331,12 +335,12 @@
       {
         "object": "window",
         "property": "fetch",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of the fetch global."
       },
       {
         "object": "window",
         "property": "XMLHttpRequest",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of XMLHttpRequest."
       },
       {
         "object": "window",
@@ -441,12 +445,12 @@
       {
         "object": "global",
         "property": "fetch",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of the fetch global."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of the fetch global."
       },
       {
         "object": "global",
         "property": "XMLHttpRequest",
-        "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") instead of XMLHttpRequest."
+        "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") instead of XMLHttpRequest."
       },
       {
         "object": "global",
@@ -537,6 +541,11 @@
         "object": "global",
         "property": "queueMicrotask",
         "message": "Use Effect scheduling/concurrency APIs (Effect.sleep, Effect.fork) instead of queueMicrotask."
+      },
+      {
+        "object": "Socket",
+        "property": "layerWebSocketConstructorGlobal",
+        "message": "The Ballast runtime provides Socket.WebSocketConstructor. Use Socket.makeWebSocket or Socket.layerWebSocket instead of providing Socket.layerWebSocketConstructorGlobal in a script."
       }
     ],
     "no-restricted-imports": [
@@ -545,11 +554,11 @@
         "paths": [
           {
             "name": "http",
-            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, or Effect's Socket and SocketServer APIs from \"effect/socket\" for WebSocket upgrades, instead of Node HTTP modules."
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") for HTTP, or Effect's Socket and SocketServer APIs from \"effect/socket\" for WebSocket upgrades, instead of Node HTTP modules."
           },
           {
             "name": "https",
-            "message": "Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, or Effect's Socket and SocketServer APIs from \"effect/socket\" for WebSocket upgrades, instead of Node HTTP modules."
+            "message": "Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") for HTTP, or Effect's Socket and SocketServer APIs from \"effect/socket\" for WebSocket upgrades, instead of Node HTTP modules."
           },
           {
             "name": "http2",
@@ -573,7 +582,7 @@
           },
           {
             "name": "child_process",
-            "message": "Scripts should not spawn processes directly; use Effect/Ballast services instead of child_process."
+            "message": "Use Effect's ChildProcess API from \"effect/process\" instead of child_process (the Ballast runtime provides ChildProcessSpawner)."
           },
           {
             "name": "fs",
@@ -606,6 +615,11 @@
           {
             "name": "buffer",
             "message": "Use Ballast/Effect services and standard JS APIs instead of Node's buffer module."
+          },
+          {
+            "name": "effect/http",
+            "importNames": ["FetchHttpClient"],
+            "message": "The Ballast runtime provides HttpClient.HttpClient. Use yield* HttpClient.HttpClient from \"effect/http\" instead of importing FetchHttpClient or providing your own HTTP client layer."
           }
         ],
         "patterns": [
@@ -615,11 +629,15 @@
           },
           {
             "regex": "^node:",
-            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient with FetchHttpClient.layer from \"effect/http\") for HTTP, Effect's Socket and SocketServer APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
+            "message": "Avoid Node built-in modules in authored scripts. Use Effect's HTTP client (HttpClient.HttpClient from \"effect/http\") for HTTP, Effect's ChildProcess API from \"effect/process\" for shell commands (the Ballast runtime provides ChildProcessSpawner), Effect's Socket and SocketServer APIs from \"effect/socket\" for networking, Effect.log for logging, and Ballast resource config for settings."
           },
           {
             "regex": "^ws/",
             "message": "Use Effect's Socket and SocketServer APIs from \"effect/socket\" (for example Socket.makeWebSocket or Socket.layerWebSocket for clients and SocketServer for servers) instead of the ws package."
+          },
+          {
+            "regex": "^effect/http/FetchHttpClient",
+            "message": "The Ballast runtime provides HttpClient.HttpClient. Use yield* HttpClient.HttpClient from \"effect/http\" instead of importing FetchHttpClient or providing your own HTTP client layer."
           }
         ]
       }

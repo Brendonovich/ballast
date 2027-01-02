@@ -2,17 +2,17 @@ namespace ballast.bridge;
 
 pub struct Bridge {
     fd: i32,
-    child: Option<std.sys.PipeChild>,
+    child: Option<std.sys.IoChild>,
     inbox: std.bytes.Bytes,
     open: bool
 }
 
-fn moved_child(move held: Option<std.sys.PipeChild>) -> Option<std.sys.PipeChild> {
+fn moved_child(move held: Option<std.sys.IoChild>) -> Option<std.sys.IoChild> {
     held
 }
 
-fn take_child(mut held: Option<std.sys.PipeChild>) -> Option<std.sys.PipeChild> {
-    let out: Option<std.sys.PipeChild> = moved_child(move held)
+fn take_child(mut held: Option<std.sys.IoChild>) -> Option<std.sys.IoChild> {
+    let out: Option<std.sys.IoChild> = moved_child(move held)
     held = Option.None
     out
 }
@@ -177,7 +177,116 @@ fn bridge_entry() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     path_resolve("bridge/main.ts")
 }
 
-pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool) -> Result<Bridge, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys } {
+pub fn path_to_file_url(path: str) -> str {
+    if path.len == 0u64 {
+        return ""
+    };
+    if path.starts_with("file://") {
+        return path.clone()
+    };
+    let normalized: str = ""
+    let start: u64 = 0u64
+    for i in 0..path.len {
+        if path.byte(i) == 92u8 {
+            normalized.push(path[start..i])
+            normalized.push("/")
+            start = i + 1u64
+        }
+    };
+    normalized.push(path[start..path.len])
+    let absolute: bool = normalized.starts_with("/") || (
+        normalized.len >= 3u64 && normalized.byte(1) == 58u8 && normalized.byte(2) == 47u8
+    )
+    if !absolute {
+        return normalized
+    };
+    let encoded: str = ""
+    std.enc.push_percent(mut encoded, normalized.clone(), std.enc.PercentSet.Path)
+    if normalized.starts_with("//") {
+        return "file:${encoded}"
+    };
+    if normalized.starts_with("/") {
+        return "file://${encoded}"
+    };
+    "file:///${encoded}"
+}
+
+priv enum WaitOutcome {
+    Ready,
+    Exited { exit: std.sys.Exit },
+    TimedOut
+}
+
+struct AttemptFailure {
+    message: str,
+    stderr: str,
+    retryable: bool
+}
+
+fn capture_stderr(mut child: std.sys.IoChild, timeout_ns: u64) -> str needs { std.sys.Process, std.sys.Clock } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256)
+    let deadline: u64 = std.sys.Clock.now() + timeout_ns
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline {
+            break
+        };
+        let remaining: u64 = deadline - now
+        let n_result: Result<u64, std.sys.IoError> = try {
+            .Ok(std.sys.IoChild.read_stderr_within(mut child, mut out, remaining)?)
+        } catch {
+            e => .Err(e),
+        };
+        let n: u64 = match n_result {
+            .Ok(value) => value,
+            .Err(_) => break,
+        };
+        if n == 0u64 || out.len() >= 4096u64 {
+            break
+        }
+    };
+    let bytes: [u8] = out.view_of()
+    let len: u64 = bytes.len
+    let tail: [u8] = if len > 1200u64 {
+        bytes[len - 1200u64..len]
+    } else {
+        bytes
+    };
+    std.text.from_utf8_lossy(tail).trim_end().clone()
+}
+
+fn wait_bridge(mut child: std.sys.IoChild, listener_raw: i32, timeout_ns: u64) -> WaitOutcome needs { std.sys.Poll, std.sys.Process, std.sys.Clock } {
+    let deadline: u64 = std.sys.Clock.now() + timeout_ns
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline {
+            return WaitOutcome.TimedOut
+        };
+        let exit_result: Result<Option<std.sys.Exit>, std.sys.IoError> = try {
+            .Ok(std.sys.IoChild.try_wait(mut child)?)
+        } catch {
+            e => .Err(e),
+        };
+        match exit_result {
+            .Ok(opted) => match opted {
+                .Some(exit) => return WaitOutcome.Exited { exit },
+                .None => (),
+            },
+            .Err(_) => (),
+        };
+        let remaining: u64 = deadline - now
+        let slice: u64 = if remaining < 50_000_000u64 {
+            remaining
+        } else {
+            50_000_000u64
+        };
+        if wait_readable(listener_raw, slice) {
+            return WaitOutcome.Ready
+        }
+    }
+}
+
+fn attempt_connect(command: str, script_path: str, config_path: str, interactive: bool, node: str, entry: str, hook: str, hook_arg: str) -> Result<Bridge, AttemptFailure> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let listen_result: Result<std.os.Fd, std.sys.IoError> = try {
         .Ok(std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 1 })?)
     } catch {
@@ -185,7 +294,11 @@ pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool
     };
     let listener: std.os.Fd = match listen_result {
         .Ok(fd) => fd,
-        .Err(_) => return .Err("Could not open bridge listener"),
+        .Err(e) => return .Err(AttemptFailure {
+            message: "Could not open bridge listener: ${std.text.show(e)}",
+            stderr: "",
+            retryable: false
+        }),
     };
     let listener_raw: i32 = std.os.into_raw(move listener)
     let lfd: std.os.Fd = std.os.from_raw(listener_raw)
@@ -196,61 +309,82 @@ pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool
     };
     let port: u16 = match port_result {
         .Ok(p) => p,
-        .Err(_) => {
+        .Err(e) => {
             let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
-            return .Err("Could not read bridge listener port")
+            return .Err(AttemptFailure {
+                message: "Could not read bridge listener port: ${std.text.show(e)}",
+                stderr: "",
+                retryable: false
+            })
         },
     };
-    let entry: str = bridge_entry()
-    let node: str = node_binary()
-    let cmd: std.sys.Command = std.sys.command(node)
-    match bridge_hook() {
-        .Some(hook) => {
-            std.sys.arg(mut cmd, "--no-warnings=ExperimentalWarning")
-            std.sys.arg(mut cmd, "--import")
-            std.sys.arg(mut cmd, hook)
-        },
-        .None => (),
+    let cmd: std.sys.Command = std.sys.command(node.clone())
+    if hook.len > 0u64 {
+        std.sys.arg(mut cmd, "--no-warnings=ExperimentalWarning")
+        std.sys.arg(mut cmd, "--import")
+        std.sys.arg(mut cmd, hook_arg.clone())
     };
-    std.sys.arg(mut cmd, entry)
+    std.sys.arg(mut cmd, entry.clone())
     std.sys.arg(mut cmd, "${port}")
     std.sys.arg(mut cmd, command)
     std.sys.arg(mut cmd, script_path)
     std.sys.arg(mut cmd, config_path)
     std.sys.arg(mut cmd, if interactive { "1" } else { "0" })
-    let spawn_result: Result<std.sys.PipeChild, std.sys.IoError> = try {
-        .Ok(std.sys.spawn_stdin(cmd)?)
+    let spawn_result: Result<std.sys.IoChild, std.sys.IoError> = try {
+        .Ok(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
     } catch {
         e => .Err(e),
     };
-    let child: std.sys.PipeChild = match spawn_result {
+    let child: std.sys.IoChild = match spawn_result {
         .Ok(c) => c,
-        .Err(_) => {
+        .Err(e) => {
             let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
-            return .Err("Could not start Node script bridge")
+            return .Err(AttemptFailure {
+                message: "Could not start Node script bridge: ${std.text.show(e)}",
+                stderr: "",
+                retryable: false
+            })
         },
     };
-    if !wait_readable(listener_raw, 15_000_000_000u64) {
-        child.abort()
-        let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
-        return .Err("Script bridge did not connect")
+    match wait_bridge(mut child, listener_raw, 15_000_000_000u64) {
+        WaitOutcome.Ready => (),
+        WaitOutcome.Exited { exit } => {
+            let stderr: str = capture_stderr(mut child, 200_000_000u64)
+            child.abort()
+            let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
+            return .Err(AttemptFailure {
+                message: "Script bridge exited before connecting (${std.text.show(exit)})",
+                stderr,
+                retryable: true
+            })
+        },
+        WaitOutcome.TimedOut => {
+            let stderr: str = capture_stderr(mut child, 150_000_000u64)
+            child.abort()
+            let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
+            return .Err(AttemptFailure {
+                message: "Script bridge did not connect (timed out after 15s)",
+                stderr,
+                retryable: true
+            })
+        },
     };
     let accept_result: Result<std.os.Fd, std.sys.IoError> = try {
         .Ok(std.sys.Net.accept(lfd)?)
     } catch {
         e => .Err(e),
     };
-    let close_result: Result<(), std.sys.IoError> = try {
-        std.sys.Net.close(move lfd)?
-        .Ok(())
-    } catch {
-        e => .Err(e),
-    };
+    let _ = try { std.sys.Net.close(move lfd)? } catch { _ => () }
     let client_fd: std.os.Fd = match accept_result {
         .Ok(f) => f,
-        .Err(_) => {
+        .Err(e) => {
+            let stderr: str = capture_stderr(mut child, 100_000_000u64)
             child.abort()
-            return .Err("Script bridge connection failed")
+            return .Err(AttemptFailure {
+                message: "Script bridge connection failed: ${std.text.show(e)}",
+                stderr,
+                retryable: true
+            })
         },
     };
     let client_raw: i32 = std.os.into_raw(move client_fd)
@@ -263,6 +397,85 @@ pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool
         inbox: std.bytes.Bytes.with_capacity(8192),
         open: true
     })
+}
+
+fn format_failure(failure: AttemptFailure, node: str, entry: str, hook: str, hook_arg: str, node_override: bool, entry_override: bool, attempts: u64) -> str needs { std.sys.Fs, std.sys.FsSys } {
+    let msg: str = failure.message.clone()
+    if attempts > 1u64 {
+        msg.push(" (after ${attempts} attempts)")
+    };
+    msg.push("\n  node: ")
+    msg.push(node.clone())
+    if node_override {
+        msg.push(" (BALLAST_NODE)")
+    };
+    if (node.contains("/") || node.contains("\\")) && !path_exists(node.clone()) {
+        msg.push(" (not found)")
+    };
+    msg.push("\n  entry: ")
+    msg.push(entry.clone())
+    if entry_override {
+        msg.push(" (BALLAST_BRIDGE)")
+    };
+    if !path_exists(entry.clone()) {
+        msg.push(" (not found)")
+    };
+    if hook.len == 0u64 {
+        msg.push("\n  hook: (not found; --import not used)")
+    } else {
+        msg.push("\n  hook: ")
+        msg.push(hook.clone())
+        if !path_exists(hook.clone()) {
+            msg.push(" (not found)")
+        };
+        if hook_arg != hook {
+            msg.push("\n  hook url: ")
+            msg.push(hook_arg)
+        }
+    };
+    if failure.stderr.len > 0u64 {
+        msg.push("\n  node stderr: ${failure.stderr}")
+    };
+    msg.push("\n  hint: check the paths above; override with BALLAST_NODE/BALLAST_BRIDGE, or re-run with NODE_DEBUG=child_process for more detail")
+    msg
+}
+
+pub fn spawn(command: str, script_path: str, config_path: str, interactive: bool) -> Result<Bridge, str> needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Clock } {
+    let entry: str = bridge_entry()
+    let node: str = node_binary()
+    let hook: str = match bridge_hook() {
+        .Some(path) => path,
+        .None => "",
+    };
+    let hook_arg: str = path_to_file_url(hook.clone())
+    let node_override: bool = match std.sys.Env.var("BALLAST_NODE") {
+        .Some(path) => path.len > 0u64,
+        .None => false,
+    };
+    let entry_override: bool = match std.sys.Env.var("BALLAST_BRIDGE") {
+        .Some(path) => path.len > 0u64,
+        .None => false,
+    };
+    let first: Result<Bridge, AttemptFailure> = attempt_connect(
+        command.clone(), script_path.clone(), config_path.clone(), interactive,
+        node.clone(), entry.clone(), hook.clone(), hook_arg.clone(),
+    );
+    match first {
+        .Ok(bridge) => return .Ok(bridge),
+        .Err(failure) => {
+            if !failure.retryable {
+                return .Err(format_failure(failure, node, entry, hook, hook_arg, node_override, entry_override, 1u64))
+            };
+            let second: Result<Bridge, AttemptFailure> = attempt_connect(
+                command, script_path, config_path, interactive,
+                node.clone(), entry.clone(), hook.clone(), hook_arg.clone(),
+            );
+            match second {
+                .Ok(bridge) => return .Ok(bridge),
+                .Err(failed) => return .Err(format_failure(failed, node, entry, hook, hook_arg, node_override, entry_override, 2u64)),
+            }
+        },
+    }
 }
 
 pub fn send(mut b: Bridge, value: std.json.Value) -> Result<(), str> needs { std.sys.Net } {
@@ -387,7 +600,7 @@ pub fn close(move b: Bridge) needs { std.sys.Net, std.sys.Process } {
     };
     let Bridge { fd: _, child, inbox: _, open: _ } = move bb
     match child {
-        .Some(c) => c.abort(),
+        .Some(c) => std.sys.IoChild.abort(move c),
         .None => (),
     }
 }

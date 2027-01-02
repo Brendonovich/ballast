@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Stream } from "effect";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 
 export interface CounterService {
   readonly id: number;

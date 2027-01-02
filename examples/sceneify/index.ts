@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect";
 import { Input, Scene, Sceneify } from "@sceneify/core";
 import { ColorSource } from "@sceneify/sources";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 import * as Twitch from "@ballast/twitch";
 
 const background = Input.declare(ColorSource, {

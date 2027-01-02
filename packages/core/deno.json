@@ -12,6 +12,7 @@
     "include": [
       "src",
       "oxlint.scripts.json",
+      "oxlint.plugin.js",
       "deno.json"
     ]
   }

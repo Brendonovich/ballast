@@ -6,8 +6,10 @@ import { NodePath } from "@effect/platform-node";
 import { Effect, Ref, Schema } from "effect";
 
 import {
+  collectCredentialFieldReferences,
   planScript,
   preflightScript,
+  resolveConfigCredentialFields,
   runScript,
   type CredentialAuthorizationInfo,
   type CredentialDefinition,
@@ -114,18 +116,20 @@ test("credential providers authorize once per user-named credential and resource
             main: { oauth: "example.com", label: `{env:${labelName}}` },
             second: { oauth: "https://example.com/second/" },
           },
-          primary: {
-            credential: "main",
-            accessToken: "{oauth:main.accessToken}",
-            label: "{oauth:main.label}",
-          },
-          primarySub: {
-            credential: "main",
-            accessToken: "{credential:main.accessToken}",
-          },
-          secondary: {
-            credential: "second",
-            accessToken: "{oauth:second.accessToken}",
+          resources: {
+            primary: {
+              credential: "main",
+              accessToken: "{credential:main.accessToken}",
+              label: "{credential:main.label}",
+            },
+            primarySub: {
+              credential: "main",
+              accessToken: "{credential:main.accessToken}",
+            },
+            secondary: {
+              credential: "second",
+              accessToken: "{credential:second.accessToken}",
+            },
           },
         },
         {
@@ -192,17 +196,19 @@ test("preflight authorizes referenced credentials and resolves credential fields
           second: { oauth: "example.com/second" },
           unused: { oauth: "example.com" },
         },
-        primary: {
-          credential: "main",
-          accessToken: "{oauth:main.accessToken}",
-        },
-        primarySub: {
-          credential: "main",
-          accessToken: "{oauth:main.accessToken}",
-        },
-        secondary: {
-          credential: "second",
-          accessToken: "{oauth:second.accessToken}",
+        resources: {
+          primary: {
+            credential: "main",
+            accessToken: "{credential:main.accessToken}",
+          },
+          primarySub: {
+            credential: "main",
+            accessToken: "{credential:main.accessToken}",
+          },
+          secondary: {
+            credential: "second",
+            accessToken: "{credential:second.accessToken}",
+          },
         },
       },
       { credentials: [definition] },
@@ -236,9 +242,11 @@ test("preflight authorizes referenced credentials and resolves credential fields
       [resource],
       {
         credentials: { main: { oauth: "example.com", label: 123 } },
-        primary: { credential: "main", accessToken: "x" },
-        primarySub: { credential: "main", accessToken: "x" },
-        secondary: { credential: "main", accessToken: "x" },
+        resources: {
+          primary: { credential: "main", accessToken: "x" },
+          primarySub: { credential: "main", accessToken: "x" },
+          secondary: { credential: "main", accessToken: "x" },
+        },
       },
       { credentials: [definition] },
     ).pipe(Effect.provide(NodePath.layer)),
@@ -263,9 +271,11 @@ test("preflight reports credential failures separately and marks dependent resou
       [resource],
       {
         credentials: { main: { oauth: "example.com" } },
-        primary: { credential: "main", accessToken: "{oauth:main.accessToken}" },
-        primarySub: { credential: "main", accessToken: "{oauth:main.accessToken}" },
-        secondary: { credential: "main", accessToken: "{oauth:main.accessToken}" },
+        resources: {
+          primary: { credential: "main", accessToken: "{credential:main.accessToken}" },
+          primarySub: { credential: "main", accessToken: "{credential:main.accessToken}" },
+          secondary: { credential: "main", accessToken: "{credential:main.accessToken}" },
+        },
       },
       { credentials: [failing] },
     ).pipe(Effect.provide(NodePath.layer)),
@@ -312,9 +322,11 @@ test("credential config schema and errors cover sources, undeclared ids and miss
           [resource],
           {
             credentials: { bad: { oauth: "unknown.test" } },
-            primary: { credential: "bad", accessToken: "x" },
-            primarySub: { credential: "bad", accessToken: "x" },
-            secondary: { credential: "bad", accessToken: "x" },
+            resources: {
+              primary: { credential: "bad", accessToken: "x" },
+              primarySub: { credential: "bad", accessToken: "x" },
+              secondary: { credential: "bad", accessToken: "x" },
+            },
           },
           { credentials: [definition] },
         ).pipe(Effect.provide(NodePath.layer)),
@@ -327,9 +339,11 @@ test("credential config schema and errors cover sources, undeclared ids and miss
       fixture,
       [resource],
       {
-        primary: { credential: "missing", accessToken: "x" },
-        primarySub: { credential: "missing", accessToken: "x" },
-        secondary: { credential: "missing", accessToken: "x" },
+        resources: {
+          primary: { credential: "missing", accessToken: "x" },
+          primarySub: { credential: "missing", accessToken: "x" },
+          secondary: { credential: "missing", accessToken: "x" },
+        },
       },
       { credentials: [definition] },
     ).pipe(Effect.provide(NodePath.layer)),
@@ -351,17 +365,19 @@ test("credential config schema and errors cover sources, undeclared ids and miss
               main: { oauth: "example.com" },
               second: { oauth: "example.com/second" },
             },
-            primary: {
-              credential: "main",
-              accessToken: "{oauth:main.missing}",
-            },
-            primarySub: {
-              credential: "main",
-              accessToken: "{oauth:main.accessToken}",
-            },
-            secondary: {
-              credential: "second",
-              accessToken: "{oauth:second.accessToken}",
+            resources: {
+              primary: {
+                credential: "main",
+                accessToken: "{credential:main.missing}",
+              },
+              primarySub: {
+                credential: "main",
+                accessToken: "{credential:main.accessToken}",
+              },
+              secondary: {
+                credential: "second",
+                accessToken: "{credential:second.accessToken}",
+              },
             },
           },
           { credentials: [definition] },
@@ -369,4 +385,24 @@ test("credential config schema and errors cover sources, undeclared ids and miss
       ),
     /Credential "main" has no value for field "missing"/,
   );
+});
+
+test("credential field references only accept the credential: prefix", async () => {
+  const refs = await Effect.runPromise(
+    collectCredentialFieldReferences({ accessToken: "{oauth:main.accessToken}" }),
+  );
+  assert.deepEqual(refs, []);
+  const resolved = await Effect.runPromise(
+    resolveConfigCredentialFields(
+      {
+        accessToken: "{credential:main.accessToken}",
+        legacy: "{oauth:main.accessToken}",
+      },
+      new Map([["main", { accessToken: "token" }]]),
+    ),
+  );
+  assert.deepEqual(resolved, {
+    accessToken: "token",
+    legacy: "{oauth:main.accessToken}",
+  });
 });

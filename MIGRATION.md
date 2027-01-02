@@ -40,7 +40,7 @@ inventing one.
 | Ballast 1 import | Ballast 2 import | Notes |
 | --- | --- | --- |
 | `@ballast/core` | `@ballast/core` | Same name, smaller API. |
-| `@ballast/module-obs` | `@ballast/obs` | `OBS` namespace export; lower-case `OBS.connection`; raw socket via `obs.client`. |
+| `@ballast/module-obs` | `@ballast/obs` | `import * as OBS from "@ballast/obs"`; lower-case `OBS.connection`; raw socket via `obs.client`. |
 | `@ballast/module-twitch` | `@ballast/twitch` | `Twitch` namespace; subscribe signature/options changed. |
 | `@ballast/module-sceneify` | `@sceneify/core` (+ `@sceneify/sources`) | Use upstream Sceneify directly with `obs.layer` / `Sceneify.layer`. |
 | `@ballast/artifact` | `@ballast/artifact` + `@ballast/artifact/solid` | Browser client/api unchanged in shape; use `createArtifact`. |
@@ -65,7 +65,7 @@ the user's chosen configuration.
 
 ```ts
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 import { Effect } from "effect";
 
 export default Ballast.script(function* () {
@@ -202,7 +202,7 @@ import { Effect, Layer } from "effect";
 import { Input, Scene, Sceneify } from "@sceneify/core";
 import { ColorSource } from "@sceneify/sources";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 
 const background = Input.declare(ColorSource, {
   name: "Background",
@@ -268,18 +268,22 @@ yield* Ballast.Api.serve(DashboardApi, handlers);
 Ballast 1 passed params/connections as CLI flags or stored them in the agent
 service / cloud. Ballast 2 reads a JSON config file next to the script
 (`ballast.config.json` by default, or the second argument to `run`/`schema`);
-every declared resource needs an entry keyed by its resource id. There are no
-`--param`, `--connection`, `--connection-secret`, or `--connection-mode`
-flags.
+every declared resource needs an entry under the top-level `resources`
+section, keyed by its resource id. Legacy configs with resource entries at the
+top level or `{oauth:id.field}` references are migrated in place automatically
+when `run`, `preflight`, or `schema` reads them. There are no `--param`,
+`--connection`, `--connection-secret`, or `--connection-mode` flags.
 
 OBS:
 
 ```json
 {
   "$schema": "./ballast.config.schema.json",
-  "main": {
-    "url": "ws://localhost:4455",
-    "password": "{env:OBS_PASSWORD}"
+  "resources": {
+    "main": {
+      "url": "ws://localhost:4455",
+      "password": "{env:OBS_PASSWORD}"
+    }
   }
 }
 ```
@@ -295,10 +299,12 @@ Twitch account config now uses an explicit `auth` discriminated union:
   "credentials": {
     "twitch": { "oauth": "twitch.tv" }
   },
-  "broadcaster": {
-    "auth": {
-      "type": "accessToken",
-      "accessToken": "{credential:twitch.accessToken}"
+  "resources": {
+    "broadcaster": {
+      "auth": {
+        "type": "accessToken",
+        "accessToken": "{credential:twitch.accessToken}"
+      }
     }
   }
 }
@@ -308,12 +314,14 @@ or app-level calls:
 
 ```json
 {
-  "broadcaster": {
-    "clientId": "your-client-id",
-    "userId": "1337",
-    "auth": {
-      "type": "clientCredentials",
-      "clientSecret": "{env:TWITCH_CLIENT_SECRET}"
+  "resources": {
+    "broadcaster": {
+      "clientId": "your-client-id",
+      "userId": "1337",
+      "auth": {
+        "type": "clientCredentials",
+        "clientSecret": "{env:TWITCH_CLIENT_SECRET}"
+      }
     }
   }
 }
@@ -401,8 +409,8 @@ Run these before calling a migration done:
    ./ballast run <script.ts> [config.json]
    ```
 7. **Behavior review**
-   - All declared resource ids have config entries (and credential refs have
-     top-level `credentials` entries).
+   - All declared resource ids have config entries under top-level `resources`
+     (and credential refs have top-level `credentials` entries).
    - No I/O or `.client`/`.forEach`/`.list` access in init.
    - Handlers are started inside the returned program; long-running scripts have an
      active `.forEach(...)` branch or loop so `run` does not exit immediately.

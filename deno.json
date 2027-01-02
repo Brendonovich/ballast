@@ -5,6 +5,7 @@
     "./packages/obs",
     "./packages/twitch",
     "./packages/lifx",
+    "./packages/elgato-keylight",
     "./packages/websocket",
     "./packages/cli"
   ],

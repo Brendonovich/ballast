@@ -2,7 +2,7 @@
 
 Controls two bulbs directly over the LIFX LAN UDP protocol. There is no cloud or hub.
 
-`index.ts` declares one shared socket resource, `lights`, and two bulb resources that receive it by handle. The socket has no config entry; only bulbs appear in `ballast.config.json`.
+`index.ts` declares one shared socket resource, `lights`, and two bulb resources that receive it by handle. The socket has no config entry; only bulbs appear under `resources` in `ballast.config.json`.
 
 ```sh
 ballast plan index.ts

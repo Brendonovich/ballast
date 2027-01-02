@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { NodeSocketServer } from "@effect/platform-node";
 import { WebSocketServer } from "ws";
+import { FetchHttpClient } from "effect/http";
+import { Socket } from "effect/socket";
 
 export function usePlatformCapabilities() {
   const socket = new WebSocket("ws://localhost:4455");
@@ -12,5 +14,17 @@ export function usePlatformCapabilities() {
   void globalThis.fetch("http://localhost:8080");
   setTimeout(() => undefined, 100);
   const { fetch: destructuredFetch } = globalThis;
-  return { readFileSync, NodeSocketServer, socket, otherSocket, stream, server, destructuredFetch };
+  const httpLayer = FetchHttpClient.layer;
+  const socketLayer = Socket.layerWebSocketConstructorGlobal;
+  return {
+    readFileSync,
+    NodeSocketServer,
+    socket,
+    otherSocket,
+    stream,
+    server,
+    destructuredFetch,
+    httpLayer,
+    socketLayer,
+  };
 }

@@ -290,13 +290,15 @@ test("twitch oauth auth runs the relay flow, keeps tokens in memory and refreshe
               validateUrl: helixServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              helixUrl: helixServer.url,
+              validateUrl: helixServer.url + "/validate",
             },
-            helixUrl: helixServer.url,
-            validateUrl: helixServer.url + "/validate",
           },
         },
         {
@@ -378,12 +380,14 @@ test("twitch credential-backed accessToken preflights through oauth without conn
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {
@@ -443,12 +447,14 @@ test("twitch credential subpath is sent to the relay as part of the provider id"
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:bot.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:bot.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {
@@ -481,10 +487,12 @@ test("twitch preflight rejects an undeclared credential before authorizing", asy
       helixFixture,
       [twitchAccountResource],
       {
-        broadcaster: {
-          auth: {
-            type: "accessToken",
-            accessToken: "{credential:twitch.accessToken}",
+        resources: {
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:twitch.accessToken}",
+            },
           },
         },
       },
@@ -522,12 +530,14 @@ test("twitch oauth offers stored authorization with captured account info and ca
         validateUrl: validateServer.url + "/validate",
       },
     },
-    broadcaster: {
-      auth: {
-        type: "accessToken",
-        accessToken: "{credential:twitch.accessToken}",
+    resources: {
+      broadcaster: {
+        auth: {
+          type: "accessToken",
+          accessToken: "{credential:twitch.accessToken}",
+        },
+        validateUrl: validateServer.url + "/validate",
       },
-      validateUrl: validateServer.url + "/validate",
     },
   };
   const authorizeCount = () =>
@@ -649,12 +659,14 @@ test("stored twitch authorization missing required scopes requires re-authorizat
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {
@@ -717,12 +729,14 @@ test("fresh twitch authorization missing required scopes fails the credential", 
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 import { targetScene } from "./helper.ts";
 
 export default Ballast.script(function* () {

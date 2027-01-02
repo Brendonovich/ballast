@@ -196,7 +196,7 @@ export function script&lt;Eff extends Script&gt;(
   <h2 id="usage">Current single-file usage</h2>
   <pre><code>import { Effect } from &quot;effect&quot;;
 import * as Ballast from &quot;@ballast/core&quot;;
-import { OBS } from &quot;@ballast/obs&quot;;
+import * as OBS from &quot;@ballast/obs&quot;;
 
 export default Ballast.script(function* () {
   const obs = yield* OBS.connection(&quot;main&quot;);

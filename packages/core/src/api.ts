@@ -1,5 +1,7 @@
 import type { MessagePort } from "node:worker_threads";
 import * as Effect from "effect/Effect";
+import type { HttpClient } from "effect/http";
+import type { ChildProcessSpawner } from "effect/process";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Rpc from "effect/rpc/Rpc";
@@ -74,7 +76,10 @@ export const serve = <
   void,
   ApiDeclarationError,
   | ScriptHost
-  | Exclude<RpcGroup.HandlersServices<Rpcs, Handlers>, Runtime>
+  | Exclude<
+      RpcGroup.HandlersServices<Rpcs, Handlers>,
+      Runtime | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner
+    >
   | Rpc.ServicesServer<Rpcs>
 > => {
   const source = captureSource(2);

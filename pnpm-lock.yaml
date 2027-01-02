@@ -121,6 +121,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:packages/core
+      '@ballast/elgato-keylight':
+        specifier: workspace:*
+        version: link:packages/elgato-keylight
       '@ballast/lifx':
         specifier: workspace:*
         version: link:packages/lifx
@@ -218,6 +221,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
+      '@ballast/elgato-keylight':
+        specifier: workspace:*
+        version: link:../elgato-keylight
       '@ballast/lifx':
         specifier: workspace:*
         version: link:../lifx
@@ -257,6 +263,15 @@ importers:
       '@effect/platform-node':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  packages/elgato-keylight:
+    dependencies:
+      '@ballast/core':
+        specifier: workspace:*
+        version: link:../core
       effect:
         specifier: 4.1.7
         version: 4.1.7

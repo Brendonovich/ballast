@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
-import { Color, LIFX } from "@ballast/lifx";
+import * as LIFX from "@ballast/lifx";
 
 export default Ballast.script(function* () {
   // The socket resource has no config entry. Bulb resources receive it by handle.
@@ -13,11 +13,11 @@ export default Ballast.script(function* () {
     yield* Effect.all(
       [
         bedroom.set(
-          { power: true, color: Color.temperature(2400, 35) },
+          { power: true, color: LIFX.Color.temperature(2400, 35) },
           { transition: "20 seconds" },
         ),
         enderman.set(
-          { power: true, color: Color.temperature(2700, 25) },
+          { power: true, color: LIFX.Color.temperature(2700, 25) },
           { transition: "20 seconds" },
         ),
       ],

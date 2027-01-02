@@ -142,7 +142,7 @@ const resolveCondition = (
         continue;
       }
       const capability = yield* runtime.get(twitchAccountResourceKey(value.slot));
-      entries.push([key, yield* capability.getUserId]);
+      entries.push([key, capability.userId]);
     }
     return Object.fromEntries(entries);
   });

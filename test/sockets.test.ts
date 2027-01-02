@@ -76,7 +76,7 @@ test("observes SocketServer clients and message metadata", async () => {
     runScript(
       serverFixture,
       webSocketResources,
-      { echo: { host: "127.0.0.1", port: 0 } },
+      { resources: { echo: { host: "127.0.0.1", port: 0 } } },
       { observer: makeTuiObserver(model) },
     ).pipe(Effect.provide(NodePath.layer)),
   );

@@ -80,43 +80,53 @@
         ]
       }
     },
-    "echo": {
+    "resources": {
       "type": "object",
+      "description": "Resource configs keyed by resource id",
       "properties": {
-        "host": {
-          "anyOf": [
-            {
-              "type": "string"
+        "echo": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "port": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "string",
-              "enum": [
-                "Infinity",
-                "-Infinity",
-                "NaN"
+            "port": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
               ]
             }
-          ]
+          },
+          "required": [
+            "port"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
-        "port"
+        "echo"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     }
   },
   "required": [
-    "echo"
+    "resources"
   ],
   "additionalProperties": false
 }

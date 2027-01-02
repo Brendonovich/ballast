@@ -13,7 +13,9 @@ import {
 import {
   ballastResourceAnnotation,
   ballastSubscriptionAnnotation,
+  describeConfigMigration,
   filterPackages,
+  migrateConfig,
   planScript,
   preflightScript,
   runScript,
@@ -197,7 +199,15 @@ const resolveConfigPath = (scriptPath: string, rawConfig: string): string =>
 
 const readConfigJson = (configPath: string): unknown => {
   const text = readFileSync(configPath, "utf8");
-  return JSON.parse(text);
+  const parsed = JSON.parse(text) as unknown;
+  const migration = migrateConfig(parsed);
+  if (migration.changed) {
+    writeFileSync(configPath, JSON.stringify(migration.config, null, 2) + "\n");
+    process.stderr.write(
+      `Migrated ${configPath}: ${describeConfigMigration(migration)}\n`,
+    );
+  }
+  return migration.config;
 };
 
 let activeGateway: ArtifactGateway | undefined;
@@ -418,7 +428,7 @@ const main = async (): Promise<void> => {
     if (existsSync(configPath)) {
       const parsed = readConfigJson(configPath);
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new Error("Config file must contain a JSON object keyed by resource id");
+        throw new Error("Config file must contain a JSON object");
       }
       current = parsed as Record<string, unknown>;
     }

@@ -1,0 +1,144 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "credentials": {
+      "type": "object",
+      "description": "OAuth credentials keyed by user-defined id",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "oauth": {
+                "type": "string",
+                "description": "OAuth site domain or domain/subpath for this credential, e.g. \"twitch.tv\" or \"twitch.tv/bot\"",
+                "pattern": "^(https?://)?(www\\.)?twitch\\.tv(/.*)?$"
+              },
+              "serviceUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clientId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "userId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "validateUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scopes": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "oauth"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
+    "resources": {
+      "type": "object",
+      "description": "Resource configs keyed by resource id",
+      "properties": {
+        "desk-keylight": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "fallbackHost": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "port": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "timeoutMs": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "host"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "desk-keylight"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "resources"
+  ],
+  "additionalProperties": false
+}

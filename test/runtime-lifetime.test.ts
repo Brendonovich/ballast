@@ -15,7 +15,7 @@ const resource: ResourceDefinition<{}, {}> = {
     () => Effect.sync(() => { lifetimeState.events.push("resource:finalized"); }),
   ),
 };
-const config = { lifetime: {} };
+const config = { resources: { lifetime: {} } };
 const run = () => Effect.runPromise(
   runScript(fixture, [resource], config).pipe(
     Effect.provide(NodePath.layer),

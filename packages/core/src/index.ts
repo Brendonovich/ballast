@@ -19,6 +19,11 @@ export {
   type RunScriptOptions,
 } from "./runner.ts";
 export {
+  describeConfigMigration,
+  migrateConfig,
+  type ConfigMigration,
+} from "./config-migration.ts";
+export {
   collectCredentialFieldReferences,
   credentialDomainOf,
   findCredentialDefinition,

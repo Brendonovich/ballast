@@ -64,28 +64,28 @@ const hsbToHsv = (
   };
 };
 
-export const Color = {
-  hsbk: (
-    hue: number,
-    saturation: number,
-    brightness: number,
-    kelvin = 3500,
-  ): ColorInput => ({ kind: "hsbk", hue, saturation, brightness, kelvin }),
-  rgb: (
-    red: number,
-    green: number,
-    blue: number,
-    kelvin?: number,
-  ): ColorInput =>
-    kelvin === undefined
-      ? { kind: "rgb", red, green, blue }
-      : { kind: "rgb", red, green, blue, kelvin },
-  temperature: (kelvin: number, brightness: number): ColorInput => ({
-    kind: "temperature",
-    kelvin,
-    brightness,
-  }),
-} as const;
+export const hsbk = (
+  hue: number,
+  saturation: number,
+  brightness: number,
+  kelvin = 3500,
+): ColorInput => ({ kind: "hsbk", hue, saturation, brightness, kelvin });
+
+export const rgb = (
+  red: number,
+  green: number,
+  blue: number,
+  kelvin?: number,
+): ColorInput =>
+  kelvin === undefined
+    ? { kind: "rgb", red, green, blue }
+    : { kind: "rgb", red, green, blue, kelvin };
+
+export const temperature = (kelvin: number, brightness: number): ColorInput => ({
+  kind: "temperature",
+  kelvin,
+  brightness,
+});
 
 export const resolveColor = (
   input: ColorInput,

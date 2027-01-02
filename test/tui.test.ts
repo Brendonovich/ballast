@@ -36,7 +36,7 @@ test("run observer and TUI logger route resource logs, stdout, and subscription 
     runScript(
       fixture,
       [probeResource],
-      { probe: "hello" },
+      { resources: { probe: "hello" } },
       { observer: makeTuiObserver(model) },
     ).pipe(
       Effect.provide(Logger.layer([makeTuiLogger(model)])),
@@ -87,7 +87,7 @@ test("run observer marks a failed resource and keeps its logs", async () => {
         runScript(
           fixture,
           [failingResource],
-          { probe: "hello" },
+          { resources: { probe: "hello" } },
           { observer: makeTuiObserver(model) },
         ).pipe(
           Effect.provide(Logger.layer([makeTuiLogger(model)])),

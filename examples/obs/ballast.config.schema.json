@@ -80,31 +80,41 @@
         ]
       }
     },
-    "main": {
+    "resources": {
       "type": "object",
+      "description": "Resource configs keyed by resource id",
       "properties": {
-        "url": {
-          "type": "string"
-        },
-        "password": {
-          "anyOf": [
-            {
+        "main": {
+          "type": "object",
+          "properties": {
+            "url": {
               "type": "string"
             },
-            {
-              "type": "null"
+            "password": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
-          ]
+          },
+          "required": [
+            "url"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
-        "url"
+        "main"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     }
   },
   "required": [
-    "main"
+    "resources"
   ],
   "additionalProperties": false
 }

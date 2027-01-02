@@ -214,6 +214,11 @@ export const checkScript = (
         const candidates: ReadonlyArray<readonly [string, string]> = [
           ["@ballast/core", path.join(sdkModules, "@ballast", "core", "src", "index.ts")],
           ["@ballast/obs", path.join(sdkModules, "@ballast", "obs", "src", "index.ts")],
+          ["@ballast/lifx", path.join(sdkModules, "@ballast", "lifx", "src", "index.ts")],
+          [
+            "@ballast/elgato-keylight",
+            path.join(sdkModules, "@ballast", "elgato-keylight", "src", "index.ts"),
+          ],
           ["@ballast/twitch", path.join(sdkModules, "@ballast", "twitch", "src", "index.ts")],
           [
             "@ballast/websocket",

@@ -25,6 +25,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
+      channel: ${{ steps.plan.outputs.channel }}
     steps:
       - id: plan
         run: |
@@ -39,6 +40,7 @@ jobs:
             tag="v$version"
             prerelease="${{ inputs.prerelease }}"
           fi
+          if [[ "$prerelease" == "true" ]]; then channel=dev; else channel=stable; fi
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid version: $version" >&2
             exit 1
@@ -47,6 +49,7 @@ jobs:
             echo "version=$version"
             echo "tag=$tag"
             echo "prerelease=$prerelease"
+            echo "channel=$channel"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -86,6 +89,60 @@ jobs:
         run: node scripts/build-cli.mjs --version "${{ needs.plan.outputs.version }}" --target "${{ matrix.target }}" --out dist
         env:
           BALLAST_VERSION: ${{ needs.plan.outputs.version }}
+      - name: Smoke test Windows CLI bundle
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:RUNNER_TEMP "ballast-smoke"
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          $extract = Join-Path $work "extract"
+          $prefix = Join-Path $work "prefix"
+          $project = Join-Path $work "project"
+          New-Item -ItemType Directory -Force -Path $extract, $project | Out-Null
+          $zip = Get-ChildItem -Path "dist" -Filter "*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "no Windows CLI zip found in dist" }
+          Expand-Archive -Path $zip.FullName -DestinationPath $extract
+          $bundle = Get-ChildItem -Path $extract -Directory | Select-Object -First 1
+          if (-not $bundle) { throw "archive did not contain a bundle directory" }
+          $env:BALLAST_PREFIX = $prefix
+          & (Join-Path $bundle.FullName "install.cmd")
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd failed with exit code $LASTEXITCODE" }
+          $ballast = Join-Path $prefix "bin\ballast.cmd"
+          if (-not (Test-Path -LiteralPath $ballast)) { throw "missing installed launcher: $ballast" }
+          $shim = [IO.File]::ReadAllText($ballast)
+          if ($shim -notmatch "current") { throw "installed shim does not follow the current version pointer" }
+          foreach ($match in [regex]::Matches($shim, '"([^"]*)"')) {
+            if ($match.Groups[1].Value -match "[\r\n]") {
+              throw "installed shim has a newline inside quoted text: $($match.Value)"
+            }
+          }
+          Copy-Item -Path "fixtures/check/valid/*" -Destination $project -Recurse
+          Set-Content -Path (Join-Path $project "package.json") -Value '{"name":"smoke","private":true}' -Encoding ASCII
+          $fixture = Join-Path $project "entry.ts"
+          Push-Location $project
+          try {
+            $versionOutput = (& $ballast --version) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "ballast --version failed with exit code $LASTEXITCODE" }
+            $expectedVersion = "${{ needs.plan.outputs.version }}"
+            if (-not $versionOutput.Contains($expectedVersion)) { throw "unexpected --version output (expected $expectedVersion): $versionOutput" }
+
+            $inspectOutput = (& $ballast inspect --json) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "ballast inspect failed with exit code $LASTEXITCODE: $inspectOutput" }
+            $inspected = $inspectOutput | ConvertFrom-Json
+            if (-not $inspected.packages -or $inspected.packages.Count -eq 0) { throw "ballast inspect returned no packages" }
+
+            $checkOutput = (& $ballast check $fixture 2>&1) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "ballast check failed with exit code $LASTEXITCODE: $checkOutput" }
+            if ($checkOutput -notmatch "check passed") { throw "unexpected check output: $checkOutput" }
+
+            $planOutput = (& $ballast plan $fixture 2>&1) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "ballast plan failed with exit code $LASTEXITCODE: $planOutput" }
+            $manifest = $planOutput | ConvertFrom-Json
+            if (-not $manifest.declarations -or $manifest.declarations.Count -eq 0) { throw "ballast plan returned no declarations: $planOutput" }
+          } finally {
+            Pop-Location
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.target }}
@@ -101,6 +158,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -111,19 +172,61 @@ jobs:
           cd dist
           sha256sum *.tar.gz *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Resolve migration guide
+        id: guide
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          guide="$(node scripts/release-manifest.mjs --version "$VERSION" --print-guide)"
+          cp "$guide" "dist/$guide"
+          echo "guide=$guide" >> "$GITHUB_OUTPUT"
+          echo "Using migration guide: $guide"
+      - name: Generate release manifest
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+        run: |
+          set -euo pipefail
+          node scripts/release-manifest.mjs \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --channel "$CHANNEL" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dist dist \
+            --out dist/manifest.json
+          cat dist/manifest.json
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           VERSION: ${{ needs.plan.outputs.version }}
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          GUIDE: ${{ steps.guide.outputs.guide }}
         run: |
           set -euo pipefail
-          files=(dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS.txt)
+          files=(dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS.txt dist/manifest.json "dist/$GUIDE")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
             args=(--repo "$GITHUB_REPOSITORY" --title "Ballast CLI $VERSION" --generate-notes)
             if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
             gh release create "$TAG" "${files[@]}" "${args[@]}"
+          fi
+      - name: Update dev channel release
+        if: needs.plan.outputs.channel == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          GUIDE: ${{ steps.guide.outputs.guide }}
+        run: |
+          set -euo pipefail
+          files=(dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS.txt dist/manifest.json "dist/$GUIDE")
+          notes="Rolling prerelease for Ballast CLI dev builds. Latest: $VERSION."
+          if gh release view dev --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload dev "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit dev --repo "$GITHUB_REPOSITORY" --prerelease --title "Ballast CLI dev" --notes "$notes"
+          else
+            gh release create dev "${files[@]}" --repo "$GITHUB_REPOSITORY" --prerelease --title "Ballast CLI dev" --notes "$notes"
           fi

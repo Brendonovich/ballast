@@ -9,9 +9,9 @@ import {
   lifxSocketResource,
 } from "./resource.ts";
 
-export { Color } from "./color.ts";
+export * as Color from "./color.ts";
 export type { ColorInput, Hsbk } from "./color.ts";
-export type { BulbState, BulbTarget, SetOptions } from "./driver.ts";
+export type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
 export { lifxPackage } from "./catalog.ts";
 export {
   LifxUnreachable,
@@ -48,6 +48,8 @@ export interface LifxSocketHandle {
 export interface LifxBulbHandle {
   readonly id: string;
   readonly name: string;
+  /** Runtime-only effect that resolves the plain bulb driver without Ballast requirements. */
+  readonly handle: Effect.Effect<LifxBulbDriver, never, Runtime>;
   readonly get: () => Effect.Effect<BulbState, LifxError, Runtime>;
   readonly set: (
     target: BulbTarget,
@@ -55,7 +57,8 @@ export interface LifxBulbHandle {
   ) => Effect.Effect<SetOutcome, LifxError, Runtime>;
 }
 
-const declareSocket = (
+/** Declare a shared UDP socket resource. It needs no config entry. */
+export const Socket = (
   id: string,
 ): Effect.Effect<LifxSocketHandle, never, ScriptHost> =>
   Effect.gen(function* () {
@@ -64,7 +67,8 @@ const declareSocket = (
     return { id, kind: lifxSocketKind } as LifxSocketHandle;
   });
 
-const declareBulb = (
+/** Declare a bulb resource that sends through a declared socket. */
+export const Bulb = (
   id: string,
   options: { readonly socket: LifxSocketHandle },
 ): Effect.Effect<LifxBulbHandle, never, ScriptHost> =>
@@ -86,15 +90,9 @@ const declareBulb = (
     return {
       id,
       name: id,
+      handle: driver,
       get: () => driver.pipe(Effect.flatMap((service) => service.get())),
       set: (target, setOptions) =>
         driver.pipe(Effect.flatMap((service) => service.set(target, setOptions))),
     };
   });
-
-export const LIFX = {
-  /** Declare a shared UDP socket resource. It needs no config entry. */
-  Socket: declareSocket,
-  /** Declare a bulb resource that sends through a declared socket. */
-  Bulb: declareBulb,
-} as const;

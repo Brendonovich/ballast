@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import * as Ballast from "@ballast/core";
-import { OBS } from "@ballast/obs";
+import * as OBS from "@ballast/obs";
 
 export default Ballast.script(function* () {
   const main = yield* OBS.connection("main");

@@ -79,6 +79,12 @@
           }
         ]
       }
+    },
+    "resources": {
+      "type": "object",
+      "description": "Resource configs keyed by resource id",
+      "properties": {},
+      "additionalProperties": false
     }
   },
   "required": [],

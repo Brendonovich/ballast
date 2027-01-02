@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Effect } from "effect";
-import { Color, resolveColor } from "../packages/lifx/src/color.ts";
+import * as Color from "../packages/lifx/src/color.ts";
 import {
   decodePacket,
   encodePacket,
@@ -98,21 +98,21 @@ test("state payload parsing", () => {
 });
 
 test("color conversions and validation", async () => {
-  const hsbk = await Effect.runPromise(resolveColor(Color.hsbk(120, 100, 100, 3500)));
+  const hsbk = await Effect.runPromise(Color.resolveColor(Color.hsbk(120, 100, 100, 3500)));
   assert.deepEqual(hsbk, { hue: 21845, saturation: 65535, brightness: 65535, kelvin: 3500 });
-  const wrapped = await Effect.runPromise(resolveColor(Color.hsbk(360, 0, 50, 2700)));
+  const wrapped = await Effect.runPromise(Color.resolveColor(Color.hsbk(360, 0, 50, 2700)));
   assert.equal(wrapped.hue, 0);
   assert.equal(wrapped.brightness, 32768);
-  const rgb = await Effect.runPromise(resolveColor(Color.rgb(255, 0, 0)));
+  const rgb = await Effect.runPromise(Color.resolveColor(Color.rgb(255, 0, 0)));
   assert.equal(rgb.hue, 0);
   assert.equal(rgb.saturation, 65535);
   assert.equal(rgb.brightness, 65535);
-  const gray = await Effect.runPromise(resolveColor(Color.rgb(128, 128, 128)));
+  const gray = await Effect.runPromise(Color.resolveColor(Color.rgb(128, 128, 128)));
   assert.equal(gray.saturation, 0);
-  const temp = await Effect.runPromise(resolveColor(Color.temperature(2400, 35)));
+  const temp = await Effect.runPromise(Color.resolveColor(Color.temperature(2400, 35)));
   assert.equal(temp.saturation, 0);
   assert.equal(temp.kelvin, 2400);
-  const invalid = await Effect.runPromise(Effect.exit(resolveColor(Color.hsbk(400, 0, 0, 3500))));
+  const invalid = await Effect.runPromise(Effect.exit(Color.resolveColor(Color.hsbk(400, 0, 0, 3500))));
   assert.equal(invalid._tag, "Failure");
 });
 

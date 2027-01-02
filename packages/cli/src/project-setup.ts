@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { findPackageRoot } from "./dependencies.ts";
+import { normalizeVersion } from "./migrations.ts";
+import { cliVersion } from "./version.ts";
 
+const projectMetadataPath = (projectRoot: string): string =>
+  join(projectRoot, ".ballast", "project.json");
 const generatedTsconfigPath = (projectRoot: string): string =>
   join(projectRoot, ".ballast", "tsconfig.generated.json");
 const generatedAgentsPath = (projectRoot: string): string =>
@@ -166,8 +171,8 @@ const agentsBase = [
   "   to validate, regenerate config schemas and run scripts.",
   "3. Run `ballast install` to install project dependencies and refresh generated",
   "   project files.",
-  "4. Keep resource config in `ballast.config.json` next to the script and point",
-  "   `$schema` at the generated config schema.",
+  "4. Keep resource config under `resources` in `ballast.config.json` next to the",
+  "   script and point `$schema` at the generated config schema.",
   "",
   "## Rules",
   "",
@@ -179,12 +184,17 @@ const agentsBase = [
   "  once around the whole returned program.",
   "- Prefer Ballast resources (OBS, Twitch, WebSocket servers, artifacts, API,",
   "  counters) over direct platform APIs.",
+  "- Import package APIs as namespaces (for example",
+  '  `import * as OBS from "@ballast/obs"`, `import * as Twitch from "@ballast/twitch"`,',
+  '  `import * as LIFX from "@ballast/lifx"`, `import * as WebSocket from "@ballast/websocket"`).',
+  "  Packages expose named exports, not grouped object exports.",
   "- Subscriptions are declared in init and handled with `handle.forEach(...)`",
   "  inside the returned runtime Effect. `.list()` is runtime-only.",
   "- Scripts import only `effect`, `@ballast/*` and `@sceneify/*`.",
   "  Direct Node/browser/global capabilities are rejected by lint: use Effect",
-  "  APIs for HTTP (`effect/http`), sockets (`effect/socket`), logging",
-  "  (`Effect.log`), scheduling (`Effect.sleep` / `Schedule`) and schemas.",
+  "  APIs for HTTP (`effect/http`), shell commands (`effect/process`), sockets",
+  "  (`effect/socket`), logging (`Effect.log`), scheduling (`Effect.sleep` /",
+  "  `Schedule`) and schemas.",
   "  `@effect/platform*` and `ws` are runtime-provided/internal.",
   "- Do not edit `.ballast/tsconfig.generated.json` or `.ballast/AGENTS.md`;",
   "  they are generated. Keep the project root `tsconfig.json` extending the",
@@ -225,12 +235,100 @@ const ensureAgents = (projectRoot: string): void => {
 };
 
 /** Write/refresh Ballast-managed project config files at the project root. */
-export const ensureProjectSetup = (projectRoot: string): void => {
+export const ensureProjectSetup = (
+  projectRoot: string,
+  version: string = cliVersion,
+): void => {
   mkdirSync(join(projectRoot, ".ballast"), { recursive: true });
+  writeFileSync(
+    projectMetadataPath(projectRoot),
+    JSON.stringify({ ballastVersion: version }, null, 2) + "\n",
+  );
   writeFileSync(
     generatedTsconfigPath(projectRoot),
     JSON.stringify(generatedTsconfig(projectRoot), null, 2) + "\n",
   );
   ensureRootTsconfig(projectRoot);
   ensureAgents(projectRoot);
+};
+
+/** Read the Ballast CLI version stamped into `.ballast/project.json`, if any. */
+export const readProjectVersion = (projectRoot: string): string | undefined => {
+  const metadata = readJson(projectMetadataPath(projectRoot));
+  const value = metadata?.["ballastVersion"];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+};
+
+export type ProjectVersionMismatch =
+  | {
+      readonly kind: "mismatch";
+      readonly recorded: string | undefined;
+      readonly current: string;
+    }
+  | { readonly kind: "legacy"; readonly current: string };
+
+/**
+ * Compare project files with the running CLI version. Returns `undefined` when
+ * the project is current or has never been set up by Ballast.
+ */
+export const projectVersionMismatch = (
+  projectRoot: string,
+  currentVersion: string = cliVersion,
+): ProjectVersionMismatch | undefined => {
+  if (existsSync(projectMetadataPath(projectRoot))) {
+    const recorded = readProjectVersion(projectRoot);
+    if (recorded === undefined) {
+      return { kind: "mismatch", recorded: undefined, current: currentVersion };
+    }
+    if (normalizeVersion(recorded) !== normalizeVersion(currentVersion)) {
+      return { kind: "mismatch", recorded, current: currentVersion };
+    }
+    return undefined;
+  }
+  if (existsSync(generatedTsconfigPath(projectRoot))) {
+    return { kind: "legacy", current: currentVersion };
+  }
+  return undefined;
+};
+
+/** Build the stderr warning message for project/CLI version skew, if any. */
+export const projectVersionWarning = (
+  projectRoot: string,
+  currentVersion: string = cliVersion,
+): string | undefined => {
+  const mismatch = projectVersionMismatch(projectRoot, currentVersion);
+  if (mismatch === undefined) return undefined;
+  const detail =
+    mismatch.kind === "legacy"
+      ? `Project files in ${projectRoot} were generated by an older Ballast version.`
+      : mismatch.recorded === undefined
+        ? `Project metadata in ${projectRoot} does not record a Ballast version.`
+        : `Project files in ${projectRoot} were generated by Ballast ${mismatch.recorded}, but this CLI is ${mismatch.current}.`;
+  return `${detail} Run \`ballast install\` to refresh project files and \`ballast migrate\` to read the migration guide.`;
+};
+
+/** Print a non-fatal project version skew warning to stderr. */
+export const warnProjectVersionSkew = (
+  projectRoot: string,
+  currentVersion: string = cliVersion,
+): void => {
+  const warning = projectVersionWarning(projectRoot, currentVersion);
+  if (warning !== undefined) {
+    process.stderr.write(`[ballast] ${warning}\n`);
+  }
+};
+
+/** Warn for the project containing a script path; silently skip outside projects. */
+export const warnProjectVersionForScript = (
+  scriptPath: string,
+  currentVersion: string = cliVersion,
+): void => {
+  let projectRoot: string | undefined;
+  try {
+    projectRoot = findPackageRoot(scriptPath);
+  } catch {
+    return;
+  }
+  if (projectRoot === undefined) return;
+  warnProjectVersionSkew(projectRoot, currentVersion);
 };
