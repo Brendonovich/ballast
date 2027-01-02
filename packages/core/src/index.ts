@@ -32,9 +32,14 @@ export {
   type CredentialFieldReference,
   type CredentialFieldValue,
   type CredentialFields,
+  type CredentialOAuthAuthorizeRequest,
+  type CredentialOAuthHost,
+  type CredentialOAuthRefreshRequest,
+  type CredentialOAuthToken,
   type CredentialResourceUsage,
   type CredentialService,
   type CredentialTarget,
+  type ExistingCredentialAuthorization,
 } from "./credential.ts";
 export {
   ballastResourceAnnotation,

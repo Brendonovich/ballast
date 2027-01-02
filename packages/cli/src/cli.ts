@@ -25,14 +25,11 @@ import {
   preflightScript,
   runScript,
   type CredentialAuthorizationInfo,
+  type ExistingCredentialAuthorization,
   type PackageInfo,
   type PackageResourceField,
 } from "@ballast/core";
-import {
-  formatTwitchAuthorization,
-  makeTwitchCredential,
-  type ExistingTwitchAuthorization,
-} from "./oauth/index.ts";
+import { makeCredentialOAuthHost } from "./oauth/index.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
 import { cliVersion } from "./version.ts";
 import { discoverPackages } from "./packages.ts";
@@ -80,7 +77,7 @@ const makeCredentialAuthorizationPrompt: Effect.Effect<
     });
 });
 type ChooseExistingAuthorization = (
-  existing: ExistingTwitchAuthorization,
+  existing: ExistingCredentialAuthorization,
 ) => Effect.Effect<boolean, unknown>;
 
 /** Offer a previously stored OAuth authorization before opening the browser. */
@@ -93,10 +90,10 @@ const makeExistingAuthorizationPrompt: Effect.Effect<
     return () => Effect.succeed(true);
   }
   const terminal = yield* Terminal.Terminal;
-  return (existing: ExistingTwitchAuthorization): Effect.Effect<boolean, unknown> =>
+  return (existing: ExistingCredentialAuthorization): Effect.Effect<boolean, unknown> =>
     Effect.gen(function* () {
       yield* terminal.display(
-        `Existing authorization: ${formatTwitchAuthorization(existing)}. Use it? [Y/n] `,
+        `Existing authorization: ${existing.description}. Use it? [Y/n] `,
       );
       const line = yield* terminal.readLine.pipe(
         Effect.mapError(() => new Error("Credential authorization cancelled")),
@@ -156,6 +153,9 @@ const loadPackages = (script?: string) =>
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
+const loadCredentialDefinitions = (script: string) =>
+  loadPackages(script).pipe(Effect.map((discovered) => discovered.credentials));
+
 const checkCommand = Command.make(
   "check",
   {
@@ -187,8 +187,9 @@ const planCommand = Command.make(
   Effect.fn(function* ({ script }) {
     yield* reportFailure(requireProjectDependencies(script));
     const manifest = yield* reportFailure(
-      planScript(script, [], {
-        credentials: [makeTwitchCredential()],
+      Effect.gen(function* () {
+        const credentials = yield* loadCredentialDefinitions(script);
+        return yield* planScript(script, [], { credentials });
       }),
     );
     yield* Console.log(JSON.stringify(manifest));
@@ -222,12 +223,15 @@ const preflightCommand = Command.make(
         )(text);
         const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
         const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
+        const credentials = yield* loadCredentialDefinitions(script);
+        const oauthHost = makeCredentialOAuthHost({ chooseExistingAuthorization });
         const report = yield* preflightScript(
           script,
           [],
           parsed,
           {
-            credentials: [makeTwitchCredential({ chooseExistingAuthorization })],
+            credentials,
+            oauthHost,
             confirmCredentialAuthorization,
           },
         );
@@ -285,9 +289,8 @@ const schemaCommand = Command.make(
             path.join(path.dirname(path.resolve(script)), "ballast.config.json"),
           ),
         );
-        const manifest = yield* planScript(script, [], {
-          credentials: [makeTwitchCredential()],
-        });
+        const credentials = yield* loadCredentialDefinitions(script);
+        const manifest = yield* planScript(script, [], { credentials });
         const schemaPath = path.join(
           path.dirname(configPath),
           ".ballast",
@@ -366,9 +369,8 @@ const runCommand = Command.make(
         let gateway: ArtifactGateway | undefined;
         let channel: MessageChannel | undefined;
         const run = Effect.gen(function* () {
-          const manifest = yield* planScript(script, resources, {
-            credentials: [makeTwitchCredential()],
-          });
+          const credentials = yield* loadCredentialDefinitions(script);
+          const manifest = yield* planScript(script, resources, { credentials });
           const artifacts = manifest.artifacts ?? [];
           if (artifacts.length > 0) {
             const scriptPath = path.resolve(script);
@@ -402,7 +404,8 @@ const runCommand = Command.make(
           if (interactive) {
             const tuiGateway = gateway;
             yield* runTui(script, resources, parsed, {
-              credentials: [makeTwitchCredential()],
+              credentials,
+              oauthHost: makeCredentialOAuthHost(),
               failFast,
               ...artifactOptions,
               ...(tuiGateway === undefined
@@ -418,7 +421,8 @@ const runCommand = Command.make(
             const confirmCredentialAuthorization = yield* makeCredentialAuthorizationPrompt;
             const chooseExistingAuthorization = yield* makeExistingAuthorizationPrompt;
             const run = runScript(script, resources, parsed, {
-              credentials: [makeTwitchCredential({ chooseExistingAuthorization })],
+              credentials,
+              oauthHost: makeCredentialOAuthHost({ chooseExistingAuthorization }),
               confirmCredentialAuthorization,
               failFast,
               ...artifactOptions,

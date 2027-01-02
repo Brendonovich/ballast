@@ -21,6 +21,56 @@ export interface CredentialResourceUsage {
   readonly requirements: ReadonlyArray<unknown>;
 }
 
+export interface CredentialOAuthToken {
+  readonly accessToken: string;
+  readonly refreshToken: string | undefined;
+  readonly expiresIn: number;
+  readonly scopes: ReadonlyArray<string>;
+  readonly tokenType: string | undefined;
+}
+
+export interface CredentialOAuthAuthorizeRequest {
+  /** Normalized OAuth domain or domain/subpath, e.g. `twitch.tv` or `twitch.tv/bot`. */
+  readonly oauth: string;
+  /** Relay origin override; defaults to the host's configured OAuth service. */
+  readonly serviceUrl?: string;
+  readonly scopes: ReadonlyArray<string>;
+}
+
+export interface CredentialOAuthRefreshRequest {
+  readonly oauth: string;
+  readonly serviceUrl?: string;
+  readonly refreshToken: string;
+}
+
+export interface ExistingCredentialAuthorization {
+  /** User-defined credential id. */
+  readonly id: string;
+  /** Normalized OAuth domain or domain/subpath. */
+  readonly oauth: string;
+  /** Human-readable account description shown by the host. */
+  readonly description: string;
+  /** Provider-defined details for hosts that want to render them. */
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+/** Host-provided OAuth machinery shared by credential providers. */
+export interface CredentialOAuthHost {
+  authorize: (
+    request: CredentialOAuthAuthorizeRequest,
+  ) => Effect.Effect<CredentialOAuthToken, Error>;
+  refresh: (
+    request: CredentialOAuthRefreshRequest,
+  ) => Effect.Effect<CredentialOAuthToken, Error>;
+  /** Previously stored authorization data for `oauth`, if any. */
+  loadAuthorization: (oauth: string) => Effect.Effect<unknown, never>;
+  saveAuthorization: (oauth: string, value: unknown) => Effect.Effect<void, never>;
+  /** Ask whether a validated stored authorization should be reused. */
+  chooseExistingAuthorization: (
+    existing: ExistingCredentialAuthorization,
+  ) => Effect.Effect<boolean, unknown>;
+}
+
 export interface CredentialConnectContext {
   /** User-defined credential id from the config credentials section. */
   readonly id: string;
@@ -30,6 +80,8 @@ export interface CredentialConnectContext {
   readonly resources: ReadonlyArray<CredentialResourceUsage>;
   /** Ask the host to confirm opening an interactive authorization flow. */
   readonly confirmAuthorization: Effect.Effect<void, unknown>;
+  /** Host-provided OAuth flow, storage and prompts. */
+  readonly oauthHost?: CredentialOAuthHost;
 }
 
 /**
