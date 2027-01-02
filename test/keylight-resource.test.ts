@@ -10,8 +10,8 @@ import { keylightFixtureState } from "./keylight-resource.fixture.ts";
 
 const fixture = resolve(import.meta.dirname, "./keylight-resource.fixture.ts");
 
-const runFixture = (config: Record<string, unknown>) =>
-  runScript(fixture, [keylightLightResource], config).pipe(
+const runFixture = (resources: Record<string, unknown>) =>
+  runScript(fixture, [keylightLightResource], { resources }).pipe(
     Effect.provide(NodePath.layer),
   );
 
@@ -61,8 +61,10 @@ test("plans a keylight.light resource with its config schema", async () => {
   assert.equal(declaration?.kind, "keylight.light");
   const schema = manifest.configSchema as {
     required?: Array<string>;
+    properties: { resources: { required?: Array<string> } };
   };
-  assert.deepEqual(schema.required, ["desk-keylight"]);
+  assert.deepEqual(schema.required, ["resources"]);
+  assert.deepEqual(schema.properties.resources.required, ["desk-keylight"]);
 });
 
 test("runs a declared Key Light through direct methods and .handle", async () => {

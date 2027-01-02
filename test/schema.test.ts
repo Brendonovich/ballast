@@ -26,9 +26,12 @@ test("schema writes the generated config schema under .ballast", () => {
     assert.ok(existsSync(schemaPath));
     assert.match(result.stdout, new RegExp("schema: " + schemaPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
-    assert.ok(schema.properties.main);
+    assert.ok(schema.properties.resources.properties.main);
     const config = JSON.parse(readFileSync(configPath, "utf8"));
-    assert.equal(config.$schema, "./.ballast/ballast.config.schema.json");
+    assert.deepEqual(config, {
+      $schema: "./.ballast/ballast.config.schema.json",
+      resources: { main: { url: "ws://localhost:4455" } },
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -38,7 +41,7 @@ test("schema keeps a custom config filename under .ballast", () => {
   const directory = mkdtempSync(join(tmpdir(), "ballast-schema-test-"));
   try {
     const configPath = join(directory, "obs.config.json");
-    writeFileSync(configPath, JSON.stringify({ main: { url: "ws://localhost:4455" } }));
+    writeFileSync(configPath, JSON.stringify({ resources: { main: { url: "ws://localhost:4455" } } }));
     const result = spawnSync(
       process.execPath,
       [cli, "schema", "examples/obs/index.ts", configPath],
@@ -47,7 +50,10 @@ test("schema keeps a custom config filename under .ballast", () => {
     assert.equal(result.status, 0, result.stderr + result.stdout);
     assert.ok(existsSync(join(directory, ".ballast", "obs.config.schema.json")));
     const config = JSON.parse(readFileSync(configPath, "utf8"));
-    assert.equal(config.$schema, "./.ballast/obs.config.schema.json");
+    assert.deepEqual(config, {
+      $schema: "./.ballast/obs.config.schema.json",
+      resources: { main: { url: "ws://localhost:4455" } },
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

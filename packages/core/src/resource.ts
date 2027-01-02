@@ -183,6 +183,8 @@ export interface ConfigSchemaDocument {
   readonly definitions?: Record<string, unknown>;
 }
 
+export const RESOURCES_CONFIG_KEY = "resources";
+
 export const configSchemaMetadata = (
   definition: ResourceDefinition<any, any>,
 ): ConfigSchemaDocument => Schema.toJsonSchemaDocument(definition.config) as ConfigSchemaDocument;
@@ -231,9 +233,10 @@ export const credentialEntrySchema = (
 };
 
 /**
- * Combined JSON Schema for the config file, keyed by globally unique resource
- * id, with an optional top-level credentials section keyed by user-defined
- * credential id and matched to a provider by each credential's `oauth` domain.
+ * Combined JSON Schema for the config file, with resource configs under the
+ * top-level `resources` section keyed by globally unique resource id and an
+ * optional top-level credentials section keyed by user-defined credential id
+ * and matched to a provider by each credential's `oauth` domain.
  */
 export const configFileSchema = (
   declarations: ReadonlyArray<{
@@ -255,19 +258,25 @@ export const configFileSchema = (
       },
     };
   }
+  const resourceProperties: Record<string, unknown> = {};
+  const requiredResources: string[] = [];
   for (const declaration of declarations) {
-    if (declaration.configOptional !== true) {
-      properties[declaration.id] = declaration.configSchema.schema;
-    }
+    resourceProperties[declaration.id] = declaration.configSchema.schema;
+    if (declaration.configOptional !== true) requiredResources.push(declaration.id);
   }
+  properties[RESOURCES_CONFIG_KEY] = {
+    type: "object",
+    description: "Resource configs keyed by resource id",
+    properties: resourceProperties,
+    ...(requiredResources.length === 0 ? {} : { required: requiredResources }),
+    additionalProperties: false,
+  };
   return {
     // Draft-07 avoids the `$dynamicRef` meta-schema warning in common editors.
     $schema: "http://json-schema.org/draft-07/schema#",
     type: "object",
     properties,
-    required: declarations
-      .filter((declaration) => declaration.configOptional !== true)
-      .map((declaration) => declaration.id),
+    required: requiredResources.length === 0 ? [] : [RESOURCES_CONFIG_KEY],
     additionalProperties: false,
   };
 };

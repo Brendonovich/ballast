@@ -304,28 +304,35 @@ distribution, or build-time transforms are required.
 
 `run` and `schema` read `ballast.config.json` next to the script by default;
 pass a path as the second argument to use another file. The file is a JSON
-object keyed by globally unique resource id (the id passed to
-`OBS.connection(id)` or `Twitch.Account(id)`, with no kind prefix):
+object with top-level `credentials` and `resources` sections (plus the ignored
+`$schema` metadata key). Resource configs live under `resources`, keyed by
+globally unique resource id (the id passed to `OBS.connection(id)` or
+`Twitch.Account(id)`, with no kind prefix):
 
 ```json
 {
   "$schema": "./.ballast/ballast.config.schema.json",
-  "main": {
-    "url": "ws://localhost:4455",
-    "password": "change-me"
+  "resources": {
+    "main": {
+      "url": "ws://localhost:4455",
+      "password": "change-me"
+    }
   }
 }
 ```
 
 For multiple connections, use separate keys such as `"main"` and
-`"secondary"`; each has its own `url` (required string) and optional
-`password`. Resource ids must be unique across all resource kinds in the
-project. Metadata keys such as `$schema` are ignored by config validation. The
-manifest's `configSchema` is a combined JSON Schema keyed by resource id, so a
+`"secondary"` under `resources`; each has its own `url` (required string) and
+optional `password`. Resource ids must be unique across all resource kinds in
+the project. Any other top-level key is rejected; put resource configs under
+`resources`. The manifest's `configSchema` is a combined JSON Schema describing
+the top-level sections and keyed by resource id under `resources`, so a
 generated schema file can be referenced from the config file's `$schema`.
-Config entries for resources the script does not declare are ignored. Every
-declared resource needs an entry; all configs are validated with Effect Schema
-before any connection opens.
+Legacy configs with top-level resource entries or `{oauth:id.field}` references
+are migrated in place automatically when `run`, `preflight`, or `schema` reads
+them. Config entries for resources the script does not declare are ignored.
+Every declared resource needs an entry under `resources`; all configs are
+validated with Effect Schema before any connection opens.
 
 Any string config value containing `{env:NAME}` references resolves
 `NAME` from the environment before validation, including nested fields and
@@ -430,16 +437,18 @@ example `twitch.tv` or `twitch.tv/bot`):
     "broadcaster-twitch": { "oauth": "twitch.tv" },
     "bot-twitch": { "oauth": "twitch.tv/bot", "userId": "1234" }
   },
-  "broadcaster": {
-    "auth": {
-      "type": "accessToken",
-      "accessToken": "{credential:broadcaster-twitch.accessToken}"
-    }
-  },
-  "bot": {
-    "auth": {
-      "type": "accessToken",
-      "accessToken": "{credential:bot-twitch.accessToken}"
+  "resources": {
+    "broadcaster": {
+      "auth": {
+        "type": "accessToken",
+        "accessToken": "{credential:broadcaster-twitch.accessToken}"
+      }
+    },
+    "bot": {
+      "auth": {
+        "type": "accessToken",
+        "accessToken": "{credential:bot-twitch.accessToken}"
+      }
     }
   }
 }
@@ -481,8 +490,7 @@ needed), validates the config, token, and scopes, and does not connect any
 declared resource.
 
 Credentials expose runtime fields that config values can reference inline,
-analogous to `{env:NAME}`: `{oauth:<credential-id>.<field>}` (or
-`{credential:<credential-id>.<field>}`). For a `twitch.tv` credential the
+analogous to `{env:NAME}`: `{credential:<credential-id>.<field>}`. For a `twitch.tv` credential the
 fields are `accessToken`, `refreshToken`, `expiresAt`, `tokenType`,
 `scopes` (space-joined), `clientId`, `userId` and `login`. For example
 `"accessToken": "{credential:broadcaster-twitch.accessToken}"` resolves from

@@ -32,7 +32,7 @@ test("resources receive a lazily created persistent data directory scoped to the
         return { path: directory };
       }),
   };
-  const config = { "my.resource/id": {} };
+  const config = { resources: { "my.resource/id": {} } };
 
   try {
     await Effect.runPromise(

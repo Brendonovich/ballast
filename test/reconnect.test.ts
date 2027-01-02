@@ -43,7 +43,7 @@ test("startup connection failures retry in the background and report reconnectin
   });
 
   await Effect.runPromise(
-    runScript(fixture, [resource], { flaky: {} }, {
+    runScript(fixture, [resource], { resources: { flaky: {} } }, {
       observer,
       reconnectDelay: "5 millis",
     }).pipe(
@@ -87,7 +87,7 @@ test("failFast aborts the run on the first startup connection failure", async ()
   await assert.rejects(
     () =>
       Effect.runPromise(
-        runScript(fixture, [resource], { flaky: {} }, {
+        runScript(fixture, [resource], { resources: { flaky: {} } }, {
           observer,
           failFast: true,
           reconnectDelay: "5 millis",

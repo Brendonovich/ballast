@@ -154,10 +154,12 @@ test("preflight rejects clientCredentials for EventSub WebSocket projects", asyn
     () =>
       Effect.runPromise(
         runScript(eventsubFixture, resources, {
-          broadcaster: {
-            clientId: "client-id-1",
-            userId: "1337",
-            auth: { type: "clientCredentials", clientSecret: "client-secret-1" },
+          resources: {
+            broadcaster: {
+              clientId: "client-id-1",
+              userId: "1337",
+              auth: { type: "clientCredentials", clientSecret: "client-secret-1" },
+            },
           },
         }).pipe(Effect.provide(NodePath.layer)),
       ),
@@ -188,10 +190,12 @@ test("preflight rejects a user token missing required scopes", async () => {
       () =>
         Effect.runPromise(
           runScript(helixFixture, resources, {
-            broadcaster: {
-              auth: { type: "accessToken", accessToken: "token-1" },
-              helixUrl: server.url,
-              validateUrl: server.url + "/validate",
+            resources: {
+              broadcaster: {
+                auth: { type: "accessToken", accessToken: "token-1" },
+                helixUrl: server.url,
+                validateUrl: server.url + "/validate",
+              },
             },
           }).pipe(Effect.provide(NodePath.layer)),
         ),
@@ -273,15 +277,17 @@ test("client credentials obtain and refresh an app access token", async () => {
     const { logs, layer } = captureLogger();
     await Effect.runPromise(
       runScript(helixFixture, resources, {
-        broadcaster: {
-          clientId: "client-id-1",
-          userId: "141981764",
-          auth: {
-            type: "clientCredentials",
-            clientSecret: "client-secret-1",
-            tokenUrl: server.url + "/token",
+        resources: {
+          broadcaster: {
+            clientId: "client-id-1",
+            userId: "141981764",
+            auth: {
+              type: "clientCredentials",
+              clientSecret: "client-secret-1",
+              tokenUrl: server.url + "/token",
+            },
+            helixUrl: server.url,
           },
-          helixUrl: server.url,
         },
       }).pipe(Effect.provide(NodePath.layer), Effect.provide(layer)),
     );
@@ -356,10 +362,12 @@ test("Helix requests use configured credentials, query/body encoding and decode 
     const { logs, layer } = captureLogger();
     await Effect.runPromise(
       runScript(helixFixture, resources, {
-        broadcaster: {
-          auth: { type: "accessToken", accessToken: "token-1" },
-          helixUrl: server.url,
-          validateUrl: server.url + "/validate",
+        resources: {
+          broadcaster: {
+            auth: { type: "accessToken", accessToken: "token-1" },
+            helixUrl: server.url,
+            validateUrl: server.url + "/validate",
+          },
         },
       }).pipe(Effect.provide(NodePath.layer), Effect.provide(layer)),
     );
@@ -488,13 +496,15 @@ test("EventSub subscriptions share one socket, create Helix subscriptions and de
     const { logs, layer } = captureLogger();
     const fiber = Effect.runFork(
       runScript(eventsubFixture, resources, {
-        broadcaster: {
-          clientId: "client-id-1",
-          userId: "1337",
-          auth: { type: "accessToken", accessToken: "token-1" },
-          helixUrl: http.url,
-          eventSubUrl: ws.url,
-          validateUrl: http.url + "/validate",
+        resources: {
+          broadcaster: {
+            clientId: "client-id-1",
+            userId: "1337",
+            auth: { type: "accessToken", accessToken: "token-1" },
+            helixUrl: http.url,
+            eventSubUrl: ws.url,
+            validateUrl: http.url + "/validate",
+          },
         },
       }).pipe(Effect.provide(NodePath.layer), Effect.provide(layer)),
     );
@@ -591,21 +601,23 @@ test("topic conditions resolve configured account user ids and apply options/fil
   try {
     const fiber = Effect.runFork(
       runScript(topicsFixture, resources, {
-        broadcaster: {
-          clientId: "client-id-1",
-          userId: "1337",
-          auth: { type: "accessToken", accessToken: "token-1" },
-          helixUrl: http.url,
-          eventSubUrl: ws.url,
-          validateUrl: http.url + "/validate",
-        },
-        bot: {
-          clientId: "client-id-1",
-          userId: "9001",
-          auth: { type: "accessToken", accessToken: "token-2" },
-          helixUrl: http.url,
-          eventSubUrl: ws.url,
-          validateUrl: http.url + "/validate",
+        resources: {
+          broadcaster: {
+            clientId: "client-id-1",
+            userId: "1337",
+            auth: { type: "accessToken", accessToken: "token-1" },
+            helixUrl: http.url,
+            eventSubUrl: ws.url,
+            validateUrl: http.url + "/validate",
+          },
+          bot: {
+            clientId: "client-id-1",
+            userId: "9001",
+            auth: { type: "accessToken", accessToken: "token-2" },
+            helixUrl: http.url,
+            eventSubUrl: ws.url,
+            validateUrl: http.url + "/validate",
+          },
         },
       }).pipe(Effect.provide(NodePath.layer)),
     );
