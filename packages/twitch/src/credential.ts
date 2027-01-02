@@ -6,7 +6,13 @@ import { Authorization } from "@ballast/effect-twitch";
 
 export const TWITCH_CREDENTIAL_DOMAIN = "twitch.tv";
 
-export const TwitchCredentialConfigSchema = Schema.Struct({
+export const TwitchCredentialConfigSchema: Schema.Struct<{
+  readonly serviceUrl: Schema.optional<Schema.String>;
+  readonly clientId: Schema.optional<Schema.String>;
+  readonly userId: Schema.optional<Schema.String>;
+  readonly validateUrl: Schema.optional<Schema.String>;
+  readonly scopes: Schema.optional<Schema.$Array<Schema.String>>;
+}> = Schema.Struct({
   /** Ballast OAuth relay origin; defaults to BALLAST_OAUTH_URL or the Ballast service. */
   serviceUrl: Schema.optional(Schema.String),
   /** Optional expected Twitch application client id for the issued token. */
@@ -408,4 +414,7 @@ export const makeTwitchCredential =
       }),
   });
 
-export const twitchCredential = makeTwitchCredential();
+export const twitchCredential: CredentialDefinition<
+  TwitchCredentialConfig,
+  TwitchCredentialFields
+> = makeTwitchCredential();
