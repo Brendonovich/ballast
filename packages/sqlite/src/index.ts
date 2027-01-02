@@ -1,5 +1,5 @@
 import { resourceRuntimeKey, Runtime, ScriptHost } from "@ballast/core";
-import type { SqliteClient } from "@ballast/effect-sqlite";
+import type { SqliteClient } from "./client.ts";
 import { Effect } from "effect";
 import type * as Client from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -10,7 +10,7 @@ import {
   validateDatabaseName,
 } from "./resource.ts";
 
-export * from "@ballast/effect-sqlite";
+export * from "./client.ts";
 export { sqlitePackage } from "./catalog.ts";
 export {
   DatabaseDeclarationError,

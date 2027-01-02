@@ -40,7 +40,6 @@
 		"@ballast/core": "workspace:*",
 		"@ballast/effect-elgato-keylight": "workspace:*",
 		"@ballast/effect-lifx": "workspace:*",
-		"@ballast/effect-sqlite": "workspace:*",
 		"@ballast/effect-twitch": "workspace:*",
 		"@ballast/elgato-keylight": "workspace:*",
 		"@ballast/lifx": "workspace:*",

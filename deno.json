@@ -4,7 +4,6 @@
     "./packages/core",
     "./packages/effect-elgato-keylight",
     "./packages/effect-lifx",
-    "./packages/effect-sqlite",
     "./packages/effect-twitch",
     "./packages/obs",
     "./packages/sqlite",

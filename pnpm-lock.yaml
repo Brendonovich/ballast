@@ -203,9 +203,6 @@ importers:
       '@ballast/effect-lifx':
         specifier: workspace:*
         version: link:packages/effect-lifx
-      '@ballast/effect-sqlite':
-        specifier: workspace:*
-        version: link:packages/effect-sqlite
       '@ballast/effect-twitch':
         specifier: workspace:*
         version: link:packages/effect-twitch
@@ -373,15 +370,6 @@ importers:
         specifier: 4.1.7
         version: 4.1.7
 
-  packages/effect-sqlite:
-    dependencies:
-      '@effect/sql-sqlite-node':
-        specifier: 4.1.7
-        version: 4.1.7(effect@4.1.7)
-      effect:
-        specifier: 4.1.7
-        version: 4.1.7
-
   packages/effect-twitch:
     dependencies:
       effect:
@@ -429,9 +417,9 @@ importers:
       '@ballast/core':
         specifier: workspace:*
         version: link:../core
-      '@ballast/effect-sqlite':
-        specifier: workspace:*
-        version: link:../effect-sqlite
+      '@effect/sql-sqlite-node':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)
       effect:
         specifier: 4.1.7
         version: 4.1.7

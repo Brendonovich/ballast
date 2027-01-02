@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ResourceDefinition } from "@ballast/core";
-import { makeSqliteClient, type SqliteClient } from "@ballast/effect-sqlite";
+import { makeSqliteClient, type SqliteClient } from "./client.ts";
 import { Effect, Schema } from "effect";
 
 export const sqliteDatabaseKind = "sqlite.database";

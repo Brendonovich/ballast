@@ -6,7 +6,8 @@
     ".": "./src/index.ts"
   },
   "imports": {
-    "effect": "npm:effect@4.1.7"
+    "effect": "npm:effect@4.1.7",
+    "@effect/sql-sqlite-node": "npm:@effect/sql-sqlite-node@4.1.7"
   },
   "publish": {
     "include": [

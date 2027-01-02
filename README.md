@@ -112,8 +112,8 @@ The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
 local artifact gateway), `@ballast/effect-lifx`, `@ballast/effect-twitch`,
-`@ballast/effect-elgato-keylight` and `@ballast/effect-sqlite` (Ballast-free
-Effect logic), `@ballast/obs` (OBS connection and event subscriptions),
+`@ballast/effect-elgato-keylight` (Ballast-free Effect logic), `@ballast/obs`
+(OBS connection and event subscriptions),
 `@ballast/twitch` (Twitch account, Helix and EventSub), `@ballast/lifx` (LIFX
 socket and bulb resources), `@ballast/elgato-keylight` (Elgato Key Light local
 HTTP resource), `@ballast/sqlite` (local SQLite database resource),
@@ -693,7 +693,6 @@ The workspace packages are published to JSR under the `@ballast` scope:
 - `@ballast/effect-lifx`
 - `@ballast/effect-twitch`
 - `@ballast/effect-elgato-keylight`
-- `@ballast/effect-sqlite`
 - `@ballast/lifx`
 - `@ballast/elgato-keylight`
 - `@ballast/sqlite`
