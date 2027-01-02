@@ -113,10 +113,108 @@ ruleTester.run("no-effect-run", rule("no-effect-run"), {
   ],
 });
 
+ruleTester.run("no-module-effect-gen", rule("no-module-effect-gen"), {
+  valid: [
+    {
+      code: "import { Effect } from 'effect'; export const program = Effect.fn(function* () { return 1; });",
+      filename: "test.ts",
+    },
+    {
+      code: "import { Effect } from 'effect'; export const program = () => Effect.succeed(1);",
+      filename: "test.ts",
+    },
+    {
+      code: "import { Effect } from 'effect'; export const program = () => { const nested = () => Effect.gen(function* () { return 1; }); return nested; };",
+      filename: "test.ts",
+    },
+    {
+      code: "import { Effect } from 'effect'; export const program = Effect.fn(function* () { const inner = () => Effect.gen(function* () { return 1; }); return yield* inner(); });",
+      filename: "test.ts",
+    },
+  ],
+  invalid: [
+    {
+      code: "import { Effect } from 'effect'; export function program() { return Effect.gen(function* () { return 1; }); }",
+      filename: "test.ts",
+      errors: [{ messageId: "noModuleEffectGen", data: { name: "program" } }],
+    },
+    {
+      code: "import { Effect } from 'effect'; export const program = () => Effect.gen(function* () { return 1; });",
+      filename: "test.ts",
+      errors: [{ messageId: "noModuleEffectGen", data: { name: "program" } }],
+    },
+    {
+      code: "import * as E from 'effect/Effect'; const program = function () { return E.gen(function* () { return 1; }); };",
+      filename: "test.ts",
+      errors: [{ messageId: "noModuleEffectGen", data: { name: "program" } }],
+    },
+    {
+      code: "import { Effect as Fx } from 'effect'; export default function program() { return Fx.gen(function* () { return 1; }); }",
+      filename: "test.ts",
+      errors: [{ messageId: "noModuleEffectGen", data: { name: "program" } }],
+    },
+    {
+      code: "import { gen } from 'effect/Effect'; export function program() { return gen(function* () { return 1; }); }",
+      filename: "test.ts",
+      errors: [{ messageId: "noModuleEffectGen", data: { name: "program" } }],
+    },
+  ],
+});
+
+ruleTester.run("no-impure-jsx", rule("no-impure-jsx"), {
+  valid: [
+    {
+      code: "const view = () => <div>{current()}</div>;",
+      filename: "artifacts/dashboard/main.tsx",
+    },
+    {
+      code: "const view = () => <button onClick={() => Date.now()}>Reset</button>;",
+      filename: "artifacts/dashboard/main.tsx",
+    },
+    {
+      code: "const view = () => <div>{format(Date.parse('2026-01-01'))}</div>;",
+      filename: "artifacts/dashboard/main.tsx",
+    },
+  ],
+  invalid: [
+    {
+      code: "const view = () => <div>{Date.now()}</div>;",
+      filename: "artifacts/dashboard/main.tsx",
+      errors: [{ messageId: "noImpureJsx", data: { name: "Date.now" } }],
+    },
+    {
+      code: "const view = () => <span title={Math.random()} />;",
+      filename: "artifacts/dashboard/main.tsx",
+      errors: [{ messageId: "noImpureJsx", data: { name: "Math.random" } }],
+    },
+    {
+      code: "const view = () => <time>{new Date().toISOString()}</time>;",
+      filename: "artifacts/dashboard/main.tsx",
+      errors: [{ messageId: "noImpureJsx", data: { name: "new Date" } }],
+    },
+    {
+      code: "const view = () => <div>{performance.now()}</div>;",
+      filename: "artifacts/dashboard/main.tsx",
+      errors: [{ messageId: "noImpureJsx", data: { name: "performance.now" } }],
+    },
+    {
+      code: "const view = () => <div>{globalThis.Date.now()}</div>;",
+      filename: "artifacts/dashboard/main.tsx",
+      errors: [{ messageId: "noImpureJsx", data: { name: "Date.now" } }],
+    },
+  ],
+});
+
 test("plugin metadata includes all Ballast rules", () => {
   assert.equal(plugin.meta.name, "ballast");
   assert.deepEqual(
     Object.keys(plugin.rules).sort(),
-    ["no-effect-run", "no-module-scope-let", "no-state-ref-params"],
+    [
+      "no-effect-run",
+      "no-impure-jsx",
+      "no-module-effect-gen",
+      "no-module-scope-let",
+      "no-state-ref-params",
+    ],
   );
 });

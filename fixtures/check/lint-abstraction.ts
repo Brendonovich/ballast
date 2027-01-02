@@ -13,3 +13,14 @@ export function readState(state: SubscriptionRef.SubscriptionRef<string>) {
 export function startRuntime(program: Effect.Effect<void>) {
   return Effect.runPromise(program);
 }
+
+export function moduleGen() {
+  return Effect.gen(function* () {
+    return 1;
+  });
+}
+
+export const moduleGenArrow = () =>
+  Effect.gen(function* () {
+    return 2;
+  });

@@ -58,6 +58,42 @@ const parameterType = (parameter) => {
   return annotation.type === "TSTypeAnnotation" ? annotation.typeAnnotation : annotation;
 };
 
+const isFunctionNode = (node) =>
+  Boolean(
+    node &&
+      (node.type === "FunctionDeclaration" ||
+        node.type === "FunctionExpression" ||
+        node.type === "ArrowFunctionExpression"),
+  );
+
+const unwrapExpression = (node) => {
+  let current = node;
+  while (
+    current &&
+    (current.type === "TSAsExpression" ||
+      current.type === "TSSatisfiesExpression" ||
+      current.type === "TSNonNullExpression" ||
+      current.type === "ParenthesizedExpression" ||
+      current.type === "ChainExpression")
+  ) {
+    current = current.expression;
+  }
+  return current;
+};
+
+const memberPathName = (node) => {
+  const current = unwrapExpression(node);
+  if (!current) return undefined;
+  if (current.type === "Identifier") return current.name;
+  if (current.type === "MemberExpression") {
+    const object = memberPathName(current.object);
+    const property = memberPropertyName(current);
+    if (object === undefined || property === undefined) return undefined;
+    return `${object}.${property}`;
+  }
+  return undefined;
+};
+
 const isMutableDeclaration = (statement) => {
   if (!statement) return false;
   if (statement.type === "VariableDeclaration") {
@@ -213,6 +249,230 @@ export default {
               messageId: "noEffectRun",
               data: { name },
             });
+          },
+        };
+      },
+    },
+    "no-module-effect-gen": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Require Effect.fn for module-level functions that return Effect.gen.",
+        },
+        messages: {
+          noModuleEffectGen:
+            "Module-level function `{{name}}` returns `Effect.gen(...)`. Use `Effect.fn` instead so its name, arguments, errors, and tracing are preserved.",
+        },
+      },
+      create(context) {
+        const namespaces = new Set();
+        const directGen = new Set();
+
+        const isGenCall = (node) => {
+          const expression = unwrapExpression(node);
+          if (!expression || expression.type !== "CallExpression") return false;
+          const callee = expression.callee;
+          if (callee?.type === "Identifier") return directGen.has(callee.name);
+          if (
+            callee?.type === "MemberExpression" &&
+            memberPropertyName(callee) === "gen"
+          ) {
+            const root = rootIdentifierName(callee.object);
+            return root === "Effect" || (root !== undefined && namespaces.has(root));
+          }
+          return false;
+        };
+
+        const returnsGen = (node) => {
+          const body = node.body;
+          if (!body) return false;
+          if (node.type === "ArrowFunctionExpression" && body.type !== "BlockStatement") {
+            return isGenCall(body);
+          }
+          const search = (current, isRoot = false) => {
+            if (!current || typeof current !== "object") return false;
+            if (Array.isArray(current)) {
+              return current.some((item) => search(item, false));
+            }
+            if (!isRoot && isFunctionNode(current)) return false;
+            if (current.type === "ReturnStatement") {
+              const argument = unwrapExpression(current.argument);
+              if (isGenCall(argument)) return true;
+              if (
+                argument?.type === "ConditionalExpression" &&
+                (isGenCall(argument.consequent) || isGenCall(argument.alternate))
+              ) {
+                return true;
+              }
+            }
+            for (const key of Object.keys(current)) {
+              if (SKIP_KEYS.has(key)) continue;
+              if (search(current[key])) return true;
+            }
+            return false;
+          };
+          return search(body, true);
+        };
+
+        const reportFunction = (node, name) => {
+          if (!isFunctionNode(node) || !returnsGen(node)) return;
+          context.report({
+            node,
+            messageId: "noModuleEffectGen",
+            data: { name: name ?? "anonymous" },
+          });
+        };
+
+        const inspectVariable = (declaration) => {
+          if (!declaration || declaration.type !== "VariableDeclaration") return;
+          for (const declarator of declaration.declarations ?? []) {
+            const init = unwrapExpression(declarator.init);
+            if (!isFunctionNode(init)) continue;
+            const name =
+              declarator.id?.type === "Identifier" ? declarator.id.name : undefined;
+            reportFunction(init, name);
+          }
+        };
+
+        return {
+          ImportDeclaration(node) {
+            const source =
+              typeof node.source?.value === "string" ? node.source.value : "";
+            if (!(source === "effect" || source.startsWith("effect/"))) return;
+            for (const specifier of node.specifiers ?? []) {
+              const local = specifier.local?.name;
+              if (!local) continue;
+              if (specifier.type === "ImportNamespaceSpecifier") {
+                namespaces.add(local);
+                continue;
+              }
+              if (specifier.type !== "ImportSpecifier") continue;
+              const imported =
+                specifier.imported?.name ?? specifier.imported?.value;
+              if (imported === "Effect") {
+                namespaces.add(local);
+              } else if (imported === "gen") {
+                directGen.add(local);
+              }
+            }
+          },
+          "Program:exit"(node) {
+            for (const statement of node.body ?? []) {
+              if (statement.type === "FunctionDeclaration") {
+                reportFunction(statement, statement.id?.name);
+              } else if (statement.type === "VariableDeclaration") {
+                inspectVariable(statement);
+              } else if (
+                statement.type === "ExportNamedDeclaration" ||
+                statement.type === "ExportDefaultDeclaration"
+              ) {
+                const declaration = statement.declaration;
+                if (declaration?.type === "FunctionDeclaration") {
+                  reportFunction(
+                    declaration,
+                    declaration.id?.name ??
+                      (statement.type === "ExportDefaultDeclaration"
+                        ? "default"
+                        : undefined),
+                  );
+                } else if (declaration?.type === "VariableDeclaration") {
+                  inspectVariable(declaration);
+                } else if (isFunctionNode(declaration)) {
+                  reportFunction(
+                    declaration,
+                    statement.type === "ExportDefaultDeclaration"
+                      ? "default"
+                      : undefined,
+                  );
+                }
+              }
+            }
+          },
+        };
+      },
+    },
+    "no-impure-jsx": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Disallow impure calls such as Date.now() directly inside JSX expressions.",
+        },
+        messages: {
+          noImpureJsx:
+            "`{{name}}` is impure and is called directly in JSX, so it re-runs on every evaluation. Compute it in a signal, memo, action, or server snapshot and pass the value into JSX.",
+        },
+      },
+      create(context) {
+        const impureNames = new Set([
+          "Date",
+          "Date.now",
+          "Math.random",
+          "performance.now",
+          "crypto.randomUUID",
+          "crypto.getRandomValues",
+        ]);
+
+        const normalizeName = (name) =>
+          name.replace(/^(?:globalThis|global|self|window)\./, "");
+
+        const isImpureCall = (node) => {
+          const callee = memberPathName(node.callee);
+          if (callee === undefined) return undefined;
+          const name = normalizeName(callee);
+          if (node.type === "NewExpression") {
+            return name === "Date" ? `new ${name}` : undefined;
+          }
+          if (node.type !== "CallExpression") return undefined;
+          return impureNames.has(name) ? name : undefined;
+        };
+
+        const checkExpression = (expression) => {
+          if (!expression) return;
+          const walk = (node) => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) {
+              for (const item of node) walk(item);
+              return;
+            }
+            if (
+              node.type === "FunctionDeclaration" ||
+              node.type === "FunctionExpression" ||
+              node.type === "ArrowFunctionExpression" ||
+              node.type === "ClassDeclaration" ||
+              node.type === "ClassExpression" ||
+              node.type === "JSXElement" ||
+              node.type === "JSXFragment"
+            ) {
+              return;
+            }
+            if (node.type === "CallExpression" || node.type === "NewExpression") {
+              const name = isImpureCall(node);
+              if (name !== undefined) {
+                context.report({
+                  node,
+                  messageId: "noImpureJsx",
+                  data: { name },
+                });
+                return;
+              }
+            }
+            for (const key of Object.keys(node)) {
+              if (SKIP_KEYS.has(key)) continue;
+              walk(node[key]);
+            }
+          };
+          walk(expression);
+        };
+
+        return {
+          JSXExpressionContainer(node) {
+            if (node.expression?.type === "JSXEmptyExpression") return;
+            checkExpression(node.expression);
+          },
+          JSXSpreadAttribute(node) {
+            checkExpression(node.argument);
           },
         };
       },

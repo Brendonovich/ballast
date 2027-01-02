@@ -3,6 +3,8 @@
   "jsPlugins": ["./oxlint.plugin.js"],
   "rules": {
     "ballast/no-effect-run": "error",
+    "ballast/no-impure-jsx": "error",
+    "ballast/no-module-effect-gen": "error",
     "ballast/no-module-scope-let": "error",
     "ballast/no-state-ref-params": "error",
     "no-restricted-globals": [
