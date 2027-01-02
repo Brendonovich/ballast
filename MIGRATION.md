@@ -332,10 +332,12 @@ or app-level calls:
 - OAuth credentials live in the reserved top-level `credentials` object
   (`oauth: "twitch.tv"` or subpath). Reference fields with
   `{credential:id.field}` (e.g. `accessToken`, `login`, `userId`).
-- `preflight` authorizes referenced credentials via the browser/local callback
-  and validates resources without connecting them; `run` does the same then
-  connects. Tokens are stored at
-  `~/.local/share/ballast/oauth.json` (override `BALLAST_OAUTH_STORE`).
+- Interactive `preflight` authorizes referenced credentials via the browser/local
+  callback and validates resources without connecting them; non-interactive
+  preflight only checks stored credentials locally without network requests.
+  `run`/`start` run that non-interactive preflight first, then connects. Tokens
+  are stored at `~/.local/share/ballast/oauth.json` (override
+  `BALLAST_OAUTH_STORE`).
 - Old `ballast auth connection twitch ...`, token files under the old data
   dir, `ballast pair`, and cloud/local mode flags have no configuration
   equivalent; migrate credentials through `credentials` + config entries.

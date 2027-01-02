@@ -87,6 +87,11 @@ export const requireResourceCapability = <A>(
   return capability as A;
 };
 
+export interface ResourceValidationContext {
+  /** True for non-interactive offline preflight: must not perform network requests. */
+  readonly offline?: boolean;
+}
+
 export interface ResourceDefinition<Config, Capability> {
   /** Stable resource kind, e.g. "integration.resource". */
   readonly kind: string;
@@ -98,6 +103,7 @@ export interface ResourceDefinition<Config, Capability> {
   readonly validate?: (
     config: Config,
     requirements: ReadonlyArray<unknown>,
+    context: ResourceValidationContext,
   ) => Effect.Effect<void, unknown>;
   /** Build this resource's live runtime capability; scoped cleanup closes it. */
   readonly connect: (

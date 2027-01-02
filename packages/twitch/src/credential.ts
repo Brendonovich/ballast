@@ -32,16 +32,6 @@ export type TwitchCredentialFields = {
   readonly login: string | undefined;
 };
 
-export interface ExistingTwitchAuthorization {
-  readonly id: string;
-  readonly oauth: string;
-  readonly login: string | undefined;
-  readonly displayName: string | undefined;
-  readonly userId: string;
-  readonly clientId: string;
-  readonly scopes: ReadonlyArray<string>;
-}
-
 export interface StoredTwitchAuthorization {
   readonly oauth: string;
   readonly serviceUrl: string | undefined;
@@ -102,22 +92,35 @@ export const parseStoredTwitchAuthorization = (
   };
 };
 
-export const formatTwitchAuthorization = (existing: ExistingTwitchAuthorization): string => {
-  const handle =
-    existing.login !== undefined && existing.login.length > 0 ? "@" + existing.login : undefined;
-  const displayName =
-    existing.displayName !== undefined &&
-    existing.displayName.length > 0 &&
-    existing.displayName !== existing.login
-      ? existing.displayName
-      : undefined;
-  const name =
-    displayName !== undefined && handle !== undefined
-      ? `${displayName} (${handle})`
-      : (handle ?? displayName);
-  if (name === undefined) return `user ${existing.userId}`;
-  return `${name} (user id ${existing.userId})`;
-};
+const credentialScopeFailure = (
+  config: TwitchCredentialConfig,
+  requirements: ReadonlyArray<unknown>,
+  userId: string,
+  grantedScopes: ReadonlyArray<string>,
+): Effect.Effect<string | undefined> =>
+  Effect.gen(function* () {
+    const configuredScopes = config.scopes ?? [];
+    const missingConfigured = configuredScopes.filter(
+      (scope) => !grantedScopes.includes(scope),
+    );
+    const requirementFailure = yield* Authorization.validateGrantedScopes(
+      userId,
+      grantedScopes,
+      requirements,
+    ).pipe(
+      Effect.as(undefined),
+      Effect.catch((error) =>
+        Effect.succeed(error instanceof Error ? error.message : String(error)),
+      ),
+    );
+    const configuredFailure =
+      missingConfigured.length > 0
+        ? `Twitch credential is missing configured scopes: ${missingConfigured.join(", ")}`
+        : undefined;
+    if (requirementFailure === undefined) return configuredFailure;
+    if (configuredFailure === undefined) return requirementFailure;
+    return `${requirementFailure}\n${configuredFailure}`;
+  });
 
 const storedToFields = (
   stored: StoredTwitchAuthorization,
@@ -149,6 +152,81 @@ export const makeTwitchCredential =
     domain: TWITCH_CREDENTIAL_DOMAIN,
     config: TwitchCredentialConfigSchema,
     handlesAuthorizationPrompt: true,
+    preflight: (config, context) =>
+      Effect.gen(function* () {
+        const host = context.oauthHost;
+        if (host === undefined) {
+          return yield* Effect.fail(
+            new Error("Twitch credential requires an OAuth host in the credential context"),
+          );
+        }
+        const stored = parseStoredTwitchAuthorization(
+          yield* host.loadAuthorization(context.oauth),
+        );
+        if (stored === undefined) {
+          return yield* Effect.fail(
+            new Error(
+              `No stored Twitch authorization for credential "${context.id}" (${context.oauth}); re-authorization required`,
+            ),
+          );
+        }
+        if (config.clientId !== undefined && stored.clientId !== config.clientId) {
+          return yield* Effect.fail(
+            new Error(
+              `Stored Twitch authorization for credential "${context.id}" belongs to client "${stored.clientId}", not "${config.clientId}"; re-authorization required`,
+            ),
+          );
+        }
+        if (config.userId !== undefined && stored.userId !== config.userId) {
+          return yield* Effect.fail(
+            new Error(
+              `Stored Twitch authorization for credential "${context.id}" belongs to user "${stored.userId}", not "${config.userId}"; re-authorization required`,
+            ),
+          );
+        }
+        if (stored.accessToken.trim().length === 0) {
+          return yield* Effect.fail(
+            new Error(
+              `Stored Twitch authorization for credential "${context.id}" has no access token; re-authorization required`,
+            ),
+          );
+        }
+        if (!(stored.expiresAt - 60_000 > Date.now())) {
+          return yield* Effect.fail(
+            new Error(
+              `Stored Twitch access token for credential "${context.id}" is expired; re-authorization required`,
+            ),
+          );
+        }
+        const requirements = context.resources.flatMap((resource) => [...resource.requirements]);
+        const missingScopes = yield* credentialScopeFailure(
+          config,
+          requirements,
+          stored.userId,
+          stored.scopes,
+        );
+        if (missingScopes !== undefined) {
+          return yield* Effect.fail(new Error(missingScopes));
+        }
+        const fields: TwitchCredentialFields = {
+          accessToken: stored.accessToken,
+          refreshToken: stored.refreshToken,
+          expiresAt: stored.expiresAt,
+          tokenType: stored.tokenType,
+          scopes: stored.scopes,
+          clientId: stored.clientId,
+          userId: stored.userId,
+          login: stored.login,
+        };
+        return {
+          fields: Effect.succeed(fields),
+          refresh: Effect.fail(
+            new Error(
+              `Offline preflight for credential "${context.id}" cannot refresh tokens`,
+            ),
+          ),
+        };
+      }),
     connect: (config, context) =>
       Effect.gen(function* () {
         const host = context.oauthHost;
@@ -223,32 +301,8 @@ export const makeTwitchCredential =
             return { fields, refresh };
           });
 
-        const scopeFailure = (
-          userId: string,
-          grantedScopes: ReadonlyArray<string>,
-        ): Effect.Effect<string | undefined> =>
-          Effect.gen(function* () {
-            const missingConfigured = configuredScopes.filter(
-              (scope) => !grantedScopes.includes(scope),
-            );
-            const requirementFailure = yield* Authorization.validateGrantedScopes(
-              userId,
-              grantedScopes,
-              requirements,
-            ).pipe(
-              Effect.as(undefined),
-              Effect.catch((error) =>
-                Effect.succeed(error instanceof Error ? error.message : String(error)),
-              ),
-            );
-            const configuredFailure =
-              missingConfigured.length > 0
-                ? `Twitch credential is missing configured scopes: ${missingConfigured.join(", ")}`
-                : undefined;
-            if (requirementFailure === undefined) return configuredFailure;
-            if (configuredFailure === undefined) return requirementFailure;
-            return `${requirementFailure}\n${configuredFailure}`;
-          });
+        const scopeFailure = (userId: string, grantedScopes: ReadonlyArray<string>) =>
+          credentialScopeFailure(config, requirements, userId, grantedScopes);
 
         const validateStored = (
           stored: StoredTwitchAuthorization,
@@ -314,45 +368,17 @@ export const makeTwitchCredential =
           (config.clientId === undefined || stored.clientId === config.clientId) &&
           (config.userId === undefined || stored.userId === config.userId);
 
-        let skipBrowserConfirmation = false;
         if (stored !== undefined && storedMatchesConfig) {
           const reused = yield* validateStored(stored);
           if (reused.ok) {
-            const existing: ExistingTwitchAuthorization = {
-              id: context.id,
-              oauth: context.oauth,
-              login: reused.fields.login,
-              displayName: stored.displayName,
-              userId: reused.fields.userId,
-              clientId: reused.fields.clientId,
-              scopes: reused.fields.scopes,
-            };
-            const useExisting = yield* host.chooseExistingAuthorization({
-              id: context.id,
-              oauth: context.oauth,
-              description: formatTwitchAuthorization(existing),
-              details: {
-                login: reused.fields.login,
-                displayName: stored.displayName,
-                userId: reused.fields.userId,
-                clientId: reused.fields.clientId,
-                scopes: reused.fields.scopes,
-              },
-            });
-            if (useExisting) {
-              return yield* capabilityFor(reused.fields, stored.displayName);
-            }
-            skipBrowserConfirmation = true;
-          } else {
-            yield* Effect.logWarning(
-              `Stored Twitch authorization for credential "${context.id}" (${context.oauth}) cannot be reused: ${reused.reason}; re-authorization required`,
-            );
+            return yield* capabilityFor(reused.fields, stored.displayName);
           }
+          yield* Effect.logWarning(
+            `Stored Twitch authorization for credential "${context.id}" (${context.oauth}) cannot be reused: ${reused.reason}; re-authorization required`,
+          );
         }
 
-        if (!skipBrowserConfirmation) {
-          yield* context.confirmAuthorization;
-        }
+        yield* context.confirmAuthorization;
 
         const issued = yield* host.authorize({
           oauth: context.oauth,
