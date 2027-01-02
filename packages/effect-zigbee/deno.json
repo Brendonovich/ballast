@@ -1,0 +1,19 @@
+{
+  "name": "@ballast/effect-zigbee",
+  "version": "0.10.1",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "effect": "npm:effect@4.1.7",
+    "zigbee-herdsman": "npm:zigbee-herdsman@11.4.3",
+    "zigbee-herdsman-converters": "npm:zigbee-herdsman-converters@26.148.0"
+  },
+  "publish": {
+    "include": [
+      "src",
+      "deno.json"
+    ]
+  }
+}
