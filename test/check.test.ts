@@ -51,6 +51,29 @@ test("check reports actionable Effect guidance for platform capabilities", () =>
   assert.match(output, /node:fs.*effect\/http.*Effect\.log/);
 });
 
+test("check rejects module-scope mutables, state ref params, and direct Effect runners", () => {
+  const result = runCheck("fixtures/check/lint-abstraction.ts");
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /typecheck: passed/);
+  assert.match(output, /lint: failed/);
+  assert.match(output, /ballast\(no-module-scope-let\).*Module-scope/);
+  assert.match(output, /ballast\(no-state-ref-params\).*Ref or SubscriptionRef/);
+  assert.match(output, /ballast\(no-effect-run\).*Effect\.fork/);
+  assert.match(output, /ballast\(no-module-effect-gen\).*Effect\.fn/);
+  assert.match(output, /check failed/);
+});
+
+test("check rejects impure calls directly inside artifact JSX", () => {
+  const result = runCheck("fixtures/check/impure-jsx/entry.ts");
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /typecheck: passed/);
+  assert.match(output, /lint: failed/);
+  assert.match(output, /main\.tsx.*ballast\(no-impure-jsx\).*Date\.now/);
+  assert.match(output, /check failed/);
+});
+
 test("check guides direct logging and process stdout bypasses to Effect.log", () => {
   const result = runCheck("fixtures/check/logging.ts");
   const output = `${result.stdout}${result.stderr}`;

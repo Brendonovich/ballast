@@ -272,6 +272,16 @@ the script or connect to anything:
     `__filename`/`global` and Node modules such as `fs`, `worker_threads`
     → the corresponding Effect/Ballast service or resource config guidance.
     `child_process` and `node:child_process` map to `effect/process`.
+- **Ballast script lint rules** (`packages/core/oxlint.plugin.js`, all severity **error**):
+  - `no-module-scope-let` / `no-state-ref-params`: keep shared state in Effect
+    services instead of module-scope mutables or Ref/SubscriptionRef parameters.
+  - `no-effect-run`: return Effects instead of starting Effect runtimes inside
+    scripts; use `Effect.fork`/`Effect.forkScoped`/`Effect.forkDetach` when needed.
+  - `no-module-effect-gen`: use `Effect.fn` for module-level functions that
+    would otherwise return `Effect.gen(...)`.
+  - `no-impure-jsx`: compute impure values such as `Date.now()`, `new Date()`,
+    `Math.random()`, or `performance.now()` in a signal, memo, action, or server
+    snapshot instead of calling them directly in artifact JSX.
 - Capability diagnostics report both bare globals and accesses through
   `globalThis`/`self`/`window`/`global` (including literal computed access and
   destructuring), plus imports. Static linting cannot see `eval`,
@@ -593,7 +603,8 @@ export default Ballast.script(function* () {
   `procedure`, `payload`) and streamed into the selected artifact's TUI pane,
   so you can watch requests while developing a page.
 - `ballast check` typechecks artifact sources under `artifacts/` with a
-  second DOM/Solid tsconfig and lints them with the same capability rules.
+  second DOM/Solid tsconfig and lints them with the same capability and Ballast
+  script rules, including `no-impure-jsx`.
 
 ```sh
 pnpm plan examples/artifact/index.ts   # prints artifacts, api procedures, stores
