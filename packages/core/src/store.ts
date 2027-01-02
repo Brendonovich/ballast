@@ -23,9 +23,8 @@ export interface StoreHostService {
   readonly increment: (name: string, by: number, initial: number) => Effect.Effect<number>;
 }
 
-export class StoreHost extends Context.Service<StoreHost, StoreHostService>()(
-  "Ballast/StoreHost",
-) {}
+const StoreHostBase: Context.ServiceClass<StoreHost, "Ballast/StoreHost", StoreHostService> = Context.Service<StoreHost, StoreHostService>()("Ballast/StoreHost");
+export class StoreHost extends StoreHostBase {}
 
 const requireRuntime = Effect.service(Runtime).pipe(Effect.asVoid);
 

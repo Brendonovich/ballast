@@ -4,8 +4,8 @@ import test from "node:test";
 import { MockOBSSocket } from "@sceneify/core";
 import { NodePath } from "@effect/platform-node";
 import { Effect, Fiber, Logger } from "effect";
-import { makeOBSConnectionResource } from "@ballast/obs";
-import { makeTwitchAccountResource } from "@ballast/twitch";
+import { makeOBSConnectionResource } from "../packages/obs/src/resource.ts";
+import { makeTwitchAccountResource } from "../packages/twitch/src/resource.ts";
 import { planScript, preflightScript, runScript } from "@ballast/core";
 import { layerState } from "./shared-layer.fixture.ts";
 
@@ -242,8 +242,8 @@ test("the Sceneify example runs through a Sceneify MockOBSSocket", async () => {
     (config) =>
       Effect.succeed({
         clientId: config.clientId ?? "",
+        userId: config.userId ?? "",
         helix: {} as never,
-        getUserId: Effect.succeed(config.userId ?? ""),
         subscribe: () => Effect.never,
       }),
     () => Effect.void,

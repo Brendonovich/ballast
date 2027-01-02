@@ -1,6 +1,11 @@
+import { mkdirSync } from "node:fs";
 import type { MessagePort } from "node:worker_threads";
-import { Cause, Context, Effect, Exit, Layer, Path, PubSub, Ref, Schema } from "effect";
+import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node";
+import { Cause, Context, Deferred, Duration, Effect, Exit, Layer, Path, PubSub, Ref, Schema, Scope } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
 import { Socket } from "effect/socket";
+import { withWindowsConsoleHidden } from "./child-process.ts";
 import {
   collectCredentialFieldReferences,
   findCredentialDefinition,
@@ -121,6 +126,19 @@ export interface RunScriptOptions {
   readonly artifactPort?: MessagePort;
   /** Counter persistence host; defaults to in-memory. */
   readonly storeHost?: StoreHostService;
+  /**
+   * Root for per-resource persistent data directories. Defaults to
+   * `<script directory>/.ballast/resources`.
+   */
+  readonly dataRoot?: string;
+  /**
+   * Abort the run on the first resource connection failure during startup.
+   * Defaults to false: failed resources report the failure and retry in the
+   * background while the rest of the script starts.
+   */
+  readonly failFast?: boolean;
+  /** Delay between startup connection attempts. Defaults to one second. */
+  readonly reconnectDelay?: Duration.Input;
 }
 
 const provideArtifactHost = <A, E, R>(
@@ -711,6 +729,11 @@ const makeResourcePlan = (
   });
 
 /** Evaluate a script in runtime mode: validate all configs, connect resources, then execute the returned program. */
+const resourceDataSegment = (id: string): string => {
+  const encoded = encodeURIComponent(id).replaceAll(".", "%2E");
+  return encoded.length === 0 ? "%00" : encoded;
+};
+
 export const runScript = (
   path: string,
   resources: readonly ResourceDefinition<any, any>[],
@@ -720,6 +743,12 @@ export const runScript = (
   Effect.scoped(
     Effect.gen(function* () {
       const script = yield* loadScript(path);
+      const pathService = yield* Path.Path;
+      const projectRoot = pathService.dirname(pathService.resolve(path));
+      const dataRoot =
+        options.dataRoot === undefined
+          ? pathService.join(projectRoot, ".ballast", "resources")
+          : pathService.resolve(options.dataRoot);
       const declarations: ResourceDeclaration[] = [];
       const requirements = new Map<string, unknown[]>();
       const subscriptions: Array<{
@@ -915,28 +944,42 @@ export const runScript = (
         webSocketConstructorContext,
         Socket.WebSocketConstructor,
       );
+      const httpClientContext = yield* Layer.build(FetchHttpClient.layer);
+      const httpClient = Context.get(httpClientContext, HttpClient.HttpClient);
+      const childProcessContext = yield* Layer.build(
+        NodeChildProcessSpawner.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+        ),
+      );
+      const childProcessSpawner = withWindowsConsoleHidden(
+        Context.get(childProcessContext, ChildProcessSpawner.ChildProcessSpawner),
+      );
       const credentials = makeCredentialService(preparedCredentials);
       const capabilities = new Map<string, unknown>();
+      const pendingCapabilities = new Map<string, Deferred.Deferred<unknown, never>>();
       const connectionOrder = yield* orderResourceDependencies(validated);
-      for (const item of connectionOrder) {
-        observer?.resourceChanged?.(item.id, "connecting");
-        let connected = false;
-        // Registered before connect so its finalizer runs after the resource's
-        // own scoped cleanup closes the connection.
-        if (observer !== undefined) {
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              if (connected) observer.resourceChanged?.(item.id, "disconnected");
-            }),
-          );
-        }
+      const connectContextFor = (
+        item: (typeof connectionOrder)[number],
+      ): ResourceConnectContext => {
         const credentialFields = usage.fieldReferencesByResource.get(item.id);
-        const connectContext: ResourceConnectContext = {
+        const dataDirectory = pathService.join(
+          dataRoot,
+          resourceDataSegment(item.id),
+        );
+        let dataDirectoryReady = false;
+        return {
           id: item.id,
           requirements: item.requirements,
           credentials,
           resources: {
             get: (id) => capabilities.get(id),
+          },
+          get dataDirectory(): string {
+            if (!dataDirectoryReady) {
+              mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+              dataDirectoryReady = true;
+            }
+            return dataDirectory;
           },
           ...(credentialFields === undefined || credentialFields.length === 0
             ? {}
@@ -946,24 +989,133 @@ export const runScript = (
             else observer?.resourceChanged?.(item.id, status, detail);
           },
         };
-        const capability = yield* item.definition.connect(item.value, connectContext).pipe(
-          Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
-          Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
+      };
+
+      if (options.failFast === true) {
+        for (const item of connectionOrder) {
+          observer?.resourceChanged?.(item.id, "connecting");
+          let connected = false;
+          // Registered before connect so its finalizer runs after the resource's
+          // own scoped cleanup closes the connection.
+          if (observer !== undefined) {
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                if (connected) observer.resourceChanged?.(item.id, "disconnected");
+              }),
+            );
+          }
+          const capability = yield* item.definition
+            .connect(item.value, connectContextFor(item))
+            .pipe(
+              Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+              Effect.provideService(HttpClient.HttpClient, httpClient),
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+              Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  if (Exit.isSuccess(exit)) {
+                    connected = true;
+                    observer?.resourceChanged?.(item.id, "connected");
+                  } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+                    observer?.resourceChanged?.(item.id, "failed", causeMessage(exit.cause));
+                  }
+                }),
+              ),
+            );
+          capabilities.set(
+            item.id,
+            observeSocketServerCapability(capability, observer, item.id),
+          );
+        }
+      } else {
+        const retryDelay = options.reconnectDelay ?? "1 second";
+        const retryMillis = Math.max(1, Math.round(Duration.toMillis(retryDelay)));
+        const retryLabel =
+          retryMillis >= 1000
+            ? (retryMillis % 1000 === 0
+                ? String(retryMillis / 1000)
+                : (retryMillis / 1000).toFixed(1)) + "s"
+            : retryMillis + "ms";
+
+        for (const item of connectionOrder) {
+          yield* Deferred.make<unknown, never>().pipe(
+            Effect.tap((pending) =>
+              Effect.sync(() => {
+                pendingCapabilities.set(item.id, pending);
+              }),
+            ),
+          );
+        }
+
+        for (const item of connectionOrder) {
+          const pending = pendingCapabilities.get(item.id)!;
+          const connectContext = connectContextFor(item);
+          const dependencyIds = item.requirements.flatMap((requirement) =>
+            isResourceDependencyRequirement(requirement) ? [requirement.id] : [],
+          );
+          const supervisor = Effect.gen(function* () {
+            for (const dependencyId of dependencyIds) {
+              const dependency = pendingCapabilities.get(dependencyId);
+              if (dependency !== undefined) yield* Deferred.await(dependency);
+            }
+            observer?.resourceChanged?.(item.id, "connecting");
+            let attempt = 0;
+            while (true) {
+              attempt += 1;
+              const attemptScope = yield* Scope.make();
+              const exit = yield* item.definition
+                .connect(item.value, connectContext)
+                .pipe(
+                  Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+                  Scope.provide(attemptScope),
+                  Effect.onExit((result) =>
+                    Exit.isSuccess(result)
+                      ? Effect.void
+                      : Scope.close(attemptScope, result),
+                  ),
+                  Effect.exit,
+                );
               if (Exit.isSuccess(exit)) {
-                connected = true;
+                const capability = observeSocketServerCapability(
+                  exit.value,
+                  observer,
+                  item.id,
+                );
+                yield* Effect.addFinalizer(() =>
+                  Scope.close(attemptScope, Exit.void).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        if (observer !== undefined) {
+                          observer.resourceChanged?.(item.id, "disconnected");
+                        }
+                      }),
+                    ),
+                  ),
+                );
+                capabilities.set(item.id, capability);
                 observer?.resourceChanged?.(item.id, "connected");
-              } else if (!Cause.hasInterruptsOnly(exit.cause)) {
-                observer?.resourceChanged?.(item.id, "failed", causeMessage(exit.cause));
+                yield* Deferred.succeed(pending, capability);
+                return;
               }
-            }),
-          ),
-        );
-        capabilities.set(
-          item.id,
-          observeSocketServerCapability(capability, observer, item.id),
-        );
+              if (Cause.hasInterrupts(exit.cause)) return;
+              const detail = causeMessage(exit.cause);
+              yield* Effect.logWarning(
+                `Connection failed (attempt ${attempt}): ${detail}; retrying in ${retryLabel}`,
+              );
+              observer?.resourceChanged?.(
+                item.id,
+                "reconnecting",
+                `connection failed: ${detail}; retrying in ${retryLabel}`,
+              );
+              yield* Effect.sleep(retryDelay);
+            }
+          }).pipe(
+            Effect.annotateLogs({ [ballastResourceAnnotation]: item.id }),
+          );
+          yield* Effect.forkScoped(supervisor, { startImmediately: true });
+        }
       }
 
       const subscriptionRunners: Array<Effect.Effect<void, any, ScriptRuntimeServices>> = [];
@@ -1007,9 +1159,14 @@ export const runScript = (
         );
       }
 
-      const runtime = makeRuntime(capabilities);
+      const runtime = makeRuntime(capabilities, pendingCapabilities);
       if (options.artifactPort !== undefined && apiStart !== undefined) {
-        yield* Effect.forkScoped(apiStart(options.artifactPort, runtime));
+        yield* Effect.forkScoped(
+          apiStart(options.artifactPort, runtime).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+          ),
+        );
       }
 
       // Producer success never ends a runtime. The returned program owns its
@@ -1023,6 +1180,8 @@ export const runScript = (
         Effect.provideService(Runtime, runtime),
         Effect.provideService(StoreHost, storeHost),
         Effect.provideService(Socket.WebSocketConstructor, webSocketConstructor),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       );
     }),
   );

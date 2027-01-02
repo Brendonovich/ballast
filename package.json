@@ -3,7 +3,7 @@
 	"version": "0.0.0",
 	"private": true,
 	"type": "module",
-	"packageManager": "pnpm@12.2.1",
+	"packageManager": "pnpm@12.31.0",
 	"engines": {
 		"node": ">=24"
 	},
@@ -27,19 +27,24 @@
 		"oauth:deploy": "node scripts/oauth-artery.mjs deploy"
 	},
 	"optionalDependencies": {
-		"@pnpm/exe.darwin-arm64": "12.2.1",
-		"@pnpm/exe.darwin-x64": "12.2.1",
-		"@pnpm/exe.linux-arm64": "12.2.1",
-		"@pnpm/exe.linux-x64": "12.2.1",
-		"@pnpm/exe.win32-x64": "12.2.1"
+		"@pnpm/exe.darwin-arm64": "12.31.0",
+		"@pnpm/exe.darwin-x64": "12.31.0",
+		"@pnpm/exe.linux-arm64": "12.31.0",
+		"@pnpm/exe.linux-x64": "12.31.0",
+		"@pnpm/exe.win32-x64": "12.31.0"
 	},
 	"devDependencies": {
 		"@babel/core": "7.29.13",
 		"@ballast/artifact": "workspace:*",
 		"@ballast/cli": "workspace:*",
 		"@ballast/core": "workspace:*",
+		"@ballast/effect-elgato-keylight": "workspace:*",
+		"@ballast/effect-lifx": "workspace:*",
+		"@ballast/effect-twitch": "workspace:*",
+		"@ballast/elgato-keylight": "workspace:*",
 		"@ballast/lifx": "workspace:*",
 		"@ballast/obs": "workspace:*",
+		"@ballast/sqlite": "workspace:*",
 		"@ballast/twitch": "workspace:*",
 		"@ballast/websocket": "workspace:*",
 		"@effect/platform-node": "4.1.7",

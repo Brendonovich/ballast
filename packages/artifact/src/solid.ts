@@ -15,7 +15,9 @@ export interface TaggedFailure<Tag extends string> extends Error {
  * failure. The runtime value is the original tagged error, so its message and
  * any fields the guard's tag identifies are available without casts.
  */
-export const isTaggedError =
+export const isTaggedError: <Tag extends string>(
+  tag: Tag,
+) => (error: unknown) => error is TaggedFailure<Tag> =
   <Tag extends string>(tag: Tag) =>
   (error: unknown): error is TaggedFailure<Tag> => {
     if (!(error instanceof Error)) return false;

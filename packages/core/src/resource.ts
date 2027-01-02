@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import type { HttpClient } from "effect/http";
 import type { Scope } from "effect/Scope";
 import {
   normalizeCredentialSource,
@@ -35,6 +36,12 @@ export interface ResourceConnectContext {
   readonly credentialFields?: ReadonlyArray<ResourceCredentialFieldReference>;
   /** Capabilities of already-connected resource dependencies. */
   readonly resources?: ResourceCapabilities;
+  /**
+   * Persistent directory reserved for this resource under
+   * `<projectRoot>/.ballast/resources/<encoded resource id>`. Reading the
+   * property creates the directory on first access.
+   */
+  readonly dataDirectory: string;
   /** Report a later connection lifecycle change, e.g. reconnecting after a dropped socket. */
   readonly reportStatus: (status: ResourceStatus, detail?: string) => void;
 }
@@ -102,7 +109,7 @@ export interface ResourceDefinition<Config, Capability> {
   readonly connect: (
     config: Config,
     context: ResourceConnectContext,
-  ) => Effect.Effect<Capability, unknown, Scope>;
+  ) => Effect.Effect<Capability, unknown, Scope | HttpClient.HttpClient>;
   /**
    * Optionally discover credential references from this resource's env-resolved
    * raw config before validation, so referenced credentials can be authorized

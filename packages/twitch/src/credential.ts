@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Ref, Schema } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import type { CredentialDefinition } from "@ballast/core";
-import * as Authorization from "./authorization.ts";
+import { Authorization } from "@ballast/effect-twitch";
 
 export const TWITCH_CREDENTIAL_DOMAIN = "twitch.tv";
 

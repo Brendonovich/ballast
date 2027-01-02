@@ -1,5 +1,5 @@
 {
-	"$schema": "./ballast.config.schema.json",
+	"$schema": "./.ballast/ballast.config.schema.json",
 	"echo": {
 		"port": 4567
 	}

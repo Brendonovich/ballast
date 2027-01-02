@@ -8,15 +8,10 @@ import {
   type SubscriptionOptions,
 } from "@ballast/core";
 import {
-  subscriptionRequest,
-  subscriptions,
-  type ConditionOf,
-  type PayloadOf,
-  type SubscriptionRequest,
-  type SubscriptionType,
-} from "../eventsub/subscriptions.ts";
-import { eventSubRequirement } from "../authorization.ts";
-import { topicKey } from "../protocol/topic.ts";
+  Authorization,
+  EventSub,
+  Protocol,
+} from "@ballast/effect-twitch";
 import { twitchAccountResourceKey } from "../resource.ts";
 import type { TwitchAccount } from "./account.ts";
 
@@ -65,13 +60,13 @@ export interface TwitchTopicOptionsMap {
   "channel.raid": RaidOptions;
 }
 
-export type TwitchEventOptions<Type extends SubscriptionType> = SubscriptionOptions &
+export type TwitchEventOptions<Type extends EventSub.SubscriptionType> = SubscriptionOptions &
   (Type extends keyof TwitchTopicOptionsMap ? TwitchTopicOptionsMap[Type] : {});
 
-export interface TwitchEvent<Type extends SubscriptionType> {
+export interface TwitchEvent<Type extends EventSub.SubscriptionType> {
   readonly type: Type;
   /** Ballast topic key: `twitch/<subscription type>`. */
-  readonly topic: `twitch/${SubscriptionType}`;
+  readonly topic: `twitch/${EventSub.SubscriptionType}`;
   readonly scopes: ReadonlyArray<string>;
   /**
    * Declare a top-level EventSub subscription. Runtime connects it through
@@ -80,10 +75,10 @@ export interface TwitchEvent<Type extends SubscriptionType> {
   readonly subscribe: (
     connection: TwitchAccount,
     options: TwitchEventOptions<Type>,
-  ) => Effect.Effect<EventSubscription<PayloadOf<Type>>, never, ScriptHost>;
+  ) => Effect.Effect<EventSubscription<EventSub.PayloadOf<Type>>, never, ScriptHost>;
 }
 
-export const conditionFor = <Type extends SubscriptionType>(
+export const conditionFor = <Type extends EventSub.SubscriptionType>(
   type: Type,
   connection: TwitchAccount,
   options: TwitchEventOptions<Type>,
@@ -142,35 +137,35 @@ const resolveCondition = (
         continue;
       }
       const capability = yield* runtime.get(twitchAccountResourceKey(value.slot));
-      entries.push([key, yield* capability.getUserId]);
+      entries.push([key, capability.userId]);
     }
     return Object.fromEntries(entries);
   });
 
-const subscribeToTopic = <Type extends SubscriptionType>(
+const subscribeToTopic = <Type extends EventSub.SubscriptionType>(
   connection: TwitchAccount,
   type: Type,
   options: TwitchEventOptions<Type>,
-): Effect.Effect<EventSubscription<PayloadOf<Type>>, never, ScriptHost> => {
+): Effect.Effect<EventSubscription<EventSub.PayloadOf<Type>>, never, ScriptHost> => {
   const conditionTemplate = conditionFor(type, connection, options);
   return Effect.gen(function* () {
     const host = yield* ScriptHost;
-    yield* host.addRequirement(connection.slot, eventSubRequirement(type));
-    return yield* makeSubscription<PayloadOf<Type>>(
+    yield* host.addRequirement(connection.slot, Authorization.eventSubRequirement(type));
+    return yield* makeSubscription<EventSub.PayloadOf<Type>>(
       options,
       (publish) =>
         Effect.gen(function* () {
           const runtime = yield* Runtime;
           const resolved = yield* resolveCondition(runtime, conditionTemplate);
-          const request: SubscriptionRequest = subscriptionRequest(
+          const request: EventSub.SubscriptionRequest = EventSub.subscriptionRequest(
             type,
-            resolved as ConditionOf<Type>,
+            resolved as EventSub.ConditionOf<Type>,
           );
           const capability = yield* runtime.get(
             twitchAccountResourceKey(connection.slot),
           );
           yield* capability.subscribe(request, (notification) =>
-            publish(notification.payload as PayloadOf<Type>),
+            publish(notification.payload as EventSub.PayloadOf<Type>),
           );
         }),
       { "ballast.event.type": type, "ballast.integration": "twitch" },
@@ -178,13 +173,13 @@ const subscribeToTopic = <Type extends SubscriptionType>(
   });
 };
 
-const defineEvent = <Type extends SubscriptionType>(
+const defineEvent = <Type extends EventSub.SubscriptionType>(
   type: Type,
 ): TwitchEvent<Type> => {
-  const definition = subscriptions[type];
+  const definition = EventSub.subscriptions[type];
   return {
     type,
-    topic: topicKey(type) as `twitch/${SubscriptionType}`,
+    topic: Protocol.topicKey(type) as `twitch/${EventSub.SubscriptionType}`,
     scopes: definition.scopes,
     subscribe: (connection, options) =>
       subscribeToTopic(connection, type, options),
@@ -192,61 +187,57 @@ const defineEvent = <Type extends SubscriptionType>(
 };
 
 /** `channel.channel_points_custom_reward_redemption.add` (scope `channel:read:redemptions`). */
-export const ChannelPointsRedemption = defineEvent(
-  "channel.channel_points_custom_reward_redemption.add",
-);
+export const ChannelPointsRedemption: TwitchEvent<"channel.channel_points_custom_reward_redemption.add"> = defineEvent("channel.channel_points_custom_reward_redemption.add");
 /** `channel.channel_points_custom_reward_redemption.update` (scope `channel:read:redemptions`). */
-export const ChannelPointsRedemptionUpdate = defineEvent(
-  "channel.channel_points_custom_reward_redemption.update",
-);
+export const ChannelPointsRedemptionUpdate: TwitchEvent<"channel.channel_points_custom_reward_redemption.update"> = defineEvent("channel.channel_points_custom_reward_redemption.update");
 /** `channel.channel_points_custom_reward.add` (scope `channel:read:redemptions`). */
-export const CustomRewardAdd = defineEvent("channel.channel_points_custom_reward.add");
+export const CustomRewardAdd: TwitchEvent<"channel.channel_points_custom_reward.add"> = defineEvent("channel.channel_points_custom_reward.add");
 /** `channel.channel_points_custom_reward.update` (scope `channel:read:redemptions`). */
-export const CustomRewardUpdate = defineEvent("channel.channel_points_custom_reward.update");
+export const CustomRewardUpdate: TwitchEvent<"channel.channel_points_custom_reward.update"> = defineEvent("channel.channel_points_custom_reward.update");
 /** `channel.channel_points_custom_reward.remove` (scope `channel:read:redemptions`). */
-export const CustomRewardRemove = defineEvent("channel.channel_points_custom_reward.remove");
+export const CustomRewardRemove: TwitchEvent<"channel.channel_points_custom_reward.remove"> = defineEvent("channel.channel_points_custom_reward.remove");
 /** `channel.chat.message` (scope `user:read:chat`). */
-export const ChatMessage = defineEvent("channel.chat.message");
+export const ChatMessage: TwitchEvent<"channel.chat.message"> = defineEvent("channel.chat.message");
 /** `channel.follow` v2 (scope `moderator:read:followers`). */
-export const Follow = defineEvent("channel.follow");
+export const Follow: TwitchEvent<"channel.follow"> = defineEvent("channel.follow");
 /** `channel.subscribe` (scope `channel:read:subscriptions`). */
-export const Subscribe = defineEvent("channel.subscribe");
+export const Subscribe: TwitchEvent<"channel.subscribe"> = defineEvent("channel.subscribe");
 /** `channel.subscription.gift` (scope `channel:read:subscriptions`). */
-export const SubscriptionGift = defineEvent("channel.subscription.gift");
+export const SubscriptionGift: TwitchEvent<"channel.subscription.gift"> = defineEvent("channel.subscription.gift");
 /** `channel.subscription.message` (scope `channel:read:subscriptions`). */
-export const SubscriptionMessage = defineEvent("channel.subscription.message");
+export const SubscriptionMessage: TwitchEvent<"channel.subscription.message"> = defineEvent("channel.subscription.message");
 /** `channel.subscription.end` (scope `channel:read:subscriptions`). */
-export const SubscriptionEnd = defineEvent("channel.subscription.end");
+export const SubscriptionEnd: TwitchEvent<"channel.subscription.end"> = defineEvent("channel.subscription.end");
 /** `channel.cheer` (scope `bits:read`). */
-export const Cheer = defineEvent("channel.cheer");
+export const Cheer: TwitchEvent<"channel.cheer"> = defineEvent("channel.cheer");
 /** `channel.raid` (no scope). */
-export const Raid = defineEvent("channel.raid");
+export const Raid: TwitchEvent<"channel.raid"> = defineEvent("channel.raid");
 /** `channel.hype_train.begin` v2 (scope `channel:read:hype_train`). */
-export const HypeTrainBegin = defineEvent("channel.hype_train.begin");
+export const HypeTrainBegin: TwitchEvent<"channel.hype_train.begin"> = defineEvent("channel.hype_train.begin");
 /** `channel.hype_train.progress` v2 (scope `channel:read:hype_train`). */
-export const HypeTrainProgress = defineEvent("channel.hype_train.progress");
+export const HypeTrainProgress: TwitchEvent<"channel.hype_train.progress"> = defineEvent("channel.hype_train.progress");
 /** `channel.hype_train.end` v2 (scope `channel:read:hype_train`). */
-export const HypeTrainEnd = defineEvent("channel.hype_train.end");
+export const HypeTrainEnd: TwitchEvent<"channel.hype_train.end"> = defineEvent("channel.hype_train.end");
 /** `channel.poll.begin` (scope `channel:read:polls`). */
-export const PollBegin = defineEvent("channel.poll.begin");
+export const PollBegin: TwitchEvent<"channel.poll.begin"> = defineEvent("channel.poll.begin");
 /** `channel.poll.progress` (scope `channel:read:polls`). */
-export const PollProgress = defineEvent("channel.poll.progress");
+export const PollProgress: TwitchEvent<"channel.poll.progress"> = defineEvent("channel.poll.progress");
 /** `channel.poll.end` (scope `channel:read:polls`). */
-export const PollEnd = defineEvent("channel.poll.end");
+export const PollEnd: TwitchEvent<"channel.poll.end"> = defineEvent("channel.poll.end");
 /** `channel.prediction.begin` (scope `channel:read:predictions`). */
-export const PredictionBegin = defineEvent("channel.prediction.begin");
+export const PredictionBegin: TwitchEvent<"channel.prediction.begin"> = defineEvent("channel.prediction.begin");
 /** `channel.prediction.progress` (scope `channel:read:predictions`). */
-export const PredictionProgress = defineEvent("channel.prediction.progress");
+export const PredictionProgress: TwitchEvent<"channel.prediction.progress"> = defineEvent("channel.prediction.progress");
 /** `channel.prediction.lock` (scope `channel:read:predictions`). */
-export const PredictionLock = defineEvent("channel.prediction.lock");
+export const PredictionLock: TwitchEvent<"channel.prediction.lock"> = defineEvent("channel.prediction.lock");
 /** `channel.prediction.end` (scope `channel:read:predictions`). */
-export const PredictionEnd = defineEvent("channel.prediction.end");
+export const PredictionEnd: TwitchEvent<"channel.prediction.end"> = defineEvent("channel.prediction.end");
 /** `channel.update` v2 (no scope). */
-export const ChannelUpdate = defineEvent("channel.update");
+export const ChannelUpdate: TwitchEvent<"channel.update"> = defineEvent("channel.update");
 /** `stream.online` (no scope). */
-export const StreamOnline = defineEvent("stream.online");
+export const StreamOnline: TwitchEvent<"stream.online"> = defineEvent("stream.online");
 /** `stream.offline` (no scope). */
-export const StreamOffline = defineEvent("stream.offline");
+export const StreamOffline: TwitchEvent<"stream.offline"> = defineEvent("stream.offline");
 
 /** The same event objects as data, keyed by friendly names. */
 export const namedTopics = {

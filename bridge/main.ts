@@ -1,5 +1,5 @@
 import net from "node:net";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { MessageChannel } from "node:worker_threads";
 import { NodePath } from "@effect/platform-node";
@@ -411,8 +411,10 @@ const main = async (): Promise<void> => {
     );
     const schemaPath = join(
       dirname(configPath),
+      ".ballast",
       basename(configPath, extname(configPath)) + ".schema.json",
     );
+    mkdirSync(dirname(schemaPath), { recursive: true });
     writeFileSync(schemaPath, JSON.stringify(manifest.configSchema, null, 2) + "\n");
     let current: Record<string, unknown> = {};
     if (existsSync(configPath)) {
@@ -422,8 +424,9 @@ const main = async (): Promise<void> => {
       }
       current = parsed as Record<string, unknown>;
     }
-    const rel = relative(dirname(configPath), schemaPath);
-    const schemaRef = rel.startsWith(".") ? rel : "./" + rel;
+    const rel = relative(dirname(configPath), schemaPath).replaceAll("\\", "/");
+    const schemaRef =
+      rel === "." || rel.startsWith("./") || rel.startsWith("../") ? rel : "./" + rel;
     const next = Object.fromEntries([
       ["$schema", schemaRef],
       ...Object.entries(current).filter(([key]) => key !== "$schema"),

@@ -14,11 +14,8 @@ import {
   runScript,
   type ExistingCredentialAuthorization,
 } from "@ballast/core";
-import {
-  makeTwitchCredential,
-  twitchAccountResource,
-  twitchCredential,
-} from "@ballast/twitch";
+import { makeTwitchCredential, twitchCredential } from "@ballast/twitch";
+import { twitchAccountResource } from "../packages/twitch/src/resource.ts";
 import { makeCredentialOAuthHost } from "../packages/cli/src/oauth/index.ts";
 
 const helixFixture = new URL("./twitch-helix.fixture.ts", import.meta.url).pathname;

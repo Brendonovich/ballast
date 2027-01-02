@@ -1,7 +1,6 @@
 import { resourceDependencyRequirement, resourceRuntimeKey, Runtime, ScriptHost } from "@ballast/core";
 import { Effect } from "effect";
-import type { BulbState, BulbTarget, LifxBulbDriver, SetOptions } from "./driver.ts";
-import type { LifxError, SetOutcome } from "./errors.ts";
+import type { LifxBulbDriver } from "@ballast/effect-lifx";
 import {
   lifxBulbKind,
   lifxBulbResource,
@@ -9,31 +8,8 @@ import {
   lifxSocketResource,
 } from "./resource.ts";
 
-export { Color } from "./color.ts";
-export type { ColorInput, Hsbk } from "./color.ts";
-export type { BulbState, BulbTarget, SetOptions } from "./driver.ts";
-export { lifxPackage } from "./catalog.ts";
-export {
-  LifxUnreachable,
-  LifxInvalidRequest,
-  LifxProtocolError,
-  LifxUnavailable,
-  LifxUnknownBulb,
-  type LifxError,
-  type SetOutcome,
-} from "./errors.ts";
-export {
-  lifxBulbKind,
-  lifxBulbResource,
-  lifxResources,
-  lifxSocketKind,
-  lifxSocketResource,
-  LifxBulbConfigSchema,
-  LifxSocketConfigSchema,
-  makeLifxSocketResource,
-  type LifxBulbConfig,
-  type LifxSocketConfig,
-} from "./resource.ts";
+export * from "@ballast/effect-lifx";
+export { ballastPackage } from "./catalog.ts";
 
 declare const lifxSocketHandleBrand: unique symbol;
 
@@ -45,14 +21,11 @@ export interface LifxSocketHandle {
 }
 
 /** A declared bulb. Every method is runtime-only; the plan phase only records the resource. */
-export interface LifxBulbHandle {
+export interface LifxBulbHandle extends LifxBulbDriver<Runtime> {
   readonly id: string;
   readonly name: string;
-  readonly get: () => Effect.Effect<BulbState, LifxError, Runtime>;
-  readonly set: (
-    target: BulbTarget,
-    options?: SetOptions,
-  ) => Effect.Effect<SetOutcome, LifxError, Runtime>;
+  /** Runtime-only effect that resolves the plain bulb driver without Ballast requirements. */
+  readonly handle: Effect.Effect<LifxBulbDriver, never, Runtime>;
 }
 
 const declareSocket = (
@@ -86,6 +59,7 @@ const declareBulb = (
     return {
       id,
       name: id,
+      handle: driver,
       get: () => driver.pipe(Effect.flatMap((service) => service.get())),
       set: (target, setOptions) =>
         driver.pipe(Effect.flatMap((service) => service.set(target, setOptions))),

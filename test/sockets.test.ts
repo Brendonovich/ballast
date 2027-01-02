@@ -5,7 +5,7 @@ import { NodePath } from "@effect/platform-node";
 import { Effect, Fiber } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
 import { runScript } from "@ballast/core";
-import { webSocketResources } from "@ballast/websocket";
+import { webSocketResources } from "../packages/websocket/src/resource.ts";
 import { makeTuiObserver, renderTui, TuiModel } from "../packages/cli/src/tui.ts";
 
 const clientFixture = resolve(import.meta.dirname, "./socket-client.fixture.ts");

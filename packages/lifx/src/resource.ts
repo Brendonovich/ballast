@@ -4,19 +4,22 @@ import {
   requireResourceCapability,
 } from "@ballast/core";
 import { Effect, Schema } from "effect";
-import { connectLifxSocket } from "./connection.ts";
-import { makeBulbDriver, type LifxBulbDriver } from "./driver.ts";
-import { LifxUnavailable } from "./errors.ts";
-import type { LifxSocketCapability } from "./socket.ts";
-import type { LifxBindOptions } from "./transport.ts";
+import {
+  connectLifxSocket,
+  makeBulbDriver,
+  LifxUnavailable,
+  type LifxBindOptions,
+  type LifxBulbDriver,
+  type LifxSocketCapability,
+} from "@ballast/effect-lifx";
 
 export const lifxSocketKind = "lifx.socket";
 export const lifxBulbKind = "lifx.bulb";
 
-export const LifxSocketConfigSchema = Schema.Struct({});
+export const LifxSocketConfigSchema: Schema.Struct<{}> = Schema.Struct({});
 export type LifxSocketConfig = Schema.Schema.Type<typeof LifxSocketConfigSchema>;
 
-export const LifxBulbConfigSchema = Schema.Struct({
+export const LifxBulbConfigSchema: Schema.Struct<{ readonly host: Schema.String; readonly port: Schema.optional<Schema.Int>; readonly timeoutMs: Schema.optional<Schema.Int>; readonly attempts: Schema.optional<Schema.Int>; readonly retryDelayMs: Schema.optional<Schema.Int>; readonly quiesceMs: Schema.optional<Schema.Int>; }> = Schema.Struct({
   host: Schema.String,
   port: Schema.optional(Schema.Int),
   timeoutMs: Schema.optional(Schema.Int),
@@ -57,10 +60,15 @@ export const makeLifxSocketResource = (
   kind: lifxSocketKind,
   config: LifxSocketConfigSchema,
   configOptional: true,
-  connect: (_config, context) => connectLifxSocket(context, options),
+  connect: (_config, context) =>
+    connectLifxSocket({
+      id: context.id,
+      ...(options.bind === undefined ? {} : { bind: options.bind }),
+      onStatus: (status, detail) => context.reportStatus(status, detail),
+    }),
 });
 
-export const lifxSocketResource = makeLifxSocketResource();
+export const lifxSocketResource: ResourceDefinition<{}, LifxSocketCapability> = makeLifxSocketResource();
 
 export const lifxBulbResource: ResourceDefinition<LifxBulbConfig, LifxBulbDriver> = {
   kind: lifxBulbKind,

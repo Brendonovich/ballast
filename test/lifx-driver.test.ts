@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Deferred, Effect, Fiber } from "effect";
-import { makeBulbDriver } from "../packages/lifx/src/driver.ts";
+import { makeBulbDriver } from "../packages/effect-lifx/src/driver.ts";
 import {
   encodeLightStatePayload,
   encodePacket,
@@ -9,8 +9,8 @@ import {
   packetType,
   type DecodedPacket,
   type PacketHeader,
-} from "../packages/lifx/src/protocol.ts";
-import type { LifxRequestSpec, LifxSocketClient } from "../packages/lifx/src/socket.ts";
+} from "../packages/effect-lifx/src/protocol.ts";
+import type { LifxRequestSpec, LifxSocketClient } from "../packages/effect-lifx/src/socket.ts";
 
 const header = (_spec: LifxRequestSpec, type: number, target: Uint8Array): PacketHeader => ({
   type,

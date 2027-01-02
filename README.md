@@ -1,6 +1,6 @@
 # Ballast 2
 
-Upgrading? See [MIGRATION-0.3.md](./MIGRATION-0.3.md) (0.2.0 → 0.3.0) or [MIGRATION-0.2.md](./MIGRATION-0.2.md) (0.1.x → 0.2.0).
+Upgrading? See [MIGRATION-0.5.md](./MIGRATION-0.5.md) (0.4.0 → 0.5.0), [MIGRATION-0.4.md](./MIGRATION-0.4.md) (0.3.0 → 0.4.0), [MIGRATION-0.3.md](./MIGRATION-0.3.md) (0.2.0 → 0.3.0) or [MIGRATION-0.2.md](./MIGRATION-0.2.md) (0.1.x → 0.2.0).
 
 A smaller rebuild of Ballast: one local runner and one user-edited TypeScript
 file, with no Alchemy and no provider/state engine.
@@ -41,8 +41,11 @@ connections. Program or producer failure interrupts the other branch and fails
 the run. A subscription declaration alone does not keep the run alive: include
 its `.forEach(...)` Effect in the returned program, or return `Effect.never`
 for an API-only service. The runner supplies `Runtime`,
-`Socket.WebSocketConstructor` and `StoreHost`; all other required services must
-be provided by the program.
+`Socket.WebSocketConstructor`, `StoreHost`, `HttpClient.HttpClient`
+(backed by `FetchHttpClient`) and `ChildProcessSpawner.ChildProcessSpawner`
+(backed by the Node child process spawner, with `windowsHide: true` forced on
+every command so Windows never opens a console window); all other required
+services must be provided by the program.
 
 ## Blood runtime (current vertical slice)
 
@@ -108,19 +111,24 @@ binary against a mock OBS WebSocket server (`test/blood-mock-obs.mjs`).
 The project is a pnpm monorepo with workspace packages under
 `packages/`: `@ballast/core` (runner, script API, resources, runtime,
 observer, script checker, artifacts), `@ballast/cli` (commands, TUI and the
-local artifact gateway), `@ballast/obs` (OBS connection and event
-subscriptions), `@ballast/twitch` (Twitch account, Helix and EventSub),
+local artifact gateway), `@ballast/effect-lifx`, `@ballast/effect-twitch`,
+`@ballast/effect-elgato-keylight` (Ballast-free Effect logic), `@ballast/obs`
+(OBS connection and event subscriptions),
+`@ballast/twitch` (Twitch account, Helix and EventSub), `@ballast/lifx` (LIFX
+socket and bulb resources), `@ballast/elgato-keylight` (Elgato Key Light local
+HTTP resource), `@ballast/sqlite` (local SQLite database resource),
 `@ballast/websocket` (top-level WebSocket server resource), and
 `@ballast/artifact` (browser-side artifact client and Solid helpers). User
 scripts import the packages they need.
 
-Five working examples are included, each in its own folder with its own
-`ballast.config.json` and generated `ballast.config.schema.json`:
+Seven working examples are included, each in its own folder with its own
+`ballast.config.json` and generated `.ballast/ballast.config.schema.json`:
 `examples/obs/index.ts` uses the raw OBS socket and declares a top-level OBS
 event subscription, `examples/sceneify/index.ts` uses Sceneify declarations
 with `Sceneify.layer` over `obs.layer`, `examples/twitch/index.ts`
 declares a Twitch account, calls Helix, subscribes to EventSub topics and serves
-a chat-message artifact, `examples/artifact/index.ts` declares a Solid
+a chat-message artifact, `examples/keylight/index.ts` controls an Elgato Key
+Light over local HTTP, `examples/artifact/index.ts` declares a Solid
 dashboard artifact with a counter store and typed Effect RPC API, and
 `examples/websocket/index.ts` declares a top-level
 `WebSocket.WebSocketServer("echo")` resource from `@ballast/websocket` and runs a
@@ -141,8 +149,9 @@ Every script command takes an explicit script path resolved from the current
 working directory; there is no default entrypoint filename. `install
 [directory]` runs the bundled pnpm in the nearest project `package.json`
 directory (from the current directory walking up, or an explicit directory).
-Add third-party packages to a project with `pnpm add` in that directory; Ballast
-never edits `package.json` dependencies itself. `ballast install` writes and
+`ballast install` adds the base Ballast runtime dependencies automatically.
+Add integrations to a project with `pnpm add` in that directory, for example
+`pnpm add jsr:@ballast/lifx`. Ballast does not manage integration dependencies. `ballast install` writes and
 uses the project's `pnpm-lock.yaml` and `node_modules`, like a normal pnpm
 project, and refreshes the project files: `.ballast/tsconfig.generated.json`
 with the root `tsconfig.json` extending it, plus `.ballast/AGENTS.md` with
@@ -150,14 +159,14 @@ the root `AGENTS.md` referencing it. Existing project-level `AGENTS.md` content
 is preserved (only the reference is appended), and generated files are safe to
 regenerate. In a source checkout without a bundled pnpm it falls back to `pnpm` on
 `PATH`; `BALLAST_PNPM` overrides the binary. Commands that load a script fail
-before running if its nearest `package.json` declares third-party dependencies
-that are not installed, with a hint to run `ballast install` (`@ballast/*`
-packages stay provided by the CLI). Resource declarations carry their
+before running if its nearest `package.json` declares dependencies that are not
+installed, with a hint to run `ballast install`. Ballast does not bundle or
+provide packages at runtime: `effect`, `@ballast/core` and every integration
+are ordinary project dependencies. Resource declarations carry their
 `ResourceDefinition`, so `plan`, `preflight`, `schema` and `run` only collect the
 definitions for resources the script actually declares. `inspect [package] [--json]` discovers installed packages at runtime
-from a `"ballast"` entry point in `package.json` whose module exports
-`ballastPackage` (built-in SDK packages plus project dependencies that opt in),
-and lists them with the resources they provide (kind plus config fields), their
+from project `node_modules`, looking for a `"ballast"` entry point in
+`package.json` whose module exports `ballastPackage`, and lists them with the resources they provide (kind plus config fields), their
 subscriptions/events with required scopes, and their request/action names; a
 package can be selected by full or short name. `plan` prints the manifest
 declarations and a combined config JSON schema without opening a socket. Resource
@@ -173,8 +182,8 @@ native Blood CLI on an interactive terminal, preflight uses OpenTUI's
 split-footer scrollback mode: completed credential/resource lines are committed
 to terminal scrollback progressively, while the currently authorizing credential
 and `Press Enter...` prompt are rendered in the temporary footer. `schema` plans the script, writes the combined
-config schema next to the config file, and sets the config file's `$schema`
-metadata to reference it.
+config schema under `.ballast/` next to the config file, and sets the config
+file's `$schema` metadata to reference it.
 
 When `run` is started in an interactive terminal (stdin and stdout are TTYs and
 `TERM` is not `dumb`), it opens a full-screen TUI instead of plain output. The
@@ -186,15 +195,18 @@ events it has emitted. Selecting an artifact prints its stable URL pinned at the
 top as a clickable link; Enter opens it in the browser, with the artifact's API
 request log scrolling below it. Resource lifecycle entries show
 connecting/connected, auto-reconnect status (reconnecting then reconnected for
-OBS and the Twitch EventSub socket), disconnected when the runtime scope
-closes, and failures with their error. WebSocket panes show connection status
+OBS and the Twitch EventSub socket), startup connection failures that report
+the error and keep retrying while the rest of the script starts, disconnected
+when the runtime scope closes, and failures with their error. WebSocket panes show connection status
 and inbound/outbound message metadata (direction, text/binary, bytes, text
 preview). A WebSocket server resource's pane under `RESOURCES` also shows its
 bound address, active client count, client connect/disconnect lines (with
 remote address and request path when available), and per-client message
 metadata. Runtime provides an observed
-`Socket.WebSocketConstructor` to handlers, subscriptions, resource connects
-and layers provided around the returned program, and an observed `SocketServer.SocketServer` when a
+`Socket.WebSocketConstructor`, `HttpClient.HttpClient` and
+`ChildProcessSpawner.ChildProcessSpawner` to handlers, subscriptions,
+resource connects and layers provided around the returned program, and an
+observed `SocketServer.SocketServer` when a
 server resource is declared at the top level with
 `import * as WebSocket from "@ballast/websocket"` and
 `const echo = yield* WebSocket.WebSocketServer("echo")`; its `host`/`port`
@@ -207,6 +219,14 @@ Up/Down (or Tab) to select a sidebar item, PgUp/PgDn or the mouse wheel over
 the right pane to scroll its content, End to return to following live output,
 and `q` or Ctrl+C to stop the run and close the runtime scope. When output is not a TTY (pipes, CI), `run` keeps the plain
 non-interactive behavior.
+
+By default, a resource that fails to connect during startup does not abort the
+run: Ballast logs the failure, marks the resource as reconnecting, retries the
+connection with the configured delay (one second by default), and lets the
+rest of the script start. Resource-dependent operations wait for their resource
+to connect. Pass `--fail-fast` to `ballast run` to exit immediately on the
+first startup connection failure and mark the resource failed, as previous
+versions always did.
 
 ## Checking scripts
 
@@ -237,17 +257,21 @@ the script or connect to anything:
     only to script files and local helpers, not `node_modules` dependencies.
   - `fetch`, `XMLHttpRequest`, `EventSource`, `navigator`, `http`/`https`
     imports, and all `node:*` imports → Effect's HTTP client
-    (`HttpClient.HttpClient` with `FetchHttpClient.layer` from `effect/http`) or
-    socket APIs as appropriate.
+    (`HttpClient.HttpClient` from `effect/http`, provided by the Ballast runtime)
+    or socket APIs as appropriate. Shell commands use Effect's `ChildProcess`
+    API from `effect/process`, backed by the runtime-provided
+    `ChildProcessSpawner.ChildProcessSpawner`. Importing `FetchHttpClient` or
+    providing a `Socket.layerWebSocketConstructorGlobal` layer is rejected
+    because those platform layers are supplied at runtime.
   - `console`, `globalThis.console`, imported console modules, and Node
     logging/process paths such as `process.stdout.write` → `Effect.log` (or
     `Effect.logInfo`, `Effect.logWarning`, `Effect.logError`).
   - `setTimeout`/`setInterval`/`setImmediate`/clearing functions and timer
     imports → Effect scheduling APIs (`Effect.sleep`, `Effect.timeout`,
     `Schedule`); `process`/`Buffer`/`require`/`module`/`exports`/`__dirname`/
-    `__filename`/`global` and Node modules such as `fs`, `child_process`,
-    `worker_threads` → the corresponding Effect/Ballast service or resource
-    config guidance.
+    `__filename`/`global` and Node modules such as `fs`, `worker_threads`
+    → the corresponding Effect/Ballast service or resource config guidance.
+    `child_process` and `node:child_process` map to `effect/process`.
 - Capability diagnostics report both bare globals and accesses through
   `globalThis`/`self`/`window`/`global` (including literal computed access and
   destructuring), plus imports. Static linting cannot see `eval`,
@@ -285,7 +309,7 @@ object keyed by globally unique resource id (the id passed to
 
 ```json
 {
-  "$schema": "./ballast.config.schema.json",
+  "$schema": "./.ballast/ballast.config.schema.json",
   "main": {
     "url": "ws://localhost:4455",
     "password": "change-me"
@@ -569,6 +593,46 @@ pnpm check examples/artifact/index.ts
 pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
 ```
 
+## Databases
+
+`@ballast/sqlite` declares local SQLite databases in init. Each database is
+persisted as a SQLite file in its resource data directory, survives restarts
+and stays writable while the script runs. Queries use the regular `effect/sql`
+`SqlClient`, so tagged templates, `sql.withTransaction` and typed `SqlError`s
+work as usual.
+
+```ts
+import * as Ballast from "@ballast/core";
+import * as Sqlite from "@ballast/sqlite";
+import { Effect } from "effect";
+
+export default Ballast.script(function* () {
+  const db = yield* Sqlite.Database("main");
+
+  return Effect.gen(function* () {
+    const sql = yield* db.handle;
+    yield* sql`CREATE TABLE IF NOT EXISTS ticks (n INTEGER PRIMARY KEY, at INTEGER NOT NULL)`;
+    yield* sql`INSERT INTO ticks (n, at) VALUES (${1}, ${Date.now()})`;
+    const rows = yield* sql`SELECT n, at FROM ticks`;
+    yield* Effect.log(`ticks: ${rows.length}`);
+  });
+});
+```
+
+- `Sqlite.Database(name)` is an init declaration recorded as a
+  `sqlite.database` resource; names may contain letters, digits, `_` and `-`.
+  The resource is config-optional, so it needs no entry in
+  `ballast.config.json`. `plan` records it without opening any file.
+- `db.handle` resolves the plain `effect/sql` `SqlClient`. It requires
+  `Ballast.Runtime`, so it only works in the returned program, handlers or
+  subscriptions.
+- Schema creation and changes are the script's own business (`CREATE TABLE IF
+  NOT EXISTS` etc.). The package opens connections lazily, one per declared
+  database per run, enables SQLite WAL and busy timeout by default through
+  `@effect/sql-sqlite-node` (Node's built-in `node:sqlite`, no native
+  dependency), and closes them when the run scope closes. It never deletes
+  database files. Install it like any integration: `pnpm add jsr:@ballast/sqlite`.
+
 ## How it works
 
 - **One file, evaluated twice.** The runner imports the same module in plan
@@ -578,7 +642,10 @@ pnpm start examples/artifact/index.ts  # serves the dashboard until stopped
   an Effect Schema for its JSON config, and a scoped `connect` function that
   builds its runtime capability. Core `ScriptHost` records generic
   `{ kind, name }` declarations; core `Runtime` resolves capabilities by stable
-  resource identity. Core has no OBS imports, names or methods.
+  resource identity. Each resource's connect context also exposes a persistent
+  `dataDirectory` under `<script directory>/.ballast/resources/<encoded resource id>`
+  (created lazily when read; `runScript`'s `dataRoot` option overrides the root).
+  Core has no OBS imports, names or methods.
 - **Isolated OBS package.** `packages/obs/` owns the `obs.connection` kind, its
   `OBSConfigSchema`, `OBS.connection`, per-resource runtime keys, and Sceneify
   live-socket wiring. The default OBS connection is a stable reconnecting
@@ -632,17 +699,24 @@ The workspace packages are published to JSR under the `@ballast` scope:
 
 - `@ballast/artifact`
 - `@ballast/core`
+- `@ballast/effect-lifx`
+- `@ballast/effect-twitch`
+- `@ballast/effect-elgato-keylight`
+- `@ballast/lifx`
+- `@ballast/elgato-keylight`
+- `@ballast/sqlite`
 - `@ballast/obs`
 - `@ballast/twitch`
 - `@ballast/websocket`
 - `@ballast/cli`
 
 Each package has a `deno.json` with its JSR name, exports, publish files and
-npm dependencies; the root `deno.json` is the Deno workspace. Pushing a `v*`
-tag or dispatching `.github/workflows/publish-jsr.yml` with a version stamps
-the package versions and runs `deno publish`. Set the `JSR_TOKEN` repository
-secret (or link the repository to the JSR scope for OIDC publishing). To check
-the package graph locally:
+npm dependencies; the root `deno.json` is the Deno workspace. Packages are
+versioned independently in their own `deno.json`. Pushing a `v*` tag or
+dispatching `.github/workflows/publish-jsr.yml` checks each package's version
+and publishes only versions not already on JSR; unchanged packages are skipped.
+Set the `JSR_TOKEN` repository secret (or link the repository to the JSR scope
+for OIDC publishing). To check the package graph locally:
 
 ```sh
 deno publish --dry-run --allow-dirty --allow-slow-types
@@ -662,8 +736,7 @@ Each archive is self-contained: the native Blood runner
 (`bridge/main.mjs`), OpenTUI's native library (`libs/opentui/libopentui.dylib`,
 `opentui.dll` or `libopentui.so`), bundled Node runtime, `main.mjs` (used by
 `check`, `install` and other commands not yet ported to Blood), launchers (`bin/ballast`,
-`bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`, the bundled
-SDK packages (`@ballast/*`, `effect`, `@sceneify/*`, `solid-js`),
+`bin/ballast.cmd`), `install.sh` / `install.cmd` + `install.ps1`,
 Rolldown's native binding, the bundled pnpm binary used by `ballast install`,
 and the bundled `tsgo`/`oxlint` used by `ballast
 check`. Pushing a `v*` tag or dispatching the workflow with a version creates

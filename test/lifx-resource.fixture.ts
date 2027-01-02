@@ -6,7 +6,10 @@ export default Ballast.script(function* () {
   const socket = yield* LIFX.Socket("lights");
   const bedroom = yield* LIFX.Bulb("bedroom", { socket });
   const enderman = yield* LIFX.Bulb("enderman", { socket });
-  void bedroom;
-  void enderman;
-  return Effect.void;
+  return Effect.gen(function* () {
+    const bedroomDriver = yield* bedroom.handle;
+    const endermanDriver = yield* enderman.handle;
+    void bedroomDriver;
+    void endermanDriver;
+  });
 });

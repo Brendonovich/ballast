@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import test from "node:test";
 import { Effect } from "effect";
-import { connectLifxSocket } from "../packages/lifx/src/connection.ts";
-import { makeBulbDriver } from "../packages/lifx/src/driver.ts";
+import { connectLifxSocket } from "../packages/effect-lifx/src/connection.ts";
+import { makeBulbDriver } from "../packages/effect-lifx/src/driver.ts";
 import {
   decodePacket,
   encodeLightStatePayload,
@@ -13,7 +13,7 @@ import {
   packetType,
   type DecodedPacket,
   type PacketHeader,
-} from "../packages/lifx/src/protocol.ts";
+} from "../packages/effect-lifx/src/protocol.ts";
 
 interface MockBulb {
   readonly port: number;
@@ -118,10 +118,11 @@ test("loopback bulb: identity probe, retry after loss, ACK and state query", asy
         const bulb = yield* startMockBulb({ dropFirstColor: true });
         const socket = yield* connectLifxSocket({
           id: "lights",
-          reportStatus: (status, detail) => {
+          bind: { address: "127.0.0.1", port: 0 },
+          onStatus: (status, detail) => {
             reportStatuses.push(detail === undefined ? status : `${status}:${detail}`);
           },
-        }, { bind: { address: "127.0.0.1", port: 0 } });
+        });
         const driver = yield* makeBulbDriver(
           {
             name: "bedroom",
@@ -158,8 +159,9 @@ test("loopback bulb: missing replies surface as unreachable", async () => {
       Effect.gen(function* () {
         const socket = yield* connectLifxSocket({
           id: "lights",
-          reportStatus: () => {},
-        }, { bind: { address: "127.0.0.1", port: 0 } });
+          bind: { address: "127.0.0.1", port: 0 },
+          onStatus: () => {},
+        });
         const driver = yield* makeBulbDriver(
           {
             name: "missing",

@@ -1,3 +1,5 @@
+import { describePackage, type PackageDescriptor, type PackageInfo } from "@ballast/core";
+import { obsResources } from "./resource.ts";
 import type { OBSSocket } from "@sceneify/core";
 
 /** OBS WebSocket event names accepted by `OBS.<Event>.subscribe`. */
@@ -206,3 +208,14 @@ export const obsRequestNames = [
   "OpenVideoMixProjector",
   "OpenSourceProjector",
 ] as const satisfies ReadonlyArray<keyof OBSSocket.RequestTypes>;
+
+export const ballastPackage: PackageDescriptor = {
+  name: "@ballast/obs",
+  description: "OBS WebSocket connection resource plus OBS event and request names.",
+  resources: obsResources,
+  subscriptions: obsEventNames.map((name) => ({ name, type: name, scopes: [] })),
+  requests: obsRequestNames.map((name) => ({ name, type: name, scopes: [] })),
+  exports: ["OBS"],
+};
+
+export const obsPackage: PackageInfo = describePackage(ballastPackage);

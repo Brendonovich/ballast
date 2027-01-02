@@ -52,7 +52,38 @@ export const ballastPackage = {
   assert.ok(custom);
   assert.equal(custom.info.resources[0]?.kind, "example.resource");
   assert.ok(discovered.resources.some((resource) => resource.kind === "example.resource"));
-  assert.ok(discovered.packages.some((pkg) => pkg.name === "@ballast/core"));
+  assert.ok(!discovered.packages.some((pkg) => pkg.name === "@ballast/core"));
+});
+
+
+test("discovers JSR-style packages from their main export", async () => {
+  const project = mkdtempSync(join(tmpdir(), "ballast-packages-jsr-"));
+  const packageDir = join(project, "node_modules", "@example", "jsr-style");
+  mkdirSync(join(packageDir, "src"), { recursive: true });
+  writeFileSync(
+    join(project, "package.json"),
+    JSON.stringify({ dependencies: { "@example/jsr-style": "jsr:^1.0.0" } }),
+  );
+  const effectUrl = pathToFileURL(join(root, "node_modules", "effect", "dist", "index.js")).href;
+  writeFileSync(
+    join(packageDir, "src", "index.js"),
+    `import { Schema } from "${effectUrl}";\nexport const ballastPackage = {\n  name: "@example/jsr-style",\n  description: "JSR-style test package.",\n  resources: [\n    {\n      kind: "example.jsr.resource",\n      config: Schema.Struct({ value: Schema.String }),\n      connect: () => { throw new Error("not connected in this test"); },\n    },\n  ],\n};\n`,
+  );
+  writeFileSync(
+    join(packageDir, "package.json"),
+    JSON.stringify({
+      name: "@example/jsr-style",
+      type: "module",
+      exports: { ".": { default: "./src/index.js" } },
+    }),
+  );
+  const script = join(project, "script.ts");
+  writeFileSync(script, "export default undefined;\n");
+
+  const discovered = await discoverPackages({ scriptPath: script });
+  const custom = discovered.packages.find((pkg) => pkg.name === "@example/jsr-style");
+  assert.ok(custom);
+  assert.equal(custom.info.resources[0]?.kind, "example.jsr.resource");
 });
 
 test("planScript collects resource definitions supplied by declarations", async () => {

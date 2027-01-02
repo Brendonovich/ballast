@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";

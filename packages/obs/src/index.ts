@@ -1,67 +1,25 @@
 import { OBSSocket } from "@sceneify/core";
-import { Effect, Layer, Schema, Stream } from "effect";
-import { connectReconnectingOBS, type ReconnectingOBSConnectionOptions } from "./socket.ts";
-import { obsEventNames, obsRequestNames } from "./catalog.ts";
-import {
-  describePackage,
-  resourceRuntimeKey,
-  type PackageDescriptor,
-  type ResourceDefinition,
-} from "@ballast/core";
-import { Runtime } from "@ballast/core";
+import { Effect, Layer, Stream } from "effect";
+import { obsConnectionKind, obsConnectionResource } from "./resource.ts";
 import {
   makeSubscription,
+  resourceRuntimeKey,
+  Runtime,
   ScriptHost,
   type EventSubscription,
   type SubscriptionOptions,
 } from "@ballast/core";
-
-export const obsConnectionKind = "obs.connection";
-
-export const OBSConfigSchema = Schema.Struct({
-  url: Schema.String,
-  password: Schema.optional(Schema.String),
-});
-
-export type OBSConfig = Schema.Schema.Type<typeof OBSConfigSchema>;
+export { ballastPackage } from "./catalog.ts";
 
 export interface OBSConnection {
   readonly id: string;
-  /** Runtime-only effect that obtains this connection's live Sceneify OBS socket. */
+  /** Runtime-only effect that resolves the plain Sceneify OBS socket. */
+  readonly handle: Effect.Effect<OBSSocket.OBSSocket, never, Runtime>;
+  /** Alias of `handle`. Runtime-only effect that obtains this connection's live Sceneify OBS socket. */
   readonly client: Effect.Effect<OBSSocket.OBSSocket, never, Runtime>;
   /** Runtime-only layer that provides this connection's Sceneify OBS socket. */
   readonly layer: Layer.Layer<OBSSocket.OBSSocket, never, Runtime>;
 }
-
-export const makeOBSConnectionResource = (
-  options?: ReconnectingOBSConnectionOptions,
-): ResourceDefinition<OBSConfig, OBSSocket.OBSSocket> => ({
-  kind: obsConnectionKind,
-  config: OBSConfigSchema,
-  connect: (config, context) =>
-    connectReconnectingOBS(
-      config.password === undefined
-        ? { url: config.url }
-        : { url: config.url, password: config.password },
-      context,
-      options,
-    ),
-});
-
-export const obsConnectionResource = makeOBSConnectionResource();
-
-export const obsResources = [obsConnectionResource] as const;
-
-export const ballastPackage: PackageDescriptor = {
-  name: "@ballast/obs",
-  description: "OBS WebSocket connection resource plus OBS event and request names.",
-  resources: obsResources,
-  subscriptions: obsEventNames.map((name) => ({ name, type: name, scopes: [] })),
-  requests: obsRequestNames.map((name) => ({ name, scopes: [] })),
-  exports: ["OBS"],
-};
-
-export const obsPackage = describePackage(ballastPackage);
 
 export interface OBSEvent<Type extends keyof OBSSocket.OBSEventTypes> {
   readonly type: Type;
@@ -102,6 +60,7 @@ const base = {
       const client = Runtime.pipe(Effect.flatMap((runtime) => runtime.get(key)));
       return {
         id,
+        handle: client,
         client,
         layer: Layer.effect(OBSSocket.OBSSocket, client),
       };

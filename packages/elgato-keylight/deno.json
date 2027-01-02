@@ -1,0 +1,17 @@
+{
+  "name": "@ballast/elgato-keylight",
+  "version": "0.9.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "effect": "npm:effect@4.1.7"
+  },
+  "publish": {
+    "include": [
+      "src",
+      "deno.json"
+    ]
+  }
+}

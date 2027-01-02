@@ -86,6 +86,40 @@ jobs:
         run: node scripts/build-cli.mjs --version "${{ needs.plan.outputs.version }}" --target "${{ matrix.target }}" --out dist
         env:
           BALLAST_VERSION: ${{ needs.plan.outputs.version }}
+      - name: Smoke test Windows installer
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:RUNNER_TEMP "ballast-smoke"
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          $extract = Join-Path $work "extract"
+          $prefix = Join-Path $work "prefix"
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          $zip = Get-ChildItem -Path "dist" -Filter "*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "no Windows CLI zip found in dist" }
+          Expand-Archive -Path $zip.FullName -DestinationPath $extract
+          $bundle = Get-ChildItem -Path $extract -Directory | Select-Object -First 1
+          if (-not $bundle) { throw "archive did not contain a bundle directory" }
+          $env:BALLAST_PREFIX = $prefix
+          & (Join-Path $bundle.FullName "install.cmd")
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd failed with exit code $LASTEXITCODE" }
+          $current = Join-Path $prefix "current"
+          if (-not (Test-Path -LiteralPath $current)) { throw "missing current version pointer: $current" }
+          if ([IO.File]::ReadAllText($current).Trim() -ne "${{ needs.plan.outputs.version }}") { throw "current pointer has unexpected content" }
+          $ballast = Join-Path $prefix "bin\ballast.cmd"
+          if (-not (Test-Path -LiteralPath $ballast)) { throw "missing installed launcher: $ballast" }
+          $shim = [IO.File]::ReadAllText($ballast)
+          if ($shim -notmatch "current") { throw "installed shim does not follow the current version pointer" }
+          foreach ($match in [regex]::Matches($shim, '"([^"]*)"')) {
+            if ($match.Groups[1].Value -match "[\r\n]") {
+              throw "installed shim has a newline inside quoted text: $($match.Value)"
+            }
+          }
+          $versionOutput = (& $ballast --version 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "installed ballast --version failed with exit code ${LASTEXITCODE}: $versionOutput" }
+          $expectedVersion = "${{ needs.plan.outputs.version }}"
+          if (-not $versionOutput.Contains($expectedVersion)) { throw "unexpected --version output (expected $expectedVersion): $versionOutput" }
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.target }}

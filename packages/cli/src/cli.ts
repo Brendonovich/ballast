@@ -31,8 +31,9 @@ import {
 } from "@ballast/core";
 import { makeCredentialOAuthHost } from "./oauth/index.ts";
 import { checkProjectDependencies } from "./dependencies.ts";
+import { cliVersion } from "./version.ts";
 import { discoverPackages } from "./packages.ts";
-import { ensureProjectSetup } from "./project-setup.ts";
+import { baseProjectPackagesToAdd, ensureProjectSetup } from "./project-setup.ts";
 import { runTui } from "./tui.ts";
 import {
   bundleArtifacts,
@@ -292,8 +293,10 @@ const schemaCommand = Command.make(
         const manifest = yield* planScript(script, [], { credentials });
         const schemaPath = path.join(
           path.dirname(configPath),
+          ".ballast",
           path.basename(configPath, path.extname(configPath)) + ".schema.json",
         );
+        yield* fs.makeDirectory(path.dirname(schemaPath), { recursive: true });
         yield* fs.writeFileString(
           schemaPath,
           JSON.stringify(manifest.configSchema, null, 2) + "\n",
@@ -311,8 +314,13 @@ const schemaCommand = Command.make(
           }
           current = parsed as Record<string, unknown>;
         }
-        const relative = path.relative(path.dirname(configPath), schemaPath);
-        const schemaRef = relative.startsWith(".") ? relative : "./" + relative;
+        const relative = path
+          .relative(path.dirname(configPath), schemaPath)
+          .replaceAll("\\", "/");
+        const schemaRef =
+          relative === "." || relative.startsWith("./") || relative.startsWith("../")
+            ? relative
+            : "./" + relative;
         const next = Object.fromEntries([
           ["$schema", schemaRef],
           ...Object.entries(current).filter(([key]) => key !== "$schema"),
@@ -333,8 +341,14 @@ const runCommand = Command.make(
       Argument.withDescription("Path to the config file"),
       Argument.optional,
     ),
+    failFast: Flag.Boolean("fail-fast").pipe(
+      Flag.withDescription(
+        "Exit immediately if a resource fails to connect during startup instead of retrying in the background",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  Effect.fn(function* ({ script, config }) {
+  Effect.fn(function* ({ script, config, failFast }) {
     const interactive = interactiveTerminal();
     yield* reportFailure(
       Effect.gen(function* () {
@@ -392,6 +406,7 @@ const runCommand = Command.make(
             yield* runTui(script, resources, parsed, {
               credentials,
               oauthHost: makeCredentialOAuthHost(),
+              failFast,
               ...artifactOptions,
               ...(tuiGateway === undefined
                 ? {}
@@ -409,6 +424,7 @@ const runCommand = Command.make(
               credentials,
               oauthHost: makeCredentialOAuthHost({ chooseExistingAuthorization }),
               confirmCredentialAuthorization,
+              failFast,
               ...artifactOptions,
             });
             if (gateway === undefined) {
@@ -610,7 +626,7 @@ const findProjectDirectory = (
 const resolvePnpm = (
   path: Path.Path,
 ): Effect.Effect<
-  { readonly command: string; readonly args: readonly string[] },
+  { readonly command: string; readonly prefix: readonly string[] },
   Error,
   FileSystem.FileSystem
 > =>
@@ -622,18 +638,18 @@ const resolvePnpm = (
       if (!(yield* fs.exists(override))) {
         return yield* Effect.fail(new Error(`BALLAST_PNPM points to a missing file: ${override}`));
       }
-      return { command: override, args: ["install"] };
+      return { command: override, prefix: [] };
     }
     const toolsDir = process.env.BALLAST_TOOLS_DIR;
     if (toolsDir !== undefined && toolsDir.length > 0) {
       const bundled = path.join(toolsDir, "pnpm", windows ? "pnpm.exe" : "pnpm");
       if (yield* fs.exists(bundled)) {
-        return { command: bundled, args: ["install"] };
+        return { command: bundled, prefix: [] };
       }
     }
     return windows
-      ? { command: "cmd.exe", args: ["/c", "pnpm", "install"] }
-      : { command: "pnpm", args: ["install"] };
+      ? { command: "cmd.exe", prefix: ["/c", "pnpm"] }
+      : { command: "pnpm", prefix: [] };
   });
 
 const installCommand = Command.make(
@@ -652,9 +668,14 @@ const installCommand = Command.make(
         const path = yield* Path.Path;
         const projectRoot = yield* findProjectDirectory(Option.getOrUndefined(directory));
         const pnpm = yield* resolvePnpm(path);
+        const basePackages = yield* Effect.try({
+          try: () => baseProjectPackagesToAdd(projectRoot, cliVersion),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        });
+        const pnpmArgs = basePackages.length > 0 ? ["add", ...basePackages] : ["install"];
         const exitCode = yield* Effect.scoped(
           Effect.gen(function* () {
-            const handle = yield* ChildProcess.make(pnpm.command, pnpm.args, {
+            const handle = yield* ChildProcess.make(pnpm.command, [...pnpm.prefix, ...pnpmArgs], {
               cwd: projectRoot,
               stdin: "inherit",
               stdout: "inherit",
@@ -689,7 +710,7 @@ const cli = Command.make("ballast").pipe(
 );
 
 cli.pipe(
-  Command.run({ version: "0.3.0" }),
+  Command.run({ version: cliVersion }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 );

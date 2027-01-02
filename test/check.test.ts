@@ -43,7 +43,9 @@ test("check reports actionable Effect guidance for platform capabilities", () =>
   assert.match(output, /WebSocketStream.*effect\/socket.*SocketServer/);
   assert.match(output, /ws package\./);
   assert.match(output, /@effect\/platform-node.*SocketServer/);
-  assert.match(output, /fetch.*FetchHttpClient\.layer.*effect\/http/);
+  assert.match(output, /fetch.*HttpClient.*effect\/http/);
+  assert.match(output, /FetchHttpClient.*Ballast runtime provides HttpClient/);
+  assert.match(output, /layerWebSocketConstructorGlobal.*Ballast runtime provides Socket\.WebSocketConstructor/);
   assert.match(output, /globalThis\.fetch.*effect\/http/);
   assert.match(output, /setTimeout.*Effect\.sleep/);
   assert.match(output, /node:fs.*effect\/http.*Effect\.log/);

@@ -1,5 +1,5 @@
 {
-  "$schema": "./ballast.config.schema.json",
+  "$schema": "./.ballast/ballast.config.schema.json",
   "bedroom": {
     "host": "192.168.0.59"
   },

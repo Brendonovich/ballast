@@ -203,18 +203,18 @@ await check("schema writes the draft-07 config schema and sets $schema", async (
   const { dir, path } = tempConfig({ $schema: "./old.json", main: { url: "ws://localhost:4455" } });
   const result = await spawnCapture(["schema", "examples/obs/index.ts", path]);
   assert.equal(result.code, 0, result.stderr);
-  const schemaPath = join(dir, "ballast.config.schema.json");
+  const schemaPath = join(dir, ".ballast", "ballast.config.schema.json");
   assert.ok(existsSync(schemaPath));
   assert.match(result.stdout, new RegExp(`schema: ${schemaPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   const printedSchema = JSON.parse(readFileSync(schemaPath, "utf8"));
   const manifest = JSON.parse((await spawnCapture(["plan", "examples/obs/index.ts"])).stdout);
   assert.deepEqual(printedSchema, manifest.configSchema);
   const configText = readFileSync(path, "utf8");
-  assert.ok(configText.includes('"$schema": "./ballast.config.schema.json"'));
+  assert.ok(configText.includes('"$schema": "./.ballast/ballast.config.schema.json"'));
   assert.ok(configText.indexOf('"$schema"') < configText.indexOf('"main"'));
   const config = JSON.parse(configText);
   assert.deepEqual(config, {
-    $schema: "./ballast.config.schema.json",
+    $schema: "./.ballast/ballast.config.schema.json",
     main: { url: "ws://localhost:4455" },
   });
 });
