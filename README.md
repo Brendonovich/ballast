@@ -394,9 +394,11 @@ For user-scoped Helix calls and EventSub WebSocket subscriptions you can
 supply a pre-obtained user token with `accessToken`, or reference a shared OAuth
 credential's fields. OAuth credentials live in the reserved top-level
 `credentials` section of the config file, keyed by user-defined credential ids.
-Each entry's required `oauth` is the site domain or domain/subpath (URLs such
-as `https://twitch.tv/bot` are normalized to the same form), which selects the
-credential provider:
+Each entry's required `oauth` is the provider id: the site domain or
+domain/subpath (URLs such as `https://twitch.tv/bot` are normalized to the
+same form). It selects the credential provider by domain, and the full
+`domain/subpath` is forwarded to the OAuth relay as the provider id (for
+example `twitch.tv` or `twitch.tv/bot`):
 
 ```json
 {
@@ -464,7 +466,9 @@ resources receive; the Twitch package itself never talks to OAuth or credentials
 after validation and never connects resources.
 
 The relay lives in `services/oauth`, an `artery` Cloudflare Worker written in
-Blood. Its `GET /oauth/<provider>/authorize` endpoint only accepts loopback
+Blood. Provider ids are the normalized `oauth` domain/subpath (for Twitch,
+`twitch.tv`, with URL-encoded subpaths such as `twitch.tv%2Fbot`). Its
+`GET /oauth/<provider>/authorize` endpoint only accepts loopback
 `http://localhost:port`, `http://127.0.0.1:port` or `http://[::1]:port`
 redirect URIs, signs its state with HMAC-SHA256, exchanges the provider
 authorization code server-side with `artery.Fetch`, and auto-POSTs the tokens

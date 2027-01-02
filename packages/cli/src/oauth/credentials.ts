@@ -171,7 +171,7 @@ export const makeTwitchCredential = (
             const refreshed = yield* refreshRelayToken({
               http: httpClient,
               serviceUrl,
-              provider: "twitch",
+              provider: context.oauth,
               refreshToken: current.refreshToken,
             });
             const updated: TwitchCredentialFields = {
@@ -248,7 +248,7 @@ export const makeTwitchCredential = (
             const refreshed = yield* refreshRelayToken({
               http: httpClient,
               serviceUrl,
-              provider: "twitch",
+              provider: context.oauth,
               refreshToken: stored.refreshToken,
             }).pipe(
               Effect.map((token) => ({ ok: true as const, token })),
@@ -318,7 +318,7 @@ export const makeTwitchCredential = (
 
       const issued = yield* Effect.scoped(
         authorizeViaRelay({
-          provider: "twitch",
+          provider: context.oauth,
           serviceUrl,
           scopes,
           ...(options.openUrl === undefined ? {} : { openUrl: options.openUrl }),

@@ -22,7 +22,7 @@ test "hmac_sha256 matches the RFC 4231 test vector" {
 
 test "signed state round-trips and rejects tampering and the wrong secret" {
     let state = oauth.RelayState {
-        provider: "twitch".clone(),
+        provider: "twitch.tv".clone(),
         redirect_uri: "http://127.0.0.1:4321/callback".clone(),
         state: "local-state".clone(),
         scope: "user:write:chat user:read:chat".clone(),
@@ -31,7 +31,7 @@ test "signed state round-trips and rejects tampering and the wrong secret" {
     assert signed.contains(".")
     match oauth.verify_state("state-secret", signed) {
         Option.Some { value } => {
-            assert value.provider == "twitch"
+            assert value.provider == "twitch.tv"
             assert value.redirect_uri == "http://127.0.0.1:4321/callback"
             assert value.state == "local-state"
             assert value.scope == "user:write:chat user:read:chat"
@@ -91,27 +91,38 @@ test "health and authorize routes redirect to the provider and reject non-loopba
     provide { artery.Testing, oauth.App.Live } {
         configure_relay()
         let health = oauth.App.handle(artery.Request.of("GET", "/health"))
-        assert health.status == 200 && health.text_body() == "{\"ok\":true,\"providers\":[\"twitch\"]}"
+        assert health.status == 200 && health.text_body() == "{\"ok\":true,\"providers\":[\"twitch.tv\"]}"
 
         let authorize = oauth.App.handle(
             artery.Request.of(
                 "GET",
-                "/oauth/twitch/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&state=local-state&scope=user%3Awrite%3Achat+user%3Aread%3Achat",
+                "/oauth/twitch.tv/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&state=local-state&scope=user%3Awrite%3Achat+user%3Aread%3Achat",
             ),
         )
         assert authorize.status == 302
         let location: str = authorize.headers.get("location") ?? ""
         assert location.starts_with("https://id.twitch.tv/oauth2/authorize?")
         assert location.contains("client_id=client-1")
-        assert location.contains("redirect_uri=https%3A%2F%2Frelay.test%2Foauth%2Ftwitch%2Fcallback")
+        assert location.contains("redirect_uri=https%3A%2F%2Frelay.test%2Foauth%2Ftwitch.tv%2Fcallback")
         assert location.contains("response_type=code")
         assert location.contains("scope=user%3Awrite%3Achat%20user%3Aread%3Achat")
         assert location.contains("state=")
 
+        let subpath = oauth.App.handle(
+            artery.Request.of(
+                "GET",
+                "/oauth/twitch.tv%2Fbot/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&state=local-state&scope=user%3Aread%3Achat",
+            ),
+        )
+        assert subpath.status == 302
+        let subpath_location: str = subpath.headers.get("location") ?? ""
+        assert subpath_location.starts_with("https://id.twitch.tv/oauth2/authorize?")
+        assert subpath_location.contains("redirect_uri=https%3A%2F%2Frelay.test%2Foauth%2Ftwitch.tv%252Fbot%2Fcallback")
+
         let bad = oauth.App.handle(
             artery.Request.of(
                 "GET",
-                "/oauth/twitch/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fcallback&state=local-state",
+                "/oauth/twitch.tv/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fcallback&state=local-state",
             ),
         )
         assert bad.status == 400
@@ -130,14 +141,14 @@ test "callback exchanges the code, forwards tokens by form POST and handles prov
             ),
         )
         let state = oauth.RelayState {
-            provider: "twitch".clone(),
+            provider: "twitch.tv".clone(),
             redirect_uri: "http://127.0.0.1:4321/callback".clone(),
             state: "local-state".clone(),
             scope: "user:read:chat user:write:chat".clone(),
         }
         let signed: str = oauth.sign_state("test-state-secret", state)
         let callback = oauth.App.handle(
-            artery.Request.of("GET", "/oauth/twitch/callback?code=code-1&state=${artery.url_encode(signed)}"),
+            artery.Request.of("GET", "/oauth/twitch.tv/callback?code=code-1&state=${artery.url_encode(signed)}"),
         )
         assert callback.status == 200
         assert callback.headers.get("cache-control") == .Some("no-store")
@@ -156,19 +167,19 @@ test "callback exchanges the code, forwards tokens by form POST and handles prov
         assert form.contains("client_secret=secret-1")
         assert form.contains("code=code-1")
         assert form.contains("grant_type=authorization_code")
-        assert form.contains("redirect_uri=https%3A%2F%2Frelay.test%2Foauth%2Ftwitch%2Fcallback")
+        assert form.contains("redirect_uri=https%3A%2F%2Frelay.test%2Foauth%2Ftwitch.tv%2Fcallback")
 
         let tampered_state: str = signed[0u64..signed.len - 1u64].clone()
         tampered_state.push(if signed.byte(signed.len - 1u64) == 'A' { "B" } else { "A" })
         let tampered = oauth.App.handle(
-            artery.Request.of("GET", "/oauth/twitch/callback?code=code-1&state=${artery.url_encode(tampered_state)}"),
+            artery.Request.of("GET", "/oauth/twitch.tv/callback?code=code-1&state=${artery.url_encode(tampered_state)}"),
         )
         assert tampered.status == 400
 
         let denied = oauth.App.handle(
             artery.Request.of(
                 "GET",
-                "/oauth/twitch/callback?state=${artery.url_encode(signed)}&error=access_denied&error_description=The+user+denied",
+                "/oauth/twitch.tv/callback?state=${artery.url_encode(signed)}&error=access_denied&error_description=The+user+denied",
             ),
         )
         assert denied.status == 200
@@ -185,14 +196,14 @@ test "callback forwards token exchange failures as local form errors" {
             artery.Response.json(400, "{\"message\":\"Invalid authorization code\"}"),
         )
         let state = oauth.RelayState {
-            provider: "twitch".clone(),
+            provider: "twitch.tv".clone(),
             redirect_uri: "http://127.0.0.1:4321/callback".clone(),
             state: "local-state".clone(),
             scope: "user:write:chat".clone(),
         }
         let signed: str = oauth.sign_state("test-state-secret", state)
         let failed = oauth.App.handle(
-            artery.Request.of("GET", "/oauth/twitch/callback?code=bad-code&state=${artery.url_encode(signed)}"),
+            artery.Request.of("GET", "/oauth/twitch.tv/callback?code=bad-code&state=${artery.url_encode(signed)}"),
         )
         assert failed.status == 200
         assert failed.text_body().contains("name=\"error\" value=\"token_exchange_failed\"")
@@ -210,7 +221,7 @@ test "refresh exchanges a refresh token without storing tokens" {
                 "{\"access_token\":\"access-2\",\"refresh_token\":\"refresh-2\",\"expires_in\":7200,\"scope\":[\"user:write:chat\"],\"token_type\":\"bearer\"}",
             ),
         )
-        let request = artery.Request.of("POST", "/oauth/twitch/refresh")
+        let request = artery.Request.of("POST", "/oauth/twitch.tv/refresh")
         request.headers.set("content-type", "application/json")
         request.body = std.bytes.of_str("{\"refresh_token\":\"refresh-1\"}")
         let res = oauth.App.handle(request)
@@ -228,7 +239,7 @@ test "refresh exchanges a refresh token without storing tokens" {
         assert form.contains("refresh_token=refresh-1")
         assert form.contains("client_secret=secret-1")
 
-        let missing = oauth.App.handle(artery.Request.of("POST", "/oauth/twitch/refresh"))
+        let missing = oauth.App.handle(artery.Request.of("POST", "/oauth/twitch.tv/refresh"))
         assert missing.status == 400
     }
 }

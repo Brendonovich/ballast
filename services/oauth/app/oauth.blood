@@ -403,8 +403,14 @@ fn load_config() -> Config needs { artery.Vars } {
     }
 }
 
-fn twitch_provider(config: Config, name: str) -> Option<Provider> {
-    if name != "twitch" { return Option.None }
+fn is_twitch_provider(name: str) -> bool {
+    if name == "twitch.tv" { return true }
+    if name.starts_with("twitch.tv/") && name.len > 10u64 { return true }
+    false
+}
+
+fn provider_for(config: Config, name: str) -> Option<Provider> {
+    if !is_twitch_provider(name) { return Option.None }
     match config.twitch {
         Option.Some { value } => Option.Some { value: value.clone() },
         Option.None => Option.None,
@@ -413,7 +419,7 @@ fn twitch_provider(config: Config, name: str) -> Option<Provider> {
 
 fn health_answer(config: Config) -> artery.Response {
     let providers: str = match config.twitch {
-        Option.Some { .. } => "[\"twitch\"]",
+        Option.Some { .. } => "[\"twitch.tv\"]",
         Option.None => "[]",
     }
     let res: artery.Response = artery.Response.json(200, "{\"ok\":true,\"providers\":${providers}}")
@@ -422,7 +428,7 @@ fn health_answer(config: Config) -> artery.Response {
 }
 
 fn authorize_answer(config: Config, provider_name: str, req: artery.Request) -> artery.Response {
-    let provider: Provider = match twitch_provider(config, provider_name) {
+    let provider: Provider = match provider_for(config, provider_name) {
         Option.Some { value } => value,
         Option.None => return simple_html_response(404, "Unknown provider", "This OAuth provider is not configured."),
     }
@@ -473,7 +479,7 @@ fn authorize_answer(config: Config, provider_name: str, req: artery.Request) -> 
 }
 
 fn callback_answer(config: Config, provider_name: str, req: artery.Request) -> artery.Response needs { artery.Fetch } {
-    let provider: Provider = match twitch_provider(config, provider_name) {
+    let provider: Provider = match provider_for(config, provider_name) {
         Option.Some { value } => value,
         Option.None => return simple_html_response(404, "Unknown provider", "This OAuth provider is not configured."),
     }
@@ -601,7 +607,7 @@ fn callback_answer(config: Config, provider_name: str, req: artery.Request) -> a
 }
 
 fn refresh_answer(config: Config, provider_name: str, req: artery.Request) -> artery.Response needs { artery.Fetch } {
-    let provider: Provider = match twitch_provider(config, provider_name) {
+    let provider: Provider = match provider_for(config, provider_name) {
         Option.Some { value } => value,
         Option.None => return error_json(404, "unknown_provider", "Unknown provider"),
     }

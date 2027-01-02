@@ -81,13 +81,16 @@ const escapeHtml = (value: string): string =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 
+const relayProviderPath = (provider: string): string => "/oauth/" + encodeURIComponent(provider);
+
 /** Test double for the Blood OAuth service; the service itself has its own tests. */
-const startMockRelay = (): Promise<{
+const startMockRelay = (provider = "twitch.tv"): Promise<{
   url: string;
   server: Server;
   requests: Array<RecordedRequest>;
 }> => {
   const requests: Array<RecordedRequest> = [];
+  const base = relayProviderPath(provider);
   let redirectUri = "";
   let localState = "";
   const server = createServer((incoming, response) => {
@@ -99,7 +102,7 @@ const startMockRelay = (): Promise<{
         headers: incoming.headers,
         body,
       });
-      if (incoming.method === "GET" && url.pathname === "/oauth/twitch/authorize") {
+      if (incoming.method === "GET" && url.pathname === base + "/authorize") {
         redirectUri = url.searchParams.get("redirect_uri") ?? "";
         localState = url.searchParams.get("state") ?? "";
         response.statusCode = 302;
@@ -111,7 +114,7 @@ const startMockRelay = (): Promise<{
         response.end();
         return;
       }
-      if (incoming.method === "GET" && url.pathname === "/oauth/twitch/callback") {
+      if (incoming.method === "GET" && url.pathname === base + "/callback") {
         const state = url.searchParams.get("state");
         if (state !== "mock-provider-state") {
           response.statusCode = 400;
@@ -145,7 +148,7 @@ const startMockRelay = (): Promise<{
         );
         return;
       }
-      if (incoming.method === "POST" && url.pathname === "/oauth/twitch/refresh") {
+      if (incoming.method === "POST" && url.pathname === base + "/refresh") {
         const parsed = JSON.parse(body) as { refresh_token?: string };
         if (parsed.refresh_token !== "refresh-token-1") {
           response.statusCode = 400;
@@ -181,7 +184,9 @@ const captureLogger = () => {
 };
 
 /** Simulate a browser following authorize -> provider callback -> localhost form POST. */
-const simulateBrowser = (origin: string, openedUrls: Array<string>) => (url: string) =>
+const simulateBrowser =
+  (origin: string, openedUrls: Array<string>, provider = "twitch.tv") =>
+  (url: string) =>
   Effect.tryPromise({
     try: async () => {
       openedUrls.push(url);
@@ -194,7 +199,8 @@ const simulateBrowser = (origin: string, openedUrls: Array<string>) => (url: str
       if (providerState === null) throw new Error("Missing provider state");
       const callbackUrl =
         origin +
-        "/oauth/twitch/callback?" +
+        relayProviderPath(provider) +
+        "/callback?" +
         new URLSearchParams({ code: "code-1", state: providerState }).toString();
       const callback = await fetch(callbackUrl);
       const html = await callback.text();
@@ -281,13 +287,15 @@ test("twitch oauth auth runs the relay flow, keeps tokens in memory and refreshe
               validateUrl: helixServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              helixUrl: helixServer.url,
+              validateUrl: helixServer.url + "/validate",
             },
-            helixUrl: helixServer.url,
-            validateUrl: helixServer.url + "/validate",
           },
         },
         {
@@ -303,20 +311,20 @@ test("twitch oauth auth runs the relay flow, keeps tokens in memory and refreshe
 
     assert.ok(logs.some((log) => log.includes("sent:msg-1:twitchdev")), logs.join("\n"));
     const opened = new URL(openedUrls[0] ?? "");
-    assert.equal(opened.origin + opened.pathname, relayServer.url + "/oauth/twitch/authorize");
+    assert.equal(opened.origin + opened.pathname, relayServer.url + "/oauth/twitch.tv/authorize");
     assert.equal(opened.searchParams.get("scope"), "user:write:chat");
     assert.equal(opened.searchParams.get("force_verify"), "true");
     assert.ok((opened.searchParams.get("state") ?? "").length > 0);
     assert.match(opened.searchParams.get("redirect_uri") ?? "", /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
 
-    const authorize = relayServer.requests.find((request) => request.url.startsWith("/oauth/twitch/authorize"));
+    const authorize = relayServer.requests.find((request) => request.url.startsWith("/oauth/twitch.tv/authorize"));
     assert.ok(authorize);
     assert.equal(new URL(authorize.url, "http://x").searchParams.get("scope"), "user:write:chat");
-    const callback = relayServer.requests.find((request) => request.url.startsWith("/oauth/twitch/callback"));
+    const callback = relayServer.requests.find((request) => request.url.startsWith("/oauth/twitch.tv/callback"));
     assert.ok(callback);
     assert.equal(new URL(callback.url, "http://x").searchParams.get("code"), "code-1");
     assert.equal(new URL(callback.url, "http://x").searchParams.get("state"), "mock-provider-state");
-    const refresh = relayServer.requests.find((request) => request.url === "/oauth/twitch/refresh");
+    const refresh = relayServer.requests.find((request) => request.url === "/oauth/twitch.tv/refresh");
     assert.ok(refresh);
     assert.deepEqual(JSON.parse(refresh.body), { refresh_token: "refresh-token-1" });
 
@@ -370,12 +378,14 @@ test("twitch credential-backed accessToken preflights through oauth without conn
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {
@@ -391,12 +401,80 @@ test("twitch credential-backed accessToken preflights through oauth without conn
     assert.deepEqual(report.credentials, [{ id: "twitch", oauth: "twitch.tv", ok: true }]);
     assert.deepEqual(report.resources, [{ id: "broadcaster", kind: "twitch.account", ok: true }]);
     assert.equal(openedUrls.length, 1);
-    assert.ok(relayServer.requests.some((request) => request.url === "/oauth/twitch/refresh"));
+    assert.ok(relayServer.requests.some((request) => request.url === "/oauth/twitch.tv/refresh"));
     assert.ok(validateServer.requests.some((request) => request.url === "/validate"));
     assert.equal(
       validateServer.requests.some((request) => request.url.startsWith("/users")),
       false,
     );
+  } finally {
+    await closeServer(validateServer.server);
+    await closeServer(relayServer.server);
+  }
+});
+
+test("twitch credential subpath is sent to the relay as part of the provider id", async () => {
+  const relayServer = await startMockRelay("twitch.tv/bot");
+  const validateServer = await startHttpServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    if (request.method === "GET" && request.url === "/validate") {
+      response.end(
+        JSON.stringify({
+          client_id: "cloud-client",
+          login: "streamer",
+          user_id: "53168490",
+          scopes: ["user:write:chat"],
+          expires_in: 3600,
+        }),
+      );
+      return;
+    }
+    response.statusCode = 404;
+    response.end(JSON.stringify({ error: "Not Found", status: 404, message: "missing" }));
+  });
+  const openedUrls: Array<string> = [];
+  try {
+    const report = await Effect.runPromise(
+      preflightScript(
+        helixFixture,
+        [twitchAccountResource],
+        {
+          credentials: {
+            bot: {
+              oauth: "twitch.tv/bot",
+              serviceUrl: relayServer.url,
+              validateUrl: validateServer.url + "/validate",
+            },
+          },
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:bot.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
+            },
+          },
+        },
+        {
+          credentials: [
+            makeTwitchCredential({
+              openUrl: simulateBrowser(relayServer.url, openedUrls, "twitch.tv/bot"),
+              storePath: tempStorePath(),
+            }),
+          ],
+        },
+      ).pipe(Effect.provide(NodePath.layer)),
+    );
+    assert.deepEqual(report.credentials, [
+      { id: "bot", oauth: "twitch.tv/bot", ok: true },
+    ]);
+    const opened = new URL(openedUrls[0] ?? "");
+    assert.equal(
+      opened.origin + opened.pathname,
+      relayServer.url + "/oauth/twitch.tv%2Fbot/authorize",
+    );
+    assert.ok(relayServer.requests.some((request) => request.url === "/oauth/twitch.tv%2Fbot/refresh"));
   } finally {
     await closeServer(validateServer.server);
     await closeServer(relayServer.server);
@@ -409,10 +487,12 @@ test("twitch preflight rejects an undeclared credential before authorizing", asy
       helixFixture,
       [twitchAccountResource],
       {
-        broadcaster: {
-          auth: {
-            type: "accessToken",
-            accessToken: "{credential:twitch.accessToken}",
+        resources: {
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:twitch.accessToken}",
+            },
           },
         },
       },
@@ -450,16 +530,18 @@ test("twitch oauth offers stored authorization with captured account info and ca
         validateUrl: validateServer.url + "/validate",
       },
     },
-    broadcaster: {
-      auth: {
-        type: "accessToken",
-        accessToken: "{credential:twitch.accessToken}",
+    resources: {
+      broadcaster: {
+        auth: {
+          type: "accessToken",
+          accessToken: "{credential:twitch.accessToken}",
+        },
+        validateUrl: validateServer.url + "/validate",
       },
-      validateUrl: validateServer.url + "/validate",
     },
   };
   const authorizeCount = () =>
-    relayServer.requests.filter((request) => request.url.startsWith("/oauth/twitch/authorize")).length;
+    relayServer.requests.filter((request) => request.url.startsWith("/oauth/twitch.tv/authorize")).length;
   try {
     const firstOpened: Array<string> = [];
     const first = await Effect.runPromise(
@@ -583,12 +665,14 @@ test("stored twitch authorization missing required scopes requires re-authorizat
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {
@@ -611,7 +695,7 @@ test("stored twitch authorization missing required scopes requires re-authorizat
     assert.equal(openedUrls.length, 1);
     assert.match(
       openedUrls[0] ?? "",
-      /\/oauth\/twitch\/authorize\?.*scope=user%3Awrite%3Achat/,
+      /\/oauth\/twitch\.tv\/authorize\?.*scope=user%3Awrite%3Achat/,
     );
   } finally {
     await closeServer(validateServer.server);
@@ -652,12 +736,14 @@ test("fresh twitch authorization missing required scopes fails the credential", 
               validateUrl: validateServer.url + "/validate",
             },
           },
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
+          resources: {
+            broadcaster: {
+              auth: {
+                type: "accessToken",
+                accessToken: "{credential:twitch.accessToken}",
+              },
+              validateUrl: validateServer.url + "/validate",
             },
-            validateUrl: validateServer.url + "/validate",
           },
         },
         {

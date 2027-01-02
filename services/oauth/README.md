@@ -6,10 +6,12 @@ authenticate with OAuth services such as Twitch without shipping the provider's
 client secret to every machine.
 
 The Worker holds provider client ids/secrets (from Worker secrets read through
-`artery.Vars`) and a single registered HTTPS callback URL per provider. The
-local process starts a loopback HTTP server, opens the browser at the relay's
-`/oauth/<provider>/authorize` endpoint, and receives the result back at its
-localhost callback. The relay exchanges the authorization code server-side
+`artery.Vars`) and a single registered HTTPS callback URL per provider. A
+provider id is the normalized OAuth domain/subpath (for example `twitch.tv`
+or `twitch.tv/bot`; the latter is URL-encoded as `twitch.tv%2Fbot` in relay
+paths). The local process starts a loopback HTTP server, opens the browser at
+the relay's `/oauth/<provider>/authorize` endpoint, and receives the result
+back at its localhost callback. The relay exchanges the authorization code server-side
 through `artery.Fetch`, then delivers the tokens to the localhost callback in
 an auto-submitted form POST (never in a URL or browser history) and keeps
 nothing:
@@ -57,8 +59,9 @@ pnpm oauth:deploy                    # build, then cf deploy
 declares the secret bindings `OAUTH_STATE_SECRET`, `TWITCH_CLIENT_ID` and
 `TWITCH_CLIENT_SECRET`, plus optional text vars `PUBLIC_ORIGIN`,
 `TWITCH_AUTHORIZATION_URL` and `TWITCH_TOKEN_URL`. Register
-`https://<relay-host>/oauth/twitch/callback` as the redirect URL in the Twitch
-developer console. Sign in with `npx cf auth login` and set the Worker secrets
+`https://<relay-host>/oauth/twitch.tv/callback` as the redirect URL in the
+Twitch developer console (subpath provider ids use their own URL-encoded
+callback path). Sign in with `npx cf auth login` and set the Worker secrets
 with `cf` before deploying.
 
 Ballast's local runtime defaults to
