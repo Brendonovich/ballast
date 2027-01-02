@@ -35,13 +35,17 @@
 	},
 	"devDependencies": {
 		"@babel/core": "7.29.13",
+		"@ballast/adb": "workspace:*",
 		"@ballast/artifact": "workspace:*",
 		"@ballast/cli": "workspace:*",
 		"@ballast/core": "workspace:*",
+		"@ballast/effect-adb": "workspace:*",
 		"@ballast/effect-elgato-keylight": "workspace:*",
+		"@ballast/effect-google-cast": "workspace:*",
 		"@ballast/effect-lifx": "workspace:*",
 		"@ballast/effect-twitch": "workspace:*",
 		"@ballast/elgato-keylight": "workspace:*",
+		"@ballast/google-cast": "workspace:*",
 		"@ballast/lifx": "workspace:*",
 		"@ballast/obs": "workspace:*",
 		"@ballast/sqlite": "workspace:*",
@@ -61,6 +65,8 @@
 		"rolldown": "1.2.19",
 		"solid-js": "2.0.3",
 		"typescript": "^5.9.3",
-		"ws": "8.23.3"
+		"ws": "8.23.3",
+		"@ballast/effect-zigbee": "workspace:*",
+		"@ballast/zigbee": "workspace:*"
 	}
 }

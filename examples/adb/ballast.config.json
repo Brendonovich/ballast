@@ -1,0 +1,8 @@
+{
+  "$schema": "./.ballast/ballast.config.schema.json",
+  "resources": {
+    "tv": {
+      "serial": "192.168.0.7:5555"
+    }
+  }
+}

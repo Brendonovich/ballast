@@ -1,17 +1,23 @@
 {
   "workspace": [
+    "./packages/adb",
     "./packages/artifact",
+    "./packages/cli",
     "./packages/core",
+    "./packages/effect-adb",
     "./packages/effect-elgato-keylight",
+    "./packages/effect-google-cast",
     "./packages/effect-lifx",
     "./packages/effect-twitch",
+    "./packages/effect-zigbee",
+    "./packages/elgato-keylight",
+    "./packages/google-cast",
+    "./packages/lifx",
     "./packages/obs",
     "./packages/sqlite",
     "./packages/twitch",
-    "./packages/elgato-keylight",
-    "./packages/lifx",
     "./packages/websocket",
-    "./packages/cli"
+    "./packages/zigbee"
   ],
   "nodeModulesDir": "auto"
 }

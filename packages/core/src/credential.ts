@@ -43,17 +43,6 @@ export interface CredentialOAuthRefreshRequest {
   readonly refreshToken: string;
 }
 
-export interface ExistingCredentialAuthorization {
-  /** User-defined credential id. */
-  readonly id: string;
-  /** Normalized OAuth domain or domain/subpath. */
-  readonly oauth: string;
-  /** Human-readable account description shown by the host. */
-  readonly description: string;
-  /** Provider-defined details for hosts that want to render them. */
-  readonly details?: Readonly<Record<string, unknown>>;
-}
-
 /** Host-provided OAuth machinery shared by credential providers. */
 export interface CredentialOAuthHost {
   authorize: (
@@ -65,23 +54,23 @@ export interface CredentialOAuthHost {
   /** Previously stored authorization data for `oauth`, if any. */
   loadAuthorization: (oauth: string) => Effect.Effect<unknown, never>;
   saveAuthorization: (oauth: string, value: unknown) => Effect.Effect<void, never>;
-  /** Ask whether a validated stored authorization should be reused. */
-  chooseExistingAuthorization: (
-    existing: ExistingCredentialAuthorization,
-  ) => Effect.Effect<boolean, unknown>;
 }
 
-export interface CredentialConnectContext {
+/** Context available to offline credential preflight checks. */
+export interface CredentialPreflightContext {
   /** User-defined credential id from the config credentials section. */
   readonly id: string;
   /** Normalized OAuth domain or domain/subpath, e.g. `twitch.tv` or `twitch.tv/bot`. */
   readonly oauth: string;
   /** Declared resources using this credential and their requirements. */
   readonly resources: ReadonlyArray<CredentialResourceUsage>;
+  /** Host-provided OAuth storage; preflight must not call authorize or refresh. */
+  readonly oauthHost?: CredentialOAuthHost;
+}
+
+export interface CredentialConnectContext extends CredentialPreflightContext {
   /** Ask the host to confirm opening an interactive authorization flow. */
   readonly confirmAuthorization: Effect.Effect<void, unknown>;
-  /** Host-provided OAuth flow, storage and prompts. */
-  readonly oauthHost?: CredentialOAuthHost;
 }
 
 /**
@@ -97,6 +86,14 @@ export interface CredentialDefinition<Config = any, Fields = CredentialFields> {
   readonly config: Schema.Codec<Config, unknown, never, never>;
   /** True when connect decides whether to reuse an existing authorization before prompting the browser. */
   readonly handlesAuthorizationPrompt?: boolean;
+  /**
+   * Validate a stored authorization locally for non-interactive preflight and
+   * expose its fields. Must not perform network requests or prompt the user.
+   */
+  readonly preflight?: (
+    config: Config,
+    context: CredentialPreflightContext,
+  ) => Effect.Effect<CredentialCapability<Fields>, unknown, Scope>;
   /** Authorize the credential and expose its live fields; scoped cleanup closes it. */
   readonly connect: (
     config: Config,

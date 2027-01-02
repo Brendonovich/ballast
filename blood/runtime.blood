@@ -225,7 +225,6 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
     let last_spin: u64 = std.sys.Clock.now()
     let status_line: str = ""
     let waiting_confirm: bool = false
-    let waiting_existing: bool = false
     let dirty: bool = true
     let finished: bool = false
     let current_report: Option<PreflightReport> = Option.None
@@ -262,7 +261,6 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
                         active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
                         status_line = ""
                         waiting_confirm = false
-                        waiting_existing = false
                         dirty = true
                     } else if kind == "credentialPrompt" {
                         let id: str = ballast.util.get_str(message, "id") ?? ""
@@ -273,19 +271,6 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
                         active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
                         status_line = "Press Enter to open the authorization page in your browser (Ctrl+C cancels)"
                         waiting_confirm = true
-                        waiting_existing = false
-                        dirty = true
-                    } else if kind == "credentialExisting" {
-                        let id: str = ballast.util.get_str(message, "id") ?? ""
-                        let oauth: str = ballast.util.get_str(message, "oauth") ?? ""
-                        let account: str = ballast.util.get_str(message, "account") ?? ""
-                        active_id = id
-                        active_oauth = oauth
-                        has_active = true
-                        active_line = "${pending_spinner(spinner_phase)} ${active_id} (${active_oauth})"
-                        status_line = "Existing ${account}: Enter use, R re-authorize, ^C cancel"
-                        waiting_existing = true
-                        waiting_confirm = false
                         dirty = true
                     } else if kind == "credentialFinished" {
                         let id: str = ballast.util.get_str(message, "id") ?? ""
@@ -307,7 +292,6 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
                         has_active = false
                         status_line = ""
                         waiting_confirm = false
-                        waiting_existing = false
                         append_preflight_line(app, text, if ok { "status" } else { "error" }, false)
                         shown_credentials += 1u64
                         dirty = true
@@ -383,33 +367,8 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
         while key_opt is .Some(key) {
             if key.action != opentui.ACTION_RELEASE {
                 let is_enter: bool = key.code == opentui.KEY_ENTER || key.code == 10u32
-                let is_reauth: bool = key.code == 114u32 || key.code == 82u32 || key.code == 110u32 || key.code == 78u32
                 let is_cancel: bool = key.code == 3u32 || key.code == opentui.KEY_ESCAPE || (key.code == 99u32 && (key.modifiers & opentui.MOD_CTRL) != 0u32)
-                if waiting_existing && is_enter {
-                    let reply: std.json.ObjectBuilder = ballast.util.obj()
-                    ballast.util.add_str(mut reply, "type", "credentialExistingChoice")
-                    ballast.util.add_str(mut reply, "choice", "existing")
-                    let _ = ballast.bridge.send(mut b, reply.finish())
-                    waiting_existing = false
-                    status_line = "Using existing authorization…"
-                    dirty = true
-                } else if waiting_existing && is_reauth {
-                    let reply: std.json.ObjectBuilder = ballast.util.obj()
-                    ballast.util.add_str(mut reply, "type", "credentialExistingChoice")
-                    ballast.util.add_str(mut reply, "choice", "reauth")
-                    let _ = ballast.bridge.send(mut b, reply.finish())
-                    waiting_existing = false
-                    status_line = "Opening authorization page in your browser…"
-                    dirty = true
-                } else if waiting_existing && is_cancel {
-                    let reply: std.json.ObjectBuilder = ballast.util.obj()
-                    ballast.util.add_str(mut reply, "type", "credentialExistingChoice")
-                    ballast.util.add_str(mut reply, "choice", "cancel")
-                    let _ = ballast.bridge.send(mut b, reply.finish())
-                    waiting_existing = false
-                    status_line = "Authorization cancelled"
-                    dirty = true
-                } else if waiting_confirm && is_enter {
+                if waiting_confirm && is_enter {
                     let reply: std.json.ObjectBuilder = ballast.util.obj()
                     ballast.util.add_str(mut reply, "type", "credentialConfirmation")
                     ballast.util.add(mut reply, "confirmed", ballast.util.val_bool(true))
@@ -425,7 +384,7 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
                     waiting_confirm = false
                     status_line = "Authorization cancelled"
                     dirty = true
-                } else if !waiting_confirm && !waiting_existing && is_cancel {
+                } else if !waiting_confirm && is_cancel {
                     run_error = Option.Some("Credential authorization cancelled")
                     finished = true
                 }
@@ -444,7 +403,7 @@ pub fn preflight_interactive(script_path: str, config_path: str) -> Result<Prefl
         };
         if dirty {
             let credential_tone: str = "normal"
-            let status_tone: str = if waiting_confirm || waiting_existing { "normal" } else { "muted" }
+            let status_tone: str = if waiting_confirm { "normal" } else { "muted" }
             ballast.tui.draw_preflight_footer(app, current_cols, active_line.clone(), status_line.clone(), credential_tone, status_tone)
             dirty = false
         }

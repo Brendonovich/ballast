@@ -1,10 +1,7 @@
 import { Context, Effect, Layer } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
-import type {
-  CredentialOAuthHost,
-  ExistingCredentialAuthorization,
-} from "@ballast/core";
+import type { CredentialOAuthHost } from "@ballast/core";
 import {
   DEFAULT_OAUTH_SERVICE_URL,
   authorizeViaRelay,
@@ -19,10 +16,6 @@ import {
 export interface CredentialOAuthHostOptions {
   /** Injectable for tests; defaults to opening the system browser. */
   readonly openUrl?: (url: string) => Effect.Effect<void, Error>;
-  /** Called when a validated stored authorization exists; return true to reuse it. */
-  readonly chooseExistingAuthorization?: (
-    existing: ExistingCredentialAuthorization,
-  ) => Effect.Effect<boolean, unknown>;
   /** Override the local OAuth token store path (also read from BALLAST_OAUTH_STORE). */
   readonly storePath?: string;
 }
@@ -35,8 +28,6 @@ export const makeCredentialOAuthHost = (
   options: CredentialOAuthHostOptions = {},
 ): CredentialOAuthHost => {
   const storePath = options.storePath ?? defaultOAuthStorePath();
-  const chooseExisting =
-    options.chooseExistingAuthorization ?? (() => Effect.succeed(true));
   return {
     authorize: (request) =>
       Effect.scoped(
@@ -70,6 +61,5 @@ export const makeCredentialOAuthHost = (
           // Authorization remains usable in memory when storage is unavailable.
         }
       }),
-    chooseExistingAuthorization: chooseExisting,
   };
 };

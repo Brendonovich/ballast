@@ -13,6 +13,7 @@ export {
   type ManifestDeclaration,
   type PlanScriptOptions,
   type PreflightCredentialResult,
+  type PreflightMode,
   type PreflightReport,
   type PreflightResourceResult,
   type PreflightScriptOptions,
@@ -41,10 +42,10 @@ export {
   type CredentialOAuthHost,
   type CredentialOAuthRefreshRequest,
   type CredentialOAuthToken,
+  type CredentialPreflightContext,
   type CredentialResourceUsage,
   type CredentialService,
   type CredentialTarget,
-  type ExistingCredentialAuthorization,
 } from "./credential.ts";
 export {
   ballastResourceAnnotation,
@@ -161,4 +162,5 @@ export {
   type ResourceCredentialFieldReference,
   type ResourceDeclaration,
   type ResourceDefinition,
+  type ResourceValidationContext,
 } from "./resource.ts";

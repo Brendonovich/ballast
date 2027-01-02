@@ -4,6 +4,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+export interface TwitchValidationContext {
+  /** True for non-interactive offline preflight: must not perform network requests. */
+  readonly offline?: boolean;
+}
+
 import { subscriptions, type SubscriptionType } from "./eventsub/subscriptions.ts";
 import { isRequestName, requests, type RequestName } from "./helix/requests.ts";
 import { makeClientCredentialsTokenProvider } from "./protocol/token.ts";
@@ -346,8 +351,12 @@ const validateAccessTokenAccount = (
   config: TwitchConfig,
   http: HttpClient.HttpClient,
   requirements: ReturnType<typeof parseRequirements>,
+  offline: boolean,
 ) =>
   Effect.gen(function* () {
+    // Offline preflight cannot validate a raw access token without a network
+    // request; credential-backed tokens are checked by the credential provider.
+    if (offline) return;
     const validated = yield* validateUserToken(config, http);
     yield* validateGrantedScopes(
       config.userId ?? validated.userId,
@@ -363,6 +372,7 @@ const validateClientCredentialsAccount = (
   config: TwitchConfig,
   http: HttpClient.HttpClient,
   requirements: ReturnType<typeof parseRequirements>,
+  offline: boolean,
 ) =>
   Effect.gen(function* () {
     if (requirements.eventsub.length > 0) {
@@ -389,6 +399,7 @@ const validateClientCredentialsAccount = (
         new Error("Twitch clientCredentials auth requires clientId and userId in config"),
       );
     }
+    if (offline) return;
     const tokenProvider = yield* makeClientCredentialsTokenProvider({
       clientId: config.clientId,
       clientSecret: config.auth.clientSecret,
@@ -434,6 +445,7 @@ const validateClientCredentialsAccount = (
 export const validateTwitchAccount = (
   config: TwitchConfig,
   requirements: ReadonlyArray<unknown>,
+  context?: TwitchValidationContext,
 ): Effect.Effect<void, unknown> =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -446,12 +458,13 @@ export const validateTwitchAccount = (
         );
       }
       const parsed = parseRequirements(requirements);
+      const offline = context?.offline === true;
       const httpContext = yield* Layer.build(FetchHttpClient.layer);
       const http = Context.get(httpContext, HttpClient.HttpClient);
       if (config.auth.type === "accessToken") {
-        yield* validateAccessTokenAccount(config, http, parsed);
+        yield* validateAccessTokenAccount(config, http, parsed, offline);
       } else {
-        yield* validateClientCredentialsAccount(config, http, parsed);
+        yield* validateClientCredentialsAccount(config, http, parsed, offline);
       }
     }),
   );

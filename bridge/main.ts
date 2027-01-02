@@ -20,7 +20,7 @@ import {
   preflightScript,
   runScript,
   type CredentialAuthorizationInfo,
-  type ExistingCredentialAuthorization,
+  type PreflightReport,
   type RunObserver,
 } from "@ballast/core";
 import { makeCredentialOAuthHost } from "../packages/cli/src/oauth/index.ts";
@@ -46,7 +46,6 @@ const interactive = interactiveArg === "1";
 
 let socket: net.Socket | undefined;
 let resolveCredentialPrompt: ((confirmed: boolean) => void) | undefined;
-let resolveExistingChoice: ((choice: "existing" | "reauth" | "cancel") => void) | undefined;
 let incoming = "";
 const outbox: string[] = [];
 const send = (message: unknown): void => {
@@ -84,18 +83,11 @@ const connect = (): Promise<net.Socket> =>
           const message = JSON.parse(line) as {
             type?: string;
             confirmed?: boolean;
-            choice?: "existing" | "reauth" | "cancel";
           };
           if (message.type === "credentialConfirmation") {
             const resolve = resolveCredentialPrompt;
             resolveCredentialPrompt = undefined;
             resolve?.(message.confirmed !== false);
-          } else if (message.type === "credentialExistingChoice") {
-            const resolve = resolveExistingChoice;
-            resolveExistingChoice = undefined;
-            if (message.choice === "existing" || message.choice === "reauth" || message.choice === "cancel") {
-              resolve?.(message.choice);
-            }
           }
         } catch {
           // Ignore malformed host messages.
@@ -164,29 +156,20 @@ const confirmCredentialAuthorization = (
   });
 };
 
-const chooseExistingAuthorization = (
-  info: ExistingCredentialAuthorization,
-): Effect.Effect<boolean, Error> => {
-  if (!(interactive && command === "preflight")) return Effect.succeed(true);
-  if (socket === undefined) return Effect.succeed(true);
-  return Effect.callback((resume) => {
-    const resolver = (choice: "existing" | "reauth" | "cancel") => {
-      if (resolveExistingChoice === resolver) resolveExistingChoice = undefined;
-      if (choice === "existing") resume(Effect.succeed(true));
-      else if (choice === "reauth") resume(Effect.succeed(false));
-      else resume(Effect.fail(new Error("Credential authorization cancelled")));
-    };
-    resolveExistingChoice = resolver;
-    send({
-      type: "credentialExisting",
-      id: info.id,
-      oauth: info.oauth,
-      account: info.description,
-    });
-    return Effect.sync(() => {
-      if (resolveExistingChoice === resolver) resolveExistingChoice = undefined;
-    });
-  });
+const preflightFailureMessage = (report: PreflightReport): string | undefined => {
+  const lines: string[] = [];
+  for (const result of report.credentials) {
+    if (!result.ok) {
+      lines.push(`credential "${result.id}" (${result.oauth}): ${result.error ?? "failed"}`);
+    }
+  }
+  for (const result of report.resources) {
+    if (!result.ok) {
+      lines.push(`resource "${result.id}" (${result.kind}): ${result.error ?? "failed"}`);
+    }
+  }
+  if (lines.length === 0) return undefined;
+  return "Preflight failed:\n" + lines.map((line) => "  - " + line).join("\n");
 };
 
 const loadCredentialDefinitions = async (scriptPath?: string) =>
@@ -377,9 +360,10 @@ const main = async (): Promise<void> => {
     loadEnvForConfig(configPath);
     const parsed = readConfigJson(configPath);
     const credentials = await loadCredentialDefinitions(scriptArg);
-    const oauthHost = makeCredentialOAuthHost({ chooseExistingAuthorization });
+    const oauthHost = makeCredentialOAuthHost();
     const report = await Effect.runPromise(
       preflightScript(scriptArg, [], parsed, {
+        mode: interactive ? "authorize" : "check",
         credentials,
         oauthHost,
         confirmCredentialAuthorization,
@@ -459,6 +443,17 @@ const main = async (): Promise<void> => {
     try {
       checkProjectDependencies(scriptArg);
       const credentials = await loadCredentialDefinitions(scriptArg);
+      const preflightReport = await Effect.runPromise(
+        preflightScript(scriptArg, [], parsed, {
+          mode: "check",
+          credentials,
+          oauthHost: makeCredentialOAuthHost(),
+        }).pipe(Effect.provide(NodePath.layer)),
+      );
+      const preflightFailure = preflightFailureMessage(preflightReport);
+      if (preflightFailure !== undefined) {
+        throw new Error(preflightFailure);
+      }
       const manifest = await Effect.runPromise(
         planScript(scriptArg, [], { credentials }).pipe(
           Effect.provide(NodePath.layer),
@@ -482,7 +477,7 @@ const main = async (): Promise<void> => {
         runScript(scriptArg, [], parsed, {
           observer,
           credentials,
-          oauthHost: makeCredentialOAuthHost({ chooseExistingAuthorization }),
+          oauthHost: makeCredentialOAuthHost(),
           ...(gateway === undefined ? {} : { artifactHost: gateway.host }),
           ...(channel === undefined ? {} : { artifactPort: channel.port2 }),
           storeHost: makeFileStoreHost(projectRoot),

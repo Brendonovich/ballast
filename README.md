@@ -172,16 +172,21 @@ package can be selected by full or short name. `plan` prints the manifest
 declarations and a combined config JSON schema without opening a socket. Resource
 ids are globally unique across the project and are the only keys used in the
 config file. `run` reads the config file, validates the configs, connects the
-resources, runs the startup handler, and closes the runtime scope. `preflight`
-loads the config, authorizes referenced OAuth credentials (opening the browser
-when needed), resolves credential fields, and runs config validation plus
-Twitch credential/scope checks without connecting any declared resource. It
-prints separate `Credentials` and `Resources` sections (credential checks are
-reported by credential id and OAuth domain, independent of resources). In the
-native Blood CLI on an interactive terminal, preflight uses OpenTUI's
-split-footer scrollback mode: completed credential/resource lines are committed
-to terminal scrollback progressively, while the currently authorizing credential
-and `Press Enter...` prompt are rendered in the temporary footer. `schema` plans the script, writes the combined
+resources, runs the startup handler, and closes the runtime scope. Before
+connecting anything, `run`/`start` runs a non-interactive preflight that
+validates configs and resource preflight checks and checks that stored credential
+access tokens exist and are valid, without network requests or prompts.
+`preflight` loads the config and runs the same checks without connecting any
+declared resource; on an interactive terminal it may authorize referenced OAuth
+credentials (opening the browser when needed) and resolve credential fields.
+Non-interactive preflight validates stored credentials locally only and makes no
+network requests. It prints separate `Credentials` and `Resources` sections
+(credential checks are reported by credential id and OAuth domain, independent
+of resources). In the native Blood CLI on an interactive terminal, preflight
+uses OpenTUI's split-footer scrollback mode: completed credential/resource lines
+are committed to terminal scrollback progressively, while the currently
+authorizing credential and `Press Enter...` prompt are rendered in the temporary
+footer. `schema` plans the script, writes the combined
 config schema under `.ballast/` next to the config file, and sets the config
 file's `$schema` metadata to reference it.
 
@@ -488,16 +493,16 @@ waits for Enter (Ctrl+C cancels). OAuth tokens are saved locally in
 `~/.local/share/ballast/oauth.json` (mode `0600`; override with
 `BALLAST_OAUTH_STORE`) keyed by credential `oauth` source. When a valid stored
 authorization exists and grants every scope required by the assigned resources
-(plus configured `scopes`), interactive preflight offers to reuse it and shows
-the captured account identity (login and user id); Enter uses it and `R` opens
-the browser to re-authorize. Stored tokens missing required scopes are not
-reused and force re-authorization; a newly issued token that still lacks
-required scopes fails the credential with the missing-scope error.
-Non-interactive runs reuse a valid stored authorization automatically.
-Refreshes go through the relay so the Twitch client secret never leaves the
-cloud service, and rotated refresh tokens are written back to the store. Preflight authorizes referenced credentials (opening the browser when
-needed), validates the config, token, and scopes, and does not connect any
-declared resource.
+(plus configured `scopes`), it is reused automatically without prompting.
+Stored tokens missing required scopes are not reused and force re-authorization;
+a newly issued token that still lacks required scopes fails the credential with
+the missing-scope error. Non-interactive preflight checks only local stored
+token presence, expiry, config constraints, and granted scopes without network
+requests, and reports missing or expired tokens as failures. Refreshes go
+through the relay so the Twitch client secret never leaves the cloud service,
+and rotated refresh tokens are written back to the store. Interactive preflight
+authorizes referenced credentials (opening the browser when needed), validates
+the config, token, and scopes, and does not connect any declared resource.
 
 Credentials expose runtime fields that config values can reference inline,
 analogous to `{env:NAME}`: `{credential:<credential-id>.<field>}`. For a `twitch.tv` credential the
@@ -505,11 +510,13 @@ fields are `accessToken`, `refreshToken`, `expiresAt`, `tokenType`,
 `scopes` (space-joined), `clientId`, `userId` and `login`. For example
 `"accessToken": "{credential:broadcaster-twitch.accessToken}"` resolves from
 the credential with that id. Field references are resolved at `run` and
-`preflight` start after credentials authorize, and the resolved values are what
-resources receive; credential providers own their domain-specific validation
-and scope rules while the CLI supplies the shared OAuth machinery.
-`preflight` runs the same credential authorization flow as `run` but stops
-after validation and never connects resources.
+`preflight` start after credentials validate or authorize, and the resolved
+values are what resources receive; credential providers own their
+domain-specific validation and scope rules while the CLI supplies the shared
+OAuth machinery. Interactive `preflight` runs the same credential authorization
+flow as `run` but stops after validation and never connects resources;
+non-interactive `preflight` (including the check `run`/`start` performs first)
+only validates stored credentials locally without network requests.
 
 The relay lives in `services/oauth`, an `artery` Cloudflare Worker written in
 Blood. Provider ids are the normalized `oauth` domain/subpath (for Twitch,
