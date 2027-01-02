@@ -18,7 +18,7 @@ export interface RelayToken {
 }
 
 export interface AuthorizeViaRelayOptions {
-  /** Relay provider id: normalized OAuth domain[/subpath], for example "twitch.tv". */
+  /** Relay provider id: normalized OAuth domain[/subpath], for example "example.com/provider". */
   readonly provider: string;
   readonly serviceUrl: string;
   readonly scopes: ReadonlyArray<string>;

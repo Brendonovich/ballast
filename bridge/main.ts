@@ -18,13 +18,10 @@ import {
   preflightScript,
   runScript,
   type CredentialAuthorizationInfo,
+  type ExistingCredentialAuthorization,
   type RunObserver,
 } from "@ballast/core";
-import {
-  formatTwitchAuthorization,
-  makeTwitchCredential,
-  type ExistingTwitchAuthorization,
-} from "../packages/cli/src/oauth/index.ts";
+import { makeCredentialOAuthHost } from "../packages/cli/src/oauth/index.ts";
 import { checkProjectDependencies } from "../packages/cli/src/dependencies.ts";
 import { discoverPackages } from "../packages/cli/src/packages.ts";
 import {
@@ -166,7 +163,7 @@ const confirmCredentialAuthorization = (
 };
 
 const chooseExistingAuthorization = (
-  info: ExistingTwitchAuthorization,
+  info: ExistingCredentialAuthorization,
 ): Effect.Effect<boolean, Error> => {
   if (!(interactive && command === "preflight")) return Effect.succeed(true);
   if (socket === undefined) return Effect.succeed(true);
@@ -182,11 +179,7 @@ const chooseExistingAuthorization = (
       type: "credentialExisting",
       id: info.id,
       oauth: info.oauth,
-      account: formatTwitchAuthorization(info),
-      login: info.login ?? null,
-      displayName: info.displayName ?? null,
-      userId: info.userId,
-      scopes: [...info.scopes],
+      account: info.description,
     });
     return Effect.sync(() => {
       if (resolveExistingChoice === resolver) resolveExistingChoice = undefined;
@@ -194,9 +187,8 @@ const chooseExistingAuthorization = (
   });
 };
 
-const oauthCredentials = [
-  makeTwitchCredential({ chooseExistingAuthorization }),
-] as const;
+const loadCredentialDefinitions = async (scriptPath?: string) =>
+  (await discoverPackages(scriptPath === undefined ? {} : { scriptPath })).credentials;
 
 const resolveConfigPath = (scriptPath: string, rawConfig: string): string =>
   rawConfig.length > 0
@@ -359,8 +351,9 @@ const main = async (): Promise<void> => {
 
   if (command === "plan") {
     checkProjectDependencies(scriptArg);
+    const credentials = await loadCredentialDefinitions(scriptArg);
     const manifest = await Effect.runPromise(
-      planScript(scriptArg, [], { credentials: [...oauthCredentials] }).pipe(
+      planScript(scriptArg, [], { credentials }).pipe(
         Effect.provide(NodePath.layer),
       ),
     );
@@ -373,9 +366,12 @@ const main = async (): Promise<void> => {
     const configPath = resolveConfigPath(scriptArg, configArg);
     loadEnvForConfig(configPath);
     const parsed = readConfigJson(configPath);
+    const credentials = await loadCredentialDefinitions(scriptArg);
+    const oauthHost = makeCredentialOAuthHost({ chooseExistingAuthorization });
     const report = await Effect.runPromise(
       preflightScript(scriptArg, [], parsed, {
-        credentials: [...oauthCredentials],
+        credentials,
+        oauthHost,
         confirmCredentialAuthorization,
         onCredentialStarted: (info) =>
           Effect.sync(() => {
@@ -407,8 +403,9 @@ const main = async (): Promise<void> => {
   if (command === "schema") {
     checkProjectDependencies(scriptArg);
     const configPath = resolveConfigPath(scriptArg, configArg);
+    const credentials = await loadCredentialDefinitions(scriptArg);
     const manifest = await Effect.runPromise(
-      planScript(scriptArg, [], { credentials: [...oauthCredentials] }).pipe(
+      planScript(scriptArg, [], { credentials }).pipe(
         Effect.provide(NodePath.layer),
       ),
     );
@@ -448,8 +445,9 @@ const main = async (): Promise<void> => {
     let channel: MessageChannel | undefined;
     try {
       checkProjectDependencies(scriptArg);
+      const credentials = await loadCredentialDefinitions(scriptArg);
       const manifest = await Effect.runPromise(
-        planScript(scriptArg, [], { credentials: [...oauthCredentials] }).pipe(
+        planScript(scriptArg, [], { credentials }).pipe(
           Effect.provide(NodePath.layer),
         ),
       );
@@ -470,7 +468,8 @@ const main = async (): Promise<void> => {
       await Effect.runPromise(
         runScript(scriptArg, [], parsed, {
           observer,
-          credentials: [...oauthCredentials],
+          credentials,
+          oauthHost: makeCredentialOAuthHost({ chooseExistingAuthorization }),
           ...(gateway === undefined ? {} : { artifactHost: gateway.host }),
           ...(channel === undefined ? {} : { artifactPort: channel.port2 }),
           storeHost: makeFileStoreHost(projectRoot),

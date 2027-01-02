@@ -9,14 +9,17 @@ import test from "node:test";
 import { NodePath } from "@effect/platform-node";
 import { Effect, Logger } from "effect";
 
-import { preflightScript, runScript } from "@ballast/core";
-import { twitchAccountResource } from "@ballast/twitch";
 import {
-  formatTwitchAuthorization,
+  preflightScript,
+  runScript,
+  type ExistingCredentialAuthorization,
+} from "@ballast/core";
+import {
   makeTwitchCredential,
+  twitchAccountResource,
   twitchCredential,
-  type ExistingTwitchAuthorization,
-} from "../packages/cli/src/oauth/index.ts";
+} from "@ballast/twitch";
+import { makeCredentialOAuthHost } from "../packages/cli/src/oauth/index.ts";
 
 const helixFixture = new URL("./twitch-helix.fixture.ts", import.meta.url).pathname;
 
@@ -287,24 +290,21 @@ test("twitch oauth auth runs the relay flow, keeps tokens in memory and refreshe
               validateUrl: helixServer.url + "/validate",
             },
           },
-          resources: {
-            broadcaster: {
-              auth: {
-                type: "accessToken",
-                accessToken: "{credential:twitch.accessToken}",
-              },
-              helixUrl: helixServer.url,
-              validateUrl: helixServer.url + "/validate",
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:twitch.accessToken}",
             },
+            helixUrl: helixServer.url,
+            validateUrl: helixServer.url + "/validate",
           },
         },
         {
-          credentials: [
-            makeTwitchCredential({
-              openUrl: simulateBrowser(relayServer.url, openedUrls),
-              storePath: tempStorePath(),
-            }),
-          ],
+          credentials: [makeTwitchCredential()],
+          oauthHost: makeCredentialOAuthHost({
+            openUrl: simulateBrowser(relayServer.url, openedUrls),
+            storePath: tempStorePath(),
+          }),
         },
       ).pipe(Effect.provide(NodePath.layer), Effect.provide(layer)),
     );
@@ -378,23 +378,20 @@ test("twitch credential-backed accessToken preflights through oauth without conn
               validateUrl: validateServer.url + "/validate",
             },
           },
-          resources: {
-            broadcaster: {
-              auth: {
-                type: "accessToken",
-                accessToken: "{credential:twitch.accessToken}",
-              },
-              validateUrl: validateServer.url + "/validate",
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:twitch.accessToken}",
             },
+            validateUrl: validateServer.url + "/validate",
           },
         },
         {
-          credentials: [
-            makeTwitchCredential({
-              openUrl: simulateBrowser(relayServer.url, openedUrls),
-              storePath: tempStorePath(),
-            }),
-          ],
+          credentials: [makeTwitchCredential()],
+          oauthHost: makeCredentialOAuthHost({
+            openUrl: simulateBrowser(relayServer.url, openedUrls),
+            storePath: tempStorePath(),
+          }),
         },
       ).pipe(Effect.provide(NodePath.layer)),
     );
@@ -446,23 +443,20 @@ test("twitch credential subpath is sent to the relay as part of the provider id"
               validateUrl: validateServer.url + "/validate",
             },
           },
-          resources: {
-            broadcaster: {
-              auth: {
-                type: "accessToken",
-                accessToken: "{credential:bot.accessToken}",
-              },
-              validateUrl: validateServer.url + "/validate",
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:bot.accessToken}",
             },
+            validateUrl: validateServer.url + "/validate",
           },
         },
         {
-          credentials: [
-            makeTwitchCredential({
-              openUrl: simulateBrowser(relayServer.url, openedUrls, "twitch.tv/bot"),
-              storePath: tempStorePath(),
-            }),
-          ],
+          credentials: [makeTwitchCredential()],
+          oauthHost: makeCredentialOAuthHost({
+            openUrl: simulateBrowser(relayServer.url, openedUrls, "twitch.tv/bot"),
+            storePath: tempStorePath(),
+          }),
         },
       ).pipe(Effect.provide(NodePath.layer)),
     );
@@ -487,12 +481,10 @@ test("twitch preflight rejects an undeclared credential before authorizing", asy
       helixFixture,
       [twitchAccountResource],
       {
-        resources: {
-          broadcaster: {
-            auth: {
-              type: "accessToken",
-              accessToken: "{credential:twitch.accessToken}",
-            },
+        broadcaster: {
+          auth: {
+            type: "accessToken",
+            accessToken: "{credential:twitch.accessToken}",
           },
         },
       },
@@ -530,14 +522,12 @@ test("twitch oauth offers stored authorization with captured account info and ca
         validateUrl: validateServer.url + "/validate",
       },
     },
-    resources: {
-      broadcaster: {
-        auth: {
-          type: "accessToken",
-          accessToken: "{credential:twitch.accessToken}",
-        },
-        validateUrl: validateServer.url + "/validate",
+    broadcaster: {
+      auth: {
+        type: "accessToken",
+        accessToken: "{credential:twitch.accessToken}",
       },
+      validateUrl: validateServer.url + "/validate",
     },
   };
   const authorizeCount = () =>
@@ -546,55 +536,49 @@ test("twitch oauth offers stored authorization with captured account info and ca
     const firstOpened: Array<string> = [];
     const first = await Effect.runPromise(
       preflightScript(helixFixture, [twitchAccountResource], config, {
-        credentials: [
-          makeTwitchCredential({
-            openUrl: simulateBrowser(relayServer.url, firstOpened),
-            storePath,
-          }),
-        ],
+        credentials: [makeTwitchCredential()],
+        oauthHost: makeCredentialOAuthHost({
+          openUrl: simulateBrowser(relayServer.url, firstOpened),
+          storePath,
+        }),
       }).pipe(Effect.provide(NodePath.layer)),
     );
     assert.equal(first.credentials[0]?.ok, true);
     assert.equal(firstOpened.length, 1);
     assert.equal(authorizeCount(), 1);
 
-    const chosen: Array<ExistingTwitchAuthorization> = [];
+    const chosen: Array<ExistingCredentialAuthorization> = [];
     const second = await Effect.runPromise(
       preflightScript(helixFixture, [twitchAccountResource], config, {
-        credentials: [
-          makeTwitchCredential({
-            storePath,
-            openUrl: () => Effect.fail(new Error("browser should not open")),
-            chooseExistingAuthorization: (existing) =>
-              Effect.sync(() => {
-                chosen.push(existing);
-                return true;
-              }),
-          }),
-        ],
+        credentials: [makeTwitchCredential()],
+        oauthHost: makeCredentialOAuthHost({
+          storePath,
+          openUrl: () => Effect.fail(new Error("browser should not open")),
+          chooseExistingAuthorization: (existing) =>
+            Effect.sync(() => {
+              chosen.push(existing);
+              return true;
+            }),
+        }),
       }).pipe(Effect.provide(NodePath.layer)),
     );
     assert.equal(second.credentials[0]?.ok, true);
     assert.equal(authorizeCount(), 1);
     assert.equal(chosen.length, 1);
-    assert.equal(chosen[0]?.login, "streamer");
-    assert.equal(chosen[0]?.userId, "53168490");
-    assert.equal(chosen[0]?.clientId, "cloud-client");
-    assert.equal(
-      formatTwitchAuthorization(chosen[0]!),
-      "@streamer (user id 53168490)",
-    );
+    assert.equal(chosen[0]?.description, "@streamer (user id 53168490)");
+    assert.equal(chosen[0]?.details?.login, "streamer");
+    assert.equal(chosen[0]?.details?.userId, "53168490");
+    assert.equal(chosen[0]?.details?.clientId, "cloud-client");
 
     const reauthOpened: Array<string> = [];
     const third = await Effect.runPromise(
       preflightScript(helixFixture, [twitchAccountResource], config, {
-        credentials: [
-          makeTwitchCredential({
-            storePath,
-            chooseExistingAuthorization: () => Effect.succeed(false),
-            openUrl: simulateBrowser(relayServer.url, reauthOpened),
-          }),
-        ],
+        credentials: [makeTwitchCredential()],
+        oauthHost: makeCredentialOAuthHost({
+          storePath,
+          chooseExistingAuthorization: () => Effect.succeed(false),
+          openUrl: simulateBrowser(relayServer.url, reauthOpened),
+        }),
       }).pipe(Effect.provide(NodePath.layer)),
     );
     assert.equal(third.credentials[0]?.ok, true);
@@ -665,28 +649,25 @@ test("stored twitch authorization missing required scopes requires re-authorizat
               validateUrl: validateServer.url + "/validate",
             },
           },
-          resources: {
-            broadcaster: {
-              auth: {
-                type: "accessToken",
-                accessToken: "{credential:twitch.accessToken}",
-              },
-              validateUrl: validateServer.url + "/validate",
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:twitch.accessToken}",
             },
+            validateUrl: validateServer.url + "/validate",
           },
         },
         {
-          credentials: [
-            makeTwitchCredential({
-              storePath,
-              openUrl: simulateBrowser(relayServer.url, openedUrls),
-              chooseExistingAuthorization: () =>
-                Effect.sync(() => {
-                  existingOffered += 1;
-                  return true;
-                }),
-            }),
-          ],
+          credentials: [makeTwitchCredential()],
+          oauthHost: makeCredentialOAuthHost({
+            storePath,
+            openUrl: simulateBrowser(relayServer.url, openedUrls),
+            chooseExistingAuthorization: () =>
+              Effect.sync(() => {
+                existingOffered += 1;
+                return true;
+              }),
+          }),
         },
       ).pipe(Effect.provide(NodePath.layer)),
     );
@@ -736,23 +717,20 @@ test("fresh twitch authorization missing required scopes fails the credential", 
               validateUrl: validateServer.url + "/validate",
             },
           },
-          resources: {
-            broadcaster: {
-              auth: {
-                type: "accessToken",
-                accessToken: "{credential:twitch.accessToken}",
-              },
-              validateUrl: validateServer.url + "/validate",
+          broadcaster: {
+            auth: {
+              type: "accessToken",
+              accessToken: "{credential:twitch.accessToken}",
             },
+            validateUrl: validateServer.url + "/validate",
           },
         },
         {
-          credentials: [
-            makeTwitchCredential({
-              storePath: tempStorePath(),
-              openUrl: simulateBrowser(relayServer.url, openedUrls),
-            }),
-          ],
+          credentials: [makeTwitchCredential()],
+          oauthHost: makeCredentialOAuthHost({
+            storePath: tempStorePath(),
+            openUrl: simulateBrowser(relayServer.url, openedUrls),
+          }),
         },
       ).pipe(Effect.provide(NodePath.layer)),
     );

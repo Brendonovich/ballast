@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   describePackage,
+  type CredentialDefinition,
   type PackageDescriptor,
   type PackageInfo,
   type ResourceDefinition,
@@ -20,6 +21,7 @@ export interface DiscoveredPackage {
 export interface DiscoveredPackages {
   readonly packages: ReadonlyArray<DiscoveredPackage>;
   readonly resources: ReadonlyArray<ResourceDefinition<any, any>>;
+  readonly credentials: ReadonlyArray<CredentialDefinition<any, any>>;
 }
 
 interface PackageManifest {
@@ -188,5 +190,8 @@ export const discoverPackages = async (
   const resources = packages.flatMap(
     (pkg) => pkg.descriptor.resources ?? [],
   ) as ReadonlyArray<ResourceDefinition<any, any>>;
-  return { packages, resources };
+  const credentials = packages.flatMap(
+    (pkg) => pkg.descriptor.credentials ?? [],
+  ) as ReadonlyArray<CredentialDefinition<any, any>>;
+  return { packages, resources, credentials };
 };

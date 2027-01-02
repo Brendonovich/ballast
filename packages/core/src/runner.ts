@@ -9,6 +9,7 @@ import {
   type CredentialCapability,
   type CredentialDefinition,
   type CredentialFields,
+  type CredentialOAuthHost,
   type CredentialResourceUsage,
   type CredentialService,
   type CredentialTarget,
@@ -88,6 +89,8 @@ export interface CredentialAuthorizationInfo {
 
 export interface PreflightScriptOptions {
   readonly credentials?: ReadonlyArray<CredentialDefinition<any, any>>;
+  /** Host-provided OAuth flows, storage and prompts for credential providers. */
+  readonly oauthHost?: CredentialOAuthHost;
   /** Stable artifact origin and read capability provided to init. */
   readonly artifactHost?: ArtifactHost;
   /** Called before interactive credential authorization, e.g. to wait for Enter. */
@@ -106,6 +109,8 @@ export interface RunScriptOptions {
   readonly observer?: RunObserver;
   /** Credential providers available to the config file, e.g. Twitch's `twitch.tv`. */
   readonly credentials?: ReadonlyArray<CredentialDefinition<any, any>>;
+  /** Host-provided OAuth flows, storage and prompts for credential providers. */
+  readonly oauthHost?: CredentialOAuthHost;
   /** Called before interactive credential authorization, e.g. to wait for Enter. */
   readonly confirmCredentialAuthorization?: (
     info: CredentialAuthorizationInfo,
@@ -568,6 +573,7 @@ const prepareCredentialCapabilities = (
   uses: ReadonlyMap<string, ReadonlyArray<CredentialResourceUsage>>,
   declared: Map<string, ParsedCredentialConfig>,
   confirm: ((info: CredentialAuthorizationInfo) => Effect.Effect<void, unknown>) | undefined,
+  oauthHost: CredentialOAuthHost | undefined,
 ) =>
   Effect.gen(function* () {
     const prepared = new Map<string, PreparedCredential>();
@@ -593,6 +599,7 @@ const prepareCredentialCapabilities = (
           resources: [...resources],
           confirmAuthorization:
             handlesPrompt && confirm !== undefined ? confirm(authorizationInfo) : Effect.void,
+          ...(oauthHost === undefined ? {} : { oauthHost }),
         })
         .pipe(
           Effect.mapError(
@@ -837,6 +844,7 @@ export const runScript = (
               usage.uses,
               declaredCredentials,
               options.confirmCredentialAuthorization,
+              options.oauthHost,
             );
       const credentialFields =
         options.validateOnly === true || usage.fieldReferenceCount === 0
@@ -1236,6 +1244,7 @@ export const preflightScript = (
               handlesPrompt && options.confirmCredentialAuthorization !== undefined
                 ? options.confirmCredentialAuthorization(info)
                 : Effect.void,
+            ...(options.oauthHost === undefined ? {} : { oauthHost: options.oauthHost }),
           })
           .pipe(
             Effect.mapError(

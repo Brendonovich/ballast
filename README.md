@@ -424,10 +424,13 @@ example `twitch.tv` or `twitch.tv/bot`):
 Each credential is authorized once per run and shared by every resource
 referencing it; requested scopes are the union of all referencing resources'
 script requirements plus optional `scopes` in the credential config. Every
-referenced credential id must be declared in `credentials`. OAuth credential
-providers live in the CLI (`packages/cli/src/oauth/`) and the Cloudflare relay
-in `services/oauth`; `@ballast/twitch` has no OAuth code and simply consumes
-the resolved `accessToken` string. For `twitch.tv`, credential config fields
+referenced credential id must be declared in `credentials`. Credential
+providers are registered by packages through their package descriptors (for
+example `@ballast/twitch` registers the `twitch.tv` provider), and the CLI
+discovers them from installed packages. The CLI supplies the provider-agnostic
+OAuth relay client, local token store and interactive prompts
+(`packages/cli/src/oauth/`); the Cloudflare relay lives in `services/oauth`.
+For `twitch.tv`, credential config fields
 are optional: `serviceUrl` (or `BALLAST_OAUTH_URL`, defaulting to the Ballast
 relay at `https://ballast-oauth.brendonovich.workers.dev`),
 `clientId`/`userId` token constraints, `validateUrl`, and extra `scopes`. In
@@ -461,7 +464,8 @@ fields are `accessToken`, `refreshToken`, `expiresAt`, `tokenType`,
 `"accessToken": "{credential:broadcaster-twitch.accessToken}"` resolves from
 the credential with that id. Field references are resolved at `run` and
 `preflight` start after credentials authorize, and the resolved values are what
-resources receive; the Twitch package itself never talks to OAuth or credentials.
+resources receive; credential providers own their domain-specific validation
+and scope rules while the CLI supplies the shared OAuth machinery.
 `preflight` runs the same credential authorization flow as `run` but stops
 after validation and never connects resources.
 
